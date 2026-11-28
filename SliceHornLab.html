@@ -2098,7 +2098,7 @@ details.adv summary { cursor: pointer; font-size: 12px; color: var(--muted); tex
   function snapshot() { return JSON.stringify(design); }
   // ---- a project holds several cabinets (a sub and a top, say), each a full design with its own width, drivers and DSP.
   // `design` is always the one on screen; the others wait in proj.cabs. Each keeps its own undo history.
-  const proj = { cabs: [], active: 0, hist: [], stack: true, mic: { auto: true, on: true } };
+  const proj = { cabs: [], active: 0, hist: [], stack: true, mic: { auto: true, on: true, floor: true, wall: true, gap: 0 } };
   function commit() { undo.push(snapshot()); if (undo.length > 120) undo.shift(); redo.length = 0; }
   function doUndo() { if (!undo.length) return; if (cmd) endCmd(); redo.push(snapshot()); design = JSON.parse(undo.pop()); sel = []; changed(); renderSnap(); }
   function doRedo() { if (!redo.length) return; if (cmd) endCmd(); undo.push(snapshot()); design = JSON.parse(redo.pop()); sel = []; changed(); renderSnap(); }
@@ -4052,6 +4052,26 @@ details.adv summary { cursor: pointer; font-size: 12px; color: var(--muted); tex
       ctx.restore();
       if (isFinite(lx)) { ctx.fillStyle = C.muted; ctx.font = `11.5px ${C.font}`; ctx.textAlign = 'center'; ctx.textBaseline = 'top'; ctx.fillText(`${o.d.name || 'Cabinet'} (its tab to edit)`, (lx + rx) / 2, ly + 6); }
     }
+    // the room: floor and back wall used by the mic
+    if (micOn() && room) {
+      const [vl, vt] = s2w(0, 0), [vr, vb] = s2w(cv.clientWidth || 2000, cv.clientHeight || 2000);
+      const X0 = Math.min(vl, vr), X1 = Math.max(vl, vr), Y0 = Math.min(vt, vb), Y1 = Math.max(vt, vb);
+      ctx.save(); ctx.strokeStyle = rgba(C.muted, 0.9); ctx.lineWidth = 1.5; ctx.fillStyle = C.muted; ctx.font = `11px ${C.font}`;
+      const hatch = (ax, ay, bx, by, dx, dy) => { const n = Math.ceil(Math.hypot(bx - ax, by - ay) / 14); ctx.beginPath(); for (let i = 0; i <= n; i++) { const x = ax + (bx - ax) * i / n, y = ay + (by - ay) * i / n; ctx.moveTo(x, y); ctx.lineTo(x + dx, y + dy); } ctx.globalAlpha = 0.45; ctx.lineWidth = 1; ctx.stroke(); ctx.globalAlpha = 1; ctx.lineWidth = 1.5; };
+      if (room.floor) {
+        const xa = room.wall ? (room.side > 0 ? X0 : room.xw) : X0, xb = room.wall ? (room.side > 0 ? room.xw : X1) : X1;
+        const [ax, ay] = w2s(xa, room.yf), [bx, by] = w2s(xb, room.yf);
+        ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke(); hatch(Math.min(ax, bx), ay, Math.max(ax, bx), by, -8, 8);
+        ctx.textAlign = 'left'; ctx.textBaseline = 'top'; ctx.fillText('Floor', Math.min(ax, bx) + 6, ay + 10);
+      }
+      if (room.wall) {
+        const [ax, ay] = w2s(room.xw, room.floor ? room.yf : Y0), [bx, by] = w2s(room.xw, Y1);
+        const out = (w2s(room.xw + room.side * 10, 0)[0] - ax) > 0 ? 8 : -8;   // hatch on the far side
+        ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke(); hatch(ax, Math.min(ay, by), bx, Math.max(ay, by), out, 8);
+        ctx.save(); ctx.translate(ax + out * 1.6, (ay + by) / 2); ctx.rotate(-Math.PI / 2); ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('Back wall', 0, 0); ctx.restore();
+      }
+      ctx.restore(); ctx.textBaseline = 'alphabetic';
+    }
     // the microphone (shared by every cabinet): drag it anywhere; a dashed line to where its distance is measured from
     if (micOn()) {
       const mc = proj.mic, [mx, my] = w2s(mc.x, mc.y), [ax, ay] = w2s(mc.ax, mc.ay), hot = drag && drag.kind === 'mic';
@@ -5555,7 +5575,7 @@ details.adv summary { cursor: pointer; font-size: 12px; color: var(--muted); tex
 
   function loadDesign(d) {
     if (d && Array.isArray(d.cabs) && d.cabs.length && d.cabs.every((c) => c && Array.isArray(c.panels))) {   // a whole project
-      commit(); proj.cabs = d.cabs.map((c) => Object.assign(baseDesign('Cabinet'), c)); proj.hist = []; proj.stack = d.stack !== false; if (d.mic && typeof d.mic === 'object') proj.mic = Object.assign({ auto: true, on: true }, d.mic);
+      commit(); proj.cabs = d.cabs.map((c) => Object.assign(baseDesign('Cabinet'), c)); proj.hist = []; proj.stack = d.stack !== false; if (d.mic && typeof d.mic === 'object') proj.mic = Object.assign({ auto: true, on: true, floor: true, wall: true, gap: 0 }, d.mic);
       proj.active = Math.max(0, Math.min(proj.cabs.length - 1, d.active || 0)); design = proj.cabs[proj.active]; undo.length = 0; redo.length = 0; showCab(); return;
     }
     if (!d || !Array.isArray(d.panels)) throw new Error('bad');
@@ -6317,7 +6337,7 @@ details.adv summary { cursor: pointer; font-size: 12px; color: var(--muted); tex
   const micOn = () => !!(proj.mic && proj.mic.on !== false && isFinite(proj.mic.x));
   /** where each radiator of a cabinet sits: {x, y, nx, ny} (mm, outward normal), in the solver's radiator order */
   function radGeo(d, A2, Pp) {
-    return Pp.radiators.map((r) => {
+    const out = Pp.radiators.map((r) => {
       const m = /path (\d+) (start|end)/.exec(r.label || '');
       if (m) {
         const P = (A2.paths || []).find((q) => q.src.id === +m[1]); if (!P || !P.m.samples.length) return null;
@@ -6334,6 +6354,8 @@ details.adv summary { cursor: pointer; font-size: 12px; color: var(--muted); tex
       }
       return null;
     });
+    out.free = 1 / (2 * (d.space || 1));   // its pressure in free space (4pi): the floor and wall come back as image sources
+    return out;
   }
   const geoCache = new Map();
   /** a cabinet's analysis, solver network and radiator positions (the one on screen uses the live analysis) */
@@ -6368,20 +6390,40 @@ details.adv summary { cursor: pointer; font-size: 12px; color: var(--muted); tex
   }
   /** follow the default while the mic hasn't been moved by hand */
   function micUpdate() {
-    if (!proj.mic || !proj.mic.auto) return;
-    const m = micDefault(); if (!m) return;
-    Object.assign(proj.mic, m);
+    if (proj.mic && proj.mic.auto) { const m = micDefault(); if (m) { Object.assign(proj.mic, m); proj.mic.side = m.x < m.ax ? 1 : -1; } }
+    roomUpdate();
+  }
+  /** the floor (the bottom of the lowest cabinet) and the back wall (behind the cabinets, on the side away from the mic) */
+  let room = null;
+  function roomUpdate() {
+    const mc = proj.mic; room = null; if (!mc || !(mc.floor || mc.wall)) return;
+    const list = proj.cabs.length ? proj.cabs.map((d, i) => (i === proj.active ? design : d)) : [design];
+    let y0 = Infinity, x0 = Infinity, x1 = -Infinity;
+    for (const d of list) { const b = boxOf(d); if (b) { y0 = Math.min(y0, b.y0); x0 = Math.min(x0, b.x0); x1 = Math.max(x1, b.x1); } }
+    if (!isFinite(y0)) return;
+    const side = mc.side || (isFinite(mc.x) && mc.x > (x0 + x1) / 2 ? -1 : 1), gap = Math.max(0, mc.gap || 0);
+    room = { floor: !!mc.floor, wall: !!mc.wall, yf: y0, xw: side > 0 ? x1 + gap : x0 - gap, side, x0, x1 };
   }
   /** pressure at the mic from one solve of a cabinet, given its radiator positions */
   function micP(s, geo, f) {
     const mc = proj.mic, w = 2 * Math.PI * f, c = HC.AIR.c;
     const r0 = Math.hypot(mc.x - mc.ax, mc.y - mc.ay) / 1000;   // time zero: sound leaving the anchor
+    const rm = room, imgs = !!(rm && (rm.floor || rm.wall)), k = imgs ? geo.free : 1;
     let p = { r: 0, i: 0 };
     s.rad.forEach((r, i) => {
       const g = geo && geo[i];
       if (!g || !r.p1) { if (r.p1) p = HC.add(p, r.p1); return; }
-      const dist = Math.max(0.05, Math.hypot(mc.x - g.x, mc.y - g.y) / 1000);
-      p = HC.add(p, HC.mul(HC.scl(r.p1, 1 / dist), HC.cexp({ r: 0, i: -w * (dist - r0) / c })));
+      // the source and its mirror images in the floor and the back wall (rigid, perfectly reflecting)
+      const pts = [[g.x, g.y]];
+      if (imgs) {
+        if (rm.floor) pts.push([g.x, 2 * rm.yf - g.y]);
+        if (rm.wall) pts.push([2 * rm.xw - g.x, g.y]);
+        if (rm.floor && rm.wall) pts.push([2 * rm.xw - g.x, 2 * rm.yf - g.y]);
+      }
+      for (const [x, y] of pts) {
+        const dist = Math.max(0.05, Math.hypot(mc.x - x, mc.y - y) / 1000);
+        p = HC.add(p, HC.mul(HC.scl(r.p1, k / dist), HC.cexp({ r: 0, i: -w * (dist - r0) / c })));
+      }
     });
     return p;
   }
@@ -6393,16 +6435,22 @@ details.adv summary { cursor: pointer; font-size: 12px; color: var(--muted); tex
     return `<div class="tunebar"><span class="tunettl">Mic</span>
       <label class="row" title="On: SPL is what one microphone hears, every mouth, port and open cone at its real distance and arrival time (shared by all cabinets). Off: Hornresp's 1 m power response, everything summed at one point."><input type="checkbox" id="micOn" ${on || mc.on !== false ? 'checked' : ''}> SPL at the mic</label>
       ${on ? `<span class="note">${mc.auto ? `1 m out from <b>${esc(mc.cab || 'the sub')}</b>'s ${mc.what || 'port'} (follows it)` : `moved by hand · <b>${dist.toFixed(2)} m</b> from the reference point`}. Drag the orange mic in the drawing to move it.</span>
-      ${mc.auto ? '' : '<button id="micReset" title="Put it back 1 m out from the sub\'s front port, and keep it there as you edit">Back to 1 m from the sub</button>'}` : ''}</div>`;
+      ${mc.auto ? '' : '<button id="micReset" title="Put it back 1 m out from the sub\'s front port, and keep it there as you edit">Back to 1 m from the sub</button>'}
+      <label class="row" title="A rigid floor under the lowest cabinet: every source gets a mirror image below it"><input type="checkbox" id="micFloor" ${mc.floor ? 'checked' : ''}> Floor</label>
+      <label class="row" title="A rigid wall behind the cabinets (the side away from the mic), at this gap from the back of the furthest-back cabinet"><input type="checkbox" id="micWall" ${mc.wall ? 'checked' : ''}> Back wall, gap <input type="text" id="micGap" class="num" style="width:4.5em" value="${toU(mc.gap || 0)}" ${mc.wall ? '' : 'disabled'}> ${USUF[unit()].trim()}</label>
+      ${(() => { const want = mc.floor && mc.wall ? 2 : mc.floor || mc.wall ? 1 : 0.5, sp = design.space || 1; return sp !== want ? `<span class="note warn" title="Design → Radiation space sets how the room loads the driver (its radiation impedance); the mic adds the reflections themselves.">Radiation space is ${({ 0.5: '4π', 1: '2π', 2: '1π', 4: '½π' })[sp] || sp}: ${({ 0.5: '4π free space', 1: '2π on the floor', 2: '1π floor + wall' })[want]} matches this room's loading.</span>` : ''; })()}` : ''}</div>`;
   }
   function bindMicBar() {
     if ($('micOn')) $('micOn').onchange = (e) => { proj.mic.on = e.target.checked; if (proj.mic.on && !isFinite(proj.mic.x)) proj.mic.auto = true; simulate(); saveProject(); draw(); };
     if ($('micReset')) $('micReset').onclick = () => { proj.mic.auto = true; simulate(); saveProject(); draw(); };
+    if ($('micFloor')) $('micFloor').onchange = (e) => { proj.mic.floor = e.target.checked; simulate(); saveProject(); draw(); };
+    if ($('micWall')) $('micWall').onchange = (e) => { proj.mic.wall = e.target.checked; simulate(); saveProject(); draw(); };
+    if ($('micGap')) $('micGap').onchange = (e) => { const v = parseL(e.target.value); if (isFinite(v) && v >= 0) proj.mic.gap = v; simulate(); saveProject(); draw(); };
   }
   /** another cabinet's pressure response (with its own DSP and drive), on the same frequencies as R. Cached. */
   const cabResp = new Map();
   function respOf(d) {
-    const key = JSON.stringify(d) + pwrRef + (micOn() ? JSON.stringify([proj.mic.x, proj.mic.y, proj.mic.ax, proj.mic.ay]) : ''); if (cabResp.has(key)) return cabResp.get(key);
+    const key = JSON.stringify(d) + pwrRef + (micOn() ? JSON.stringify([proj.mic.x, proj.mic.y, proj.mic.ax, proj.mic.ay, room]) : ''); if (cabResp.has(key)) return cabResp.get(key);
     const keep = design; let out = null;
     try {
       design = d;   // driver lookups (custom drivers) read the design on screen
@@ -6442,7 +6490,7 @@ details.adv summary { cursor: pointer; font-size: 12px; color: var(--muted); tex
   if (!design) design = makePreset(DEF ? 'default' : 'th');
   try {   // the other cabinets of the project (the one on screen is shl.design)
     const pj = JSON.parse(LS.get('shl.project') || 'null');
-    if (pj && pj.mic && typeof pj.mic === 'object') proj.mic = Object.assign({ auto: true, on: true }, pj.mic);
+    if (pj && pj.mic && typeof pj.mic === 'object') proj.mic = Object.assign({ auto: true, on: true, floor: true, wall: true, gap: 0 }, pj.mic);
     if (pj && Array.isArray(pj.cabs) && pj.cabs.length > 1 && pj.cabs[pj.active] === null) { proj.cabs = pj.cabs.map((d, i) => (i === pj.active ? design : Object.assign(baseDesign('Cabinet'), d))); proj.active = pj.active; proj.stack = pj.stack !== false; }
   } catch (e) { /* one cabinet */ }
   if (!proj.cabs.length) proj.cabs = [design];
