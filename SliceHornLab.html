@@ -129,6 +129,10 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .wbar:empty { display: none; }
 .wbar .sl { grid-template-columns: max-content minmax(60px, 1fr) 5.2em 1.6em; }
 .wbar .sl label { color: var(--ink); font-weight: 600; white-space: nowrap; }
+.wbar .copyrow { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin-bottom: 6px; font-size: 12px; color: var(--ink); }
+.wbar .copyrow > span:first-child { font-weight: 600; }
+.wbar .copyrow .num { padding: 2px 4px; font-size: 12px; }
+.wbar .copyrow .u { font: 11px var(--font-data); color: var(--muted); }
 .wbar .wnote { margin-top: 4px; font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 1.35em; }
 .wbar .wnote b { color: var(--ink); font-weight: 600; font-family: var(--font-data); }
 .wbar .wnote .warn { color: var(--warn); }
@@ -2064,6 +2068,11 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
   const chartCv = $('chart'), cctx = chartCv.getContext('2d');
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   const hyp = Math.hypot;
+  // ---- copies: a cabinet repeated side by side across its width (3-D X), centred on its own middle plane
+  function copiesOf(d) { return Math.max(1, Math.min(16, Math.round((d && d.copies) || 1))); }
+  /** centre-to-centre spacing: the cabinet's outside width plus the gap between neighbours */
+  function copyPitch(d) { return ((d && d.W) || 500) + 2 * ((d && d.t) || 18) + Math.max(0, (d && d.copyGap) || 0); }
+  function copyOffsets(d) { const n = copiesOf(d), p = copyPitch(d); return Array.from({ length: n }, (_, k) => (k - (n - 1) / 2) * p); }
   const LS = { get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch (e) { } } };
 
   // ---------------------------------------------------------------- controls (Rhino-style or Classic) + viewport layout
@@ -2708,9 +2717,11 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
     const hr0 = HC.compositeDriver(drv0.d, drv0.n || 1, drv0.wiring);
     micUpdate();
     curGeo = micOn() ? radGeo(design, A, Pp) : null;
+    const nCop = copiesOf(design);
     for (const f of FREQS) {
       const s = HC.solveAt(Pp, f);
       if (curGeo) s.pff = micP(s, curGeo, f);   // what the mic hears
+      else if (nCop > 1) s.pff = HC.scl(s.pff, nCop);   // no mic: the copies add in phase at one point
       const F = xoverH(f), aF = HC.abs(F);
       const p = HC.mul(s.pff, F);
       out.H.push(p); out.Hraw.push(s.pff);
@@ -3217,7 +3228,7 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
           const f = k * df;
           if (f > fTop) break;
           const s = HC.solveAt(Pp, f);
-          let p = HC.mul(curGeo ? micP(s, curGeo, f) : s.pff, xoverH(f));
+          let p = HC.mul(curGeo ? micP(s, curGeo, f) : HC.scl(s.pff, copiesOf(design)), xoverH(f));
           const taper = f > 800 ? 0.5 * (1 + Math.cos(Math.PI * (f - 800) / (fTop - 800))) : 1;
           Hre[k] = p.r * taper; Him[k] = p.i * taper;
         }
@@ -5100,13 +5111,26 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
       root.querySelectorAll('[data-did]').forEach((b) => b.onclick = () => { sel = [{ t: 'driver', id: +b.dataset.did }]; refreshSide(); draw(); });
     } };
   }
+  /** Copies of this cabinet side by side (3-D X), and the gap between neighbours */
+  function copyRowHtml() {
+    const n = copiesOf(design), rowW = (n - 1) * copyPitch(design) + design.W + 2 * design.t;
+    return `<div class="copyrow" title="Identical copies of this cabinet side by side across its width (the 3-D view's X axis), centred on where this one is. Each copy is driven like this one and is heard by the mic from its own position; with the mic off they add up in phase.">
+      <span>Copies</span><input class="num" id="cabCopies" type="text" inputmode="numeric" value="${n}" style="width:3.2em">
+      <span>side by side, gap</span><input class="num" id="cabGap" type="text" inputmode="decimal" value="${toU(design.copyGap || 0)}" style="width:4.5em" ${n > 1 ? '' : 'disabled'}><span class="u">${USUF[unit()].trim()}</span>
+      ${n > 1 ? `<span class="note">row ${fmtL(rowW)} wide, ${fmtL(copyPitch(design))} centre to centre</span>` : ''}</div>`;
+  }
+  function bindCopyRow() {
+    if ($('cabCopies')) $('cabCopies').onchange = (e) => { const v = Math.round(parseFloat(e.target.value)); if (!(v >= 1)) { e.target.value = copiesOf(design); return; } commit(); design.copies = Math.min(16, v); changed(); };
+    if ($('cabGap')) $('cabGap').onchange = (e) => { const v = parseL(e.target.value); if (!(v >= 0)) { e.target.value = toU(design.copyGap || 0); return; } commit(); design.copyGap = v; changed(); };
+  }
   /** Cabinet width (the dimension into the screen) lives in the pinned top of the side panel, so it is always in reach. */
   function widthBar() {
     const el = $('widthBar'); if (!el) return;
     const wr = widthRange();
     el.title = 'Inside width of the cabinet: how far the side view extends into the screen. Every air-path area (throat, mouth, ports) and every chamber volume is the side-view size × this width. The driver sets the limits: its frame + 1" up to 2 × its frame. A new design starts at frame + 3".';
-    el.innerHTML = sliderRow('dsWs', cabName() ? `<span class="cabtag">${esc(cabName())}</span> width` : 'Cabinet width', design.W, wr.min, wr.max, snapMode().step) + '<div class="wnote" id="wNote"></div>';
+    el.innerHTML = copyRowHtml() + sliderRow('dsWs', cabName() ? `<span class="cabtag">${esc(cabName())}</span> width` : 'Cabinet width', design.W, wr.min, wr.max, snapMode().step) + '<div class="wnote" id="wNote"></div>';
     bindSlider('dsWs', (v) => { ghostSnap(); const r = widthRange(); design.W = Math.min(r.max, Math.max(r.min, v)); }, false, el);
+    bindCopyRow();
     widthNote();
   }
   /** the line under the width slider: what the width is doing to the air path, and how far the response has moved */
@@ -5922,11 +5946,12 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
     const pts = [];
     for (const p of design.panels) {
       const q = HG.panelQuad(p, t).map((v) => [v.x, v.y]); pts.push(...q);
-      objs.push({ key: p.arc ? 'arc:' + p.arc : 'panel:' + p.id, mesh: H3.board(q, 0, W, holes.get(p.id)), color: wood, edge, sel: p.arc ? isSel('arc', p.arc) : isSel('panel', p.id) });
+      const hs = holes.get(p.id);
+      for (const o of copyOffsets(design)) objs.push({ key: p.arc ? 'arc:' + p.arc : 'panel:' + p.id, mesh: H3.board(q, o, W + o, hs && hs.map((h) => ({ ...h, cx: h.cx + o }))), color: wood, edge, sel: p.arc ? isSel('arc', p.arc) : isSel('panel', p.id) });
     }
     if (pts.length >= 3 && UI.sides !== 'hide') {   // side panels: the outline around all the boards
       const hl = H3.hull(pts);
-      if (hl.length >= 3) for (const [k, x0, x1] of [['side:a', -t, 0], ['side:b', W, W + t]]) objs.push({ key: k, mesh: H3.prism(hl, x0, x1), color: wood, edge, alpha: UI.sides === 'ghost' ? 0.13 : 1, nopick: true });
+      if (hl.length >= 3) for (const o of copyOffsets(design)) for (const [k, x0, x1] of [['side:a', -t, 0], ['side:b', W, W + t]]) objs.push({ key: k, mesh: H3.prism(hl, x0 + o, x1 + o), color: wood, edge, alpha: UI.sides === 'ghost' ? 0.13 : 1, nopick: true });
     }
     /** one driver's 3-D body and cone at the given positions across the width (reads `design` for board thickness and custom drivers) */
     const drvMesh = (d, xs) => {
@@ -5951,17 +5976,19 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
       try {
         for (const d of o.d.drivers || []) {
           const dm = driverDims(d.key), n = Math.max(1, Math.round(d.n || 1)), m = n * dm.outer <= w2 + 0.5 ? n : 1;
-          const xs = Array.from({ length: m }, (_, i) => off + w2 * (i + 0.5) / m);
+          const xs = copyOffsets(o.d).flatMap((oc) => Array.from({ length: m }, (_, i) => off + oc + w2 * (i + 0.5) / m));
           if (d.mount) for (const cx of xs) { if (!holes2.has(d.mount.pid)) holes2.set(d.mount.pid, []); holes2.get(d.mount.pid).push({ x: d.x, y: d.y, cx, r: dm.cutout / 2 }); }
           meshes.push(drvMesh(d, xs));
         }
       } catch (e) { console.warn('other cabinet drivers', e); } finally { design = keep; }
-      o.quads.forEach((q0, k) => { const q = q0.map((v) => [v.x, v.y]); all.push(...q); const pid = o.d.panels[k] && o.d.panels[k].id; objs.push({ key: 'other:' + o.i, mesh: H3.board(q, off, off + w2, holes2.get(pid)), color: wood, edge, alpha: 0.35, nopick: true }); });
-      if (all.length >= 3 && UI.sides !== 'hide') { const hl = H3.hull(all); if (hl.length >= 3) for (const [x0, x1] of [[off - t2, off], [off + w2, off + w2 + t2]]) objs.push({ key: 'other:' + o.i, mesh: H3.prism(hl, x0, x1), color: wood, edge, alpha: 0.18, nopick: true }); }
+      const ocs = copyOffsets(o.d);
+      o.quads.forEach((q0, k) => { const q = q0.map((v) => [v.x, v.y]); all.push(...q); const pid = o.d.panels[k] && o.d.panels[k].id, hs = holes2.get(pid);
+        for (const oc of ocs) objs.push({ key: 'other:' + o.i, mesh: H3.board(q, off + oc, off + w2 + oc, hs && hs.filter((h) => h.cx > off + oc && h.cx < off + oc + w2)), color: wood, edge, alpha: 0.35, nopick: true }); });
+      if (all.length >= 3 && UI.sides !== 'hide') { const hl = H3.hull(all); if (hl.length >= 3) for (const oc of ocs) for (const [x0, x1] of [[off - t2, off], [off + w2, off + w2 + t2]]) objs.push({ key: 'other:' + o.i, mesh: H3.prism(hl, x0 + oc, x1 + oc), color: wood, edge, alpha: 0.18, nopick: true }); }
       for (const g of meshes) { objs.push({ key: 'other:' + o.i, mesh: g.body, color: drvBody, edge: drvEdge, alpha: 0.5, nopick: true }); objs.push({ key: 'other:' + o.i, mesh: g.cone, color: drvCone, edge: drvEdge, alpha: 0.5, nopick: true }); }
     }
     for (const d of design.drivers) {
-      const { body, cone } = drvMesh(d, across(d));
+      const { body, cone } = drvMesh(d, copyOffsets(design).flatMap((o) => across(d).map((x) => x + o)));
       const s = isSel('driver', d.id);
       objs.push({ key: 'driver:' + d.id, mesh: body, color: drvBody, edge: drvEdge, sel: s });
       objs.push({ key: 'driver:' + d.id, mesh: cone, color: drvCone, edge: drvEdge, sel: s });
@@ -6000,7 +6027,7 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
   }
   function sync3dNow() {
     const shown = shownVps().filter((id) => id !== '2d'); if (!design || !shown.length) return;
-    const sig = JSON.stringify([micOn() ? [proj.mic, room] : 0, proj.cabs.map((d, i) => (i === proj.active ? 0 : [d.panels, d.W, d.t, d.drivers])), design.panels, design.drivers, design.drivers.map((d) => { const m = driverDims(d.key); return [m.outer, m.depth, m.cutout]; }), design.W, design.t, design.material, sel, UI.mode3d, UI.sides, C.bg, C.accent, unit()]);
+    const sig = JSON.stringify([micOn() ? [proj.mic, room] : 0, proj.cabs.map((d, i) => (i === proj.active ? 0 : [d.panels, d.W, d.t, d.drivers, d.copies, d.copyGap])), design.panels, design.drivers, design.copies, design.copyGap, design.drivers.map((d) => { const m = driverDims(d.key); return [m.outer, m.depth, m.cutout]; }), design.W, design.t, design.material, sel, UI.mode3d, UI.sides, C.bg, C.accent, unit()]);
     const dirty = sig !== sig3; sig3 = sig;
     if (dirty) VPS.forEach((v) => { v.stale = true; });
     let objs = null;
@@ -6550,7 +6577,8 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
       }
       return null;
     });
-    out.free = 1 / (2 * (d.space || 1));   // its pressure in free space (4pi): the floor and wall come back as image sources
+    out.free = 1 / (2 * (d.space || 1));
+    out.copies = copyOffsets(d);   // sideways offsets of the copies (mm)   // its pressure in free space (4pi): the floor and wall come back as image sources
     return out;
   }
   const geoCache = new Map();
@@ -6603,7 +6631,7 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
     let xw = back + side * gap; const held = side * (far - xw) > 0; if (held) xw = far;
     const H = Math.max(300, mc.ceilH || 3657.6);   // ceiling height above the floor
     // side walls: the room's width runs across the cabinets (into the screen); the cabinets' middle plane sits `off` from the room's centre
-    const cabW = Math.max(...list.map((d) => (d.W || 500) + 2 * (d.t || 18))), Wr = Math.max(cabW + 50, mc.roomW || 4876.8);
+    const cabW = Math.max(...list.map((d) => (copiesOf(d) - 1) * copyPitch(d) + (d.W || 500) + 2 * (d.t || 18))), Wr = Math.max(cabW + 50, mc.roomW || 4876.8);
     const offMax = (Wr - cabW) / 2, off = Math.max(-offMax, Math.min(offMax, mc.off || 0));
     const mat = Object.assign({ floor: 'hardwood', ceil: 'sheetrock', wall: 'sheetrock', sides: 'sheetrock' }, mc.mat || {});
     room = { mat, sides: !!mc.sides, Wr, off, offMax, cabW, floor: !!mc.floor, wall: !!mc.wall, ceil: !!mc.ceil, H, yc: y0 + H, yf: y0, xw, side, x0, x1, back, held, bottom: bot && (bot.name || 'the bottom cabinet'), gap: side * (xw - back) };
@@ -6649,16 +6677,19 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
     const rmax = rm ? Object.fromEntries(Object.entries(rm.mat).map(([k, m]) => [k, Math.max(...BANDS.map((b) => reflOf(m, b)))])) : {};
     const list = geo.map((g) => {
       if (!g) return null;
-      if (!rm) return [{ d: Math.max(0.05, Math.hypot(mc.x - g.x, mc.y - g.y, mz) / 1000), n: [0, 0, 0, 0, 0] }];
+      const cps = geo.copies || [0];
+      if (!rm) return cps.map((zc) => ({ d: Math.max(0.05, Math.hypot(mc.x - g.x, mc.y - g.y, zc - mz) / 1000), n: [0, 0, 0, 0, 0] }));
       const out = [];
       const xs = [[g.x, 0]]; if (rm.wall) xs.push([2 * rm.xw - g.x, 1]);
       const ys = chain(g.y - rm.yf, rm.H, rm.floor, rm.ceil, 8);
       const a0 = -rm.off - rm.Wr / 2;   // left side wall; sources sit on the middle plane (z = 0)
-      const zs = rm.sides ? chain(-a0, rm.Wr, true, true, 6) : [[0, 0, 0]];
+      for (const zc of cps) {   // every copy of the cabinet, at its own sideways position
+      const zs = rm.sides ? chain(zc - a0, rm.Wr, true, true, 6) : [[zc - a0, 0, 0]];
       for (const [x, nw] of xs) for (const [y, nf, nc] of ys) for (const [z, nl, nr] of zs) {
         const amax = Math.pow(rmax.wall || 1, nw) * Math.pow(rmax.floor || 1, nf) * Math.pow(rmax.ceil || 1, nc) * Math.pow(rmax.sides || 1, nl + nr);
         if (amax < 0.02) continue;
         out.push({ d: Math.max(0.05, Math.sqrt((mc.x - x) ** 2 + (mc.y - rm.yf - y) ** 2 + (a0 + z - mz) ** 2) / 1000), n: [nf, nc, nw, nl, nr] });
+      }
       }
       return out;
     });
@@ -6739,7 +6770,7 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
         const Re2 = HC.compositeDriver(d0.d, d0.n || 1, d0.wiring).Re, Z2 = pwrRef === 're' ? Re2 : (nominalZ(d, d0) || Re2);
         const P = d.power > 0 ? d.power : 1, k = Math.sqrt(P * Z2) / (A2.net.eg || 2.83);   // its own amp: P watts into Z2
         const geo = micOn() ? radGeo(d, A2, P2) : null;
-        out = { H: FREQS.map((f) => { const s2 = HC.solveAt(P2, f); return HC.scl(HC.mul(geo ? micP(s2, geo, f) : s2.pff, HC.dspH(dsp, f)), k); }), P };
+        out = { H: FREQS.map((f) => { const s2 = HC.solveAt(P2, f); return HC.scl(HC.mul(geo ? micP(s2, geo, f) : HC.scl(s2.pff, copiesOf(d)), HC.dspH(dsp, f)), k); }), P };
       }
     } catch (e) { console.warn('cabinet', d.name, e); out = null; } finally { design = keep; }
     if (cabResp.size > 20) cabResp.clear();
@@ -6801,7 +6832,7 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
     if (!ladder && (e.button !== 0 || document.activeElement === el)) return;   // a focused box: click to place the caret, as usual
     e.preventDefault(); e.stopPropagation();
     const v0 = parseFloat(el.value), dec = ((el.value.split('.')[1] || '').match(/\d*/) || [''])[0].length;
-    const whole = el.id === 'dN';   // counts stay whole numbers
+    const whole = el.id === 'dN' || el.id === 'cabCopies';   // counts stay whole numbers
     const step = dec > 0 ? Math.pow(10, -dec) : !whole && Math.abs(v0) < 10 ? 0.1 : 1;   // small whole numbers (Q 3, 0 dB) still slide finely
     const row = Math.max(0, LADDER.indexOf(LADDER.reduce((a, q) => (Math.abs(Math.log10(q / step)) < Math.abs(Math.log10(a / step)) ? q : a), 1)));
     scrub = { el, id: el.id, idx: [...document.querySelectorAll('input[type=text]')].indexOf(el), x0: e.clientX, y0: e.clientY, v0, v: v0, dec, step, ladder, row, xb: e.clientX, vb: v0, moved: false, committed: false, raf: 0 };
