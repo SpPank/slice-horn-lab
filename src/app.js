@@ -1226,6 +1226,7 @@
     { id: 'box', key: 'R', name: 'Box shell', icon: '<rect x="4" y="4" width="16" height="16" fill="none" stroke="currentColor" stroke-width="3"/>' },
     { id: 'path', key: 'A', name: 'Air path', icon: '<path d="M4 18 C4 6, 12 6, 12 12 S 20 18, 20 6" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="3 2"/><path d="M17 7l3-2 1 4" fill="none" stroke="currentColor" stroke-width="2"/>' },
     { id: 'driver', key: 'D', name: 'Driver', icon: '<path d="M4 6h3l6 4v4l-6 4H4z M13 10h4v4h-4z" fill="none" stroke="currentColor" stroke-width="2"/>' },
+    { id: 'fiber', key: 'G', name: 'Fiberglass: click inside a chamber to fill it, or on a board face to line it', icon: '<path d="M3 8c2-3 4 3 6 0s4 3 6 0 4 3 6 0M3 14c2-3 4 3 6 0s4 3 6 0 4 3 6 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>' },
   ];
   let tool = 'select', sel = [], hover = null, drag = null, draft = null, mouse = { x: 0, y: 0, wx: 0, wy: 0 }, snapInfo = null, align = 'center', spaceDown = false;
   const HINTS = {
@@ -1507,6 +1508,7 @@
       draw(); return;
     }
     if (tool === 'driver') { placeDriver(wx, wy); return; }
+    if (tool === 'fiber') { placeFiber(wx, wy); return; }
   });
   const moveDrag = (wx, wy) => ({ kind: 'move', wx, wy, orig: JSON.parse(JSON.stringify({ panels: design.panels, paths: design.paths, drivers: design.drivers, boundaries: design.boundaries, arcs: design.arcs || [] })), moved: false });
   /** the selectable thing a hit belongs to (a grabbed end or vertex selects its board, divider, curved board or path) */
@@ -1958,6 +1960,68 @@
     if (t && !e.ctrlKey && !e.metaKey) setTool(t.id);
   });
   window.addEventListener('keyup', (e) => { if (e.key === ' ') spaceDown = false; });
+  // ---------------------------------------------------------------- fiberglass
+  // design.fills: [{id, x, y, amt (0..1), dens (kg/m3)}]: a seed point inside the chamber it fills.
+  // design.linings: [{id, pid, side (+1/-1), d (mm), dens (kg/m3)}]: a layer on one face of a board.
+  /** the region (chamber or air path) at a point, -1 if none */
+  function regionAtPt(x, y) { const g = A && A.g; if (!g) return -1; const i = Math.floor((x - g.x0) / g.c), j = Math.floor((y - g.y0) / g.c); return i < 0 || j < 0 || i >= g.nx || j >= g.ny ? -1 : g.lab[j * g.nx + i]; }
+  /** the board face under a point: {p, side} when within the board or a few px outside it */
+  function faceAt(x, y) {
+    let best = null, bd = Infinity;
+    for (const p of design.panels) {
+      const t = p.t || design.t, L = hyp(p.x2 - p.x1, p.y2 - p.y1) || 1, ux = (p.x2 - p.x1) / L, uy = (p.y2 - p.y1) / L;
+      const u = (x - p.x1) * ux + (y - p.y1) * uy; if (u < 0 || u > L) continue;
+      const v = (x - p.x1) * -uy + (y - p.y1) * ux;   // across the board, + on the left of p1 -> p2
+      const dd = Math.abs(v); if (dd < t / 2 + 14 / view.k && dd < bd) { bd = dd; best = { p, side: v >= 0 ? 1 : -1 }; }
+    }
+    return best;
+  }
+  function placeFiber(x, y) {
+    design.fills = design.fills || []; design.linings = design.linings || [];
+    const f = faceAt(x, y);
+    if (f) {   // a board face: line it (or pick the lining already there). The face with air behind it wins; the click side only when both have air
+      const p = f.p, t = p.t || design.t, L = hyp(p.x2 - p.x1, p.y2 - p.y1) || 1, ux = (p.x2 - p.x1) / L, uy = (p.y2 - p.y1) / L;
+      const u = clamp((x - p.x1) * ux + (y - p.y1) * uy, 0, L), air = (sd) => { const o = sd * (t / 2 + 6), r = A && A.regions && A.regions[regionAtPt(p.x1 + ux * u - uy * o, p.y1 + uy * u + ux * o)]; return !!(r && (r.kind === 'chamber' || r.kind === 'path')); };
+      const a1 = air(1), a2 = air(-1); if (a1 !== a2) f.side = a1 ? 1 : -1;
+      const ex = design.linings.find((q) => q.pid === f.p.id && q.side === f.side);
+      if (ex) { sel = [{ t: 'lining', id: ex.id }]; refreshSide(); draw(); return; }
+      commit(); const ln = { id: nid(), pid: f.p.id, side: f.side, d: 25.4, dens: 16 }; design.linings.push(ln); sel = [{ t: 'lining', id: ln.id }];
+      changed(); flash('Lined that face with 1" of 16 kg/m³ fiberglass: set its thickness and density on the right.'); return;
+    }
+    const l = regionAtPt(x, y), r = A && A.regions && A.regions[l];
+    if (!r) { flash('Click inside a chamber to fill it, or on a board face to line it.'); return; }
+    if (r.kind !== 'chamber') { flash('That is an air path: line its walls instead (click on a board face).'); return; }
+    const ex = design.fills.find((q) => regionAtPt(q.x, q.y) === l);
+    if (ex) { sel = [{ t: 'fill', id: ex.id }]; refreshSide(); draw(); return; }
+    commit(); const fl = { id: nid(), x: +x.toFixed(1), y: +y.toFixed(1), amt: 1, dens: 16 }; design.fills.push(fl); sel = [{ t: 'fill', id: fl.id }];
+    changed(); flash('Filled that chamber with 16 kg/m³ fiberglass: set the amount and density on the right.');
+  }
+  const fiberKg = (v) => (typeof v === 'number' && v > 0 ? v : ({ light: 8, std: 16, dense: 32 })[v] || 16);
+  /** draw fills (dotted over the chamber) and linings (a band on the board face) */
+  function drawFiber() {
+    const col = '#e0a85a', g = A && A.g;
+    if (g && (design.fills || []).length) {
+      for (const fl of design.fills) {
+        const l = regionAtPt(fl.x, fl.y); if (l < 1) continue;
+        const s = isSel('fill', fl.id), step = Math.max(1, Math.round(10 / (g.c * view.k))) * 2, a = Math.min(1, fl.amt != null ? fl.amt : 1);
+        ctx.fillStyle = rgba(col, s ? 0.9 : 0.55);
+        for (let j = 0; j < g.ny; j += step) for (let i = (j / step) % 2 ? step / 2 : 0; i < g.nx; i += step) {
+          if (g.lab[j * g.nx + i] !== l) continue;
+          if (a < 1 && ((i * 7 + j * 13) % 100) / 100 > a) continue;   // a part fill shows fewer dots
+          const [px, py] = w2s(g.x0 + (i + 0.5) * g.c, g.y0 + (j + 0.5) * g.c); ctx.fillRect(px - 1, py - 1, 2, 2);
+        }
+        const [sx, sy] = w2s(fl.x, fl.y); ctx.strokeStyle = col; ctx.lineWidth = s ? 2.5 : 1.5; ctx.beginPath(); ctx.arc(sx, sy, 5, 0, 7); ctx.stroke();
+      }
+    }
+    for (const ln of design.linings || []) {
+      const p = design.panels.find((q) => q.id === ln.pid); if (!p) continue;
+      const t = p.t || design.t, L = hyp(p.x2 - p.x1, p.y2 - p.y1) || 1, ux = (p.x2 - p.x1) / L, uy = (p.y2 - p.y1) / L, nx = -uy, ny = ux;
+      const o0 = ln.side * t / 2, o1 = ln.side * (t / 2 + ln.d), s = isSel('lining', ln.id);
+      const q = [[p.x1 + nx * o0, p.y1 + ny * o0], [p.x2 + nx * o0, p.y2 + ny * o0], [p.x2 + nx * o1, p.y2 + ny * o1], [p.x1 + nx * o1, p.y1 + ny * o1]].map(([x, y]) => w2s(x, y));
+      ctx.beginPath(); q.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.closePath();
+      ctx.fillStyle = rgba(col, s ? 0.6 : 0.4); ctx.fill(); ctx.strokeStyle = col; ctx.lineWidth = s ? 2 : 1; ctx.setLineDash([3, 2]); ctx.stroke(); ctx.setLineDash([]);
+    }
+  }
   function deleteSel() {
     if (!sel.length) return; commit();
     for (const s of sel) {
@@ -1966,6 +2030,8 @@
       if (s.t === 'boundary') design.boundaries = design.boundaries.filter((p) => p.id !== s.id);
       if (s.t === 'path') { const gone = design.paths.find((p) => p.id === s.id); if (gone && gone.auto && gone.opening) (design.autoMute = design.autoMute || []).push(gone.opening); design.paths = design.paths.filter((p) => p.id !== s.id); }
       if (s.t === 'driver') design.drivers = design.drivers.filter((p) => p.id !== s.id);
+      if (s.t === 'fill') design.fills = (design.fills || []).filter((q) => q.id !== s.id);
+      if (s.t === 'lining') design.linings = (design.linings || []).filter((q) => q.id !== s.id);
     }
     sel = []; changed();
   }
@@ -2171,6 +2237,7 @@
       const [x, y] = w2s(r.cx, r.cy);
       tag(`${fmtV(r.Vnet || r.V)}${r.fb ? ` · fb ${r.fb.toFixed(0)} Hz` : ''}`, x, y, C.chamber, true);
     });
+    drawFiber();
     // paths
     if (A && A.paths) A.paths.forEach((P, pi) => drawPath(P, pi));
     design.paths.forEach((p) => { if (!A || !A.paths || !A.paths.some((q) => q.src.id === p.id)) drawPolyline(p.pts, C.air, true); });
@@ -3265,6 +3332,26 @@
         if (k === 'Vas' || k === 'Fs') { /* keep Mms consistent with Vas when user edits compliance */ if (k === 'Vas') design.custom[key].Mms = undefined; }
         changed();
       };
+      return;
+    }
+    if (one && (one.t === 'fill' || one.t === 'lining')) {
+      const isFill = one.t === 'fill', arr = isFill ? design.fills || [] : design.linings || [], it = arr.find((q) => q.id === one.id);
+      if (!it) { sel = []; return inspector(); }
+      const kg = fiberKg(it.dens), fp = HG.fiberProps(kg), r = isFill ? A && A.regions && A.regions[regionAtPt(it.x, it.y)] : null;
+      h += `<h3>Fiberglass ${isFill ? 'fill' : 'lining'}</h3>
+        <div class="grid2">
+          ${isFill ? `<label>Amount (% of the chamber) ${numIn('fbAmt', Math.round((it.amt != null ? it.amt : 1) * 100))}</label>` : `<label>Thickness (${USUF[unit()].trim()}) ${numIn('fbD', toU(it.d))}</label>`}
+          <label>Density (kg/m³) ${numIn('fbKg', kg)}</label>
+        </div>
+        <div class="note">${isFill ? `Filling makes the chamber act bigger at low frequencies (the fibres take up the heat of compression; up to +40% when full) and damps it around the changeover. ${r ? `Chamber ${fmtV(r.Vnet || r.V)}.` : ''}` : 'A lining soaks up sound travelling past it (more at higher frequencies), and takes its thickness out of the airway.'}
+          At ${kg} kg/m³: heat-exchange changeover ${(fp.wt / 2 / Math.PI).toFixed(0)} Hz, flow resistivity ${Math.round(fp.sigma / 100) * 100} Pa·s/m². Loose batts are about 10–16 kg/m³, rigid board (OC 703) about 48.</div>
+        <div class="row"><button id="fbDel">Remove</button></div>`;
+      el.innerHTML = h;
+      const upd = (fn) => (e) => { const v = fn(e.target.value); if (v == null) { inspector(); return; } commit(); Object.assign(it, v); changed(); };
+      if ($('fbAmt')) $('fbAmt').onchange = upd((v) => { const n = parseFloat(v); return n > 0 ? { amt: Math.min(100, n) / 100 } : null; });
+      if ($('fbD')) $('fbD').onchange = upd((v) => { const n = parseL(v); return n > 0 ? { d: Math.min(300, n) } : null; });
+      $('fbKg').onchange = upd((v) => { const n = parseFloat(v); return n >= 2 && n <= 200 ? { dens: n } : null; });
+      $('fbDel').onclick = () => { deleteSel(); };
       return;
     }
     if (sel.length > 1) { el.innerHTML = `<h3>${sel.length} items selected</h3><div class="note">Drag to move them together, arrow keys nudge 1 mm (Shift: 10 mm), Ctrl+D duplicates, Del deletes.</div>`; return; }
@@ -4521,6 +4608,7 @@
     for (const g of d.arcs || []) for (const k of ['a', 'm', 'b']) if (g[k]) g[k] = { x: r(g[k].x + dx), y: r(g[k].y + dy) };
     for (const p of d.paths || []) p.pts = (p.pts || []).map((q) => ({ ...q, x: r(q.x + dx), y: r(q.y + dy) }));
     for (const v of d.drivers || []) { v.x = r(v.x + dx); v.y = r(v.y + dy); }
+    for (const f of d.fills || []) { f.x = r(f.x + dx); f.y = r(f.y + dy); }   // fiberglass fills follow their chamber
     if (d.target && d.target.pts) { /* frequencies, not positions */ }
   }
   const boxOf = (d) => { let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity; for (const p of d.panels || []) { const h = (p.t || d.t || 18) / 2; x0 = Math.min(x0, p.x1 - h, p.x2 - h); x1 = Math.max(x1, p.x1 + h, p.x2 + h); y0 = Math.min(y0, p.y1 - h, p.y2 - h); y1 = Math.max(y1, p.y1 + h, p.y2 + h); } return isFinite(x0) ? { x0, x1, y0, y1 } : null; };

@@ -82,6 +82,7 @@ Every number box in the app (filters, PEQs, width, power, driver parameters, del
 | **R** | Box | Drag the outside corners; four boards are placed inside that outline. |
 | **A** | Air path | Click through the middle of the channel from the closed end/throat to the mouth, then Enter or double-click. Usually not needed: paths are found automatically. |
 | **D** | Driver | Click a board to mount a driver; it faces the side you clicked. **F** flips it. |
+| **G** | Fiberglass | Click **inside a chamber** to fill it, or **on a board** to line it (the lining goes on the face with air behind it). Select one to set its amount (fill, %) or thickness (lining) and its **density in kg/m³**; Del removes it. See *Fiberglass* below. |
 | **0** | Fit | Zoom to fit. Wheel zooms; right-drag or Space-drag pans. |
 | **?** | Help | Opens the quick how-to panel (also the **?** button at the bottom of the toolbar). It opens by itself on your first visit. |
 | **Ctrl Z / Ctrl Shift Z** | Undo / redo | Also the Undo / Redo buttons. |
@@ -94,6 +95,12 @@ Every number box in the app (filters, PEQs, width, power, driver parameters, del
 - **Right-click a driver** to choose front or rear mounting and flip it. Drag it along its board; it turns red and stays put if it would hit another board.
 - **Parts list** (right panel): a slider per board to change its length, with names worked out automatically from what each board does. Select a board and pick its **Role** to override.
 - **Air paths** are found automatically from the mouths and vents (Design → *Find air paths automatically*). A path you edit by hand stays as you drew it.
+
+### Fiberglass
+
+- **Filling a chamber** makes it act bigger at low frequencies and damps it: the fibres take up the heat of compression, so below a changeover frequency the air is squeezed isothermally (up to **+40 %** compliance when full) and around the changeover it loses energy. The changeover comes from the density (6 µm glass fibres, Champoux–Allard): about 30 Hz at 8 kg/m³, 130 Hz at 16, 290 Hz at 24 and 1.2 kHz at 48 (rigid board), so denser fill gives more of the gain across the bass. A fully isothermal fill matches an empty box 1.4× the size exactly.
+- **Lining a board** adds an absorbing wall to the air path past it (Miki's model of a fibrous layer of that thickness on a hard board, flow resistivity from the density by Bies & Hansen: about 6,000 Pa·s/m² at 16 kg/m³, 32,000 at 48), and takes its thickness out of the open airway. It damps pipe and horn resonances, more at higher frequencies. A lining on a chamber wall also counts toward that chamber's fill.
+- Both are approximations: the fibres' own motion and the air-flow resistance through a stuffed chamber aren't modelled.
 
 ### Quantize the build
 **Design → Quantize the build (mm · degrees)** rounds every board end to the nearest mm (or any step) and every board angle to the nearest 5° (or any step), while keeping corners and T-joints joined. Handy before cutting. **Ctrl Z** undoes it. Switch the grid to **mm** afterwards so new edits stay on whole millimetres.

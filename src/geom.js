@@ -296,6 +296,25 @@
       if (pointInQuad(q, x, y)) g.lab[j * g.nx + i] = -1;
     }
   }
+  // Fiberglass from its bulk density (kg/m3), glass 2500 kg/m3, fibres 6 um across:
+  //  wt    = thermal relaxation of the air in it, 8 alpha / L'^2 with L' = r (1 - s) / s (Champoux-Allard; s = solid share)
+  //  sigma = flow resistivity (Pa s/m2), Bies & Hansen: 27.3 (rho / rho_f)^1.53 eta / d^2
+  function fiberProps(kg) {
+    const rho = typeof kg === 'number' && kg > 0 ? kg : ({ light: 8, std: 16, dense: 32 })[kg] || 16;
+    const s = Math.min(0.2, rho / 2500), r = 3e-6, Lt = r * (1 - s) / s;
+    return { kg: rho, wt: 8 * 2.16e-5 / (Lt * Lt), sigma: 27.3 * Math.pow(s, 1.53) * 1.81e-5 / (6e-6 * 6e-6) };
+  }
+  /** lining thickness (mm, 0 = none) on the board face that a wall point (x, y) lies on, with its density */
+  function liningAt(design, x, y) {
+    for (const ln of design.linings || []) {
+      const p = design.panels.find((q) => q.id === ln.pid); if (!p) continue;
+      const t = p.t || design.t, L = Math.hypot(p.x2 - p.x1, p.y2 - p.y1) || 1, ux = (p.x2 - p.x1) / L, uy = (p.y2 - p.y1) / L, nx = -uy, ny = ux, o = ln.side * t / 2;
+      const ax = p.x1 + nx * o, ay = p.y1 + ny * o, u = (x - ax) * ux + (y - ay) * uy;
+      if (u < -2 || u > L + 2) continue;
+      if (Math.abs((x - ax) * nx + (y - ay) * ny) < 4) return ln;
+    }
+    return null;
+  }
   function cellOf(g, x, y) {
     const i = Math.floor((x - g.x0) / g.c), j = Math.floor((y - g.y0) / g.c);
     if (i < 0 || j < 0 || i >= g.nx || j >= g.ny) return -2;
@@ -730,10 +749,16 @@
         if (S[i].s - last.s >= 30 || Math.abs(S[i + 1].h - 2 * S[i].h + S[i - 1].h) > 0.04 * S[i].h) keep.push(S[i]);
       }
       if (S.length > 1) keep.push(S[S.length - 1]);
+      // lining on the walls each side of a sample (found where its straight side rays hit)
+      const lin = (q) => { if (!q._lin) { q._lin = [liningAt(design, q.x + q.nx * q.dL0, q.y + q.ny * q.dL0), liningAt(design, q.x - q.nx * q.dR0, q.y - q.ny * q.dR0)]; } return q._lin; };
+      const openH = (q) => { const l = lin(q); return Math.max(0.3 * q.h, q.h - (l[0] ? l[0].d : 0) - (l[1] ? l[1].d : 0)); };
       for (let i = 1; i < keep.length; i++) {
         const a = keep[i - 1], b = keep[i];
         const L = (b.s - a.s) / 1000; if (L <= 0) continue;
-        pieces.push({ type: 'con', S1: a.h * W / 1e6, S2: b.h * W / 1e6, L, P1: 2 * (a.h + W) / 1000, P2: 2 * (b.h + W) / 1000 });
+        const ha = openH(a), hb = openH(b), piece = { type: 'con', S1: ha * W / 1e6, S2: hb * W / 1e6, L, P1: 2 * (ha + W) / 1000, P2: 2 * (hb + W) / 1000 };
+        const ls = [...lin(a), ...lin(b)].filter(Boolean);
+        if (ls.length) piece.lin = { Pl: W / 1000 * ls.length / 2, d: ls.reduce((s, q) => s + q.d, 0) / ls.length / 1000, sigma: ls.reduce((s, q) => s + fiberProps(q.dens).sigma, 0) / ls.length };
+        pieces.push(piece);
       }
       return pieces;
     };
@@ -812,6 +837,17 @@
         if (QL > 0) { const R = QL / (2 * Math.PI * fb * Ca); net.lumped.push({ a: id, b: 'gnd', Z: () => ({ r: R, i: 0 }) }); }
       }
       if (design.fill && design.fill[l]) ch.Qa = design.fill[l];
+      {   // fiberglass: clicked fills in this chamber, plus wall linings that face into it (their volume share)
+        let phi = 0, dens = null;
+        for (const f of design.fills || []) if (labelAt(g, f.x, f.y) === l) { phi += f.amt != null ? f.amt : 1; dens = dens || f.dens; }
+        for (const ln of design.linings || []) {
+          const p = design.panels.find((q) => q.id === ln.pid); if (!p) continue;
+          const t = p.t || design.t, L = Math.hypot(p.x2 - p.x1, p.y2 - p.y1) || 1, ux = (p.x2 - p.x1) / L, uy = (p.y2 - p.y1) / L, o = ln.side * (t / 2 + ln.d / 2);
+          let hits = 0; for (let k = 0; k < 10; k++) { const u = L * (k + 0.5) / 10; if (labelAt(g, p.x1 + ux * u - uy * o, p.y1 + uy * u + ux * o) === l) hits++; }
+          if (hits) { phi += (hits / 10) * L * ln.d * W / (Vnet * 1e6); dens = dens || ln.dens; }
+        }
+        if (phi > 0) { ch.fill = { phi: Math.min(1, phi), wt: fiberProps(dens).wt }; r.fill = ch.fill.phi; }
+      }
       net.chambers.push(ch);
     });
     // finalise node ids via union-find
@@ -851,5 +887,5 @@
     return o;
   }
 
-  root.HornGeom = { ROLES, JOINT_TYPES, computeJoints, analyse, autoPaths, summary, panelQuad, polyLength, pointAt, project, pointInQuad, castRay, quadEdges, labelAt };
+  root.HornGeom = { fiberProps, liningAt, ROLES, JOINT_TYPES, computeJoints, analyse, autoPaths, summary, panelQuad, polyLength, pointAt, project, pointInQuad, castRay, quadEdges, labelAt };
 })(typeof module !== 'undefined' && module.exports ? module.exports : (typeof window !== 'undefined' ? window : globalThis));

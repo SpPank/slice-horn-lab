@@ -122,6 +122,16 @@
 
   /** ABCD of one segment. seg = {type:'cyl'|'con'|'exp', S1, S2, L, P1?, P2?}
    *  lossMul: multiplier on Kirchhoff losses (0 = lossless). */
+  /** normalised wall admittance (rho c / Zs) of a fibrous layer d (m) thick on a hard backing, flow resistivity sigma
+   *  (Pa s/m2), at omega: Miki's model (e^{jwt}), locally reacting */
+  function linerBeta(omega, d, sigma, air = AIR) {
+    const f = omega / (2 * Math.PI), X = Math.max(1e-5, f / sigma), a = Math.pow(X, -0.632), b = Math.pow(X, -0.618);
+    const Zm = cx(air.rho * air.c * (1 + 0.070 * a), -air.rho * air.c * 0.107 * a);
+    const km = cx(omega / air.c * (1 + 0.109 * b), -omega / air.c * 0.160 * b);
+    const kd = scl(km, d), cot = div(ccos(kd), csin(kd));
+    const Zs = mul(cx(0, -1), mul(Zm, cot));
+    return div(cx(air.rho * air.c), Zs);
+  }
   function segABCD(seg, omega, lossMul, air = AIR) {
     const k0 = omega / air.c;
     const L = seg.L;
@@ -133,17 +143,22 @@
       alpha = lossMul * wallAlpha(omega, Sm, Pm, air);
     }
     alpha += 1e-7 * k0; // tiny loss keeps exact resonances non-singular
-    const k = cx(k0 + alpha, -alpha);
+    let k = cx(k0 + alpha, -alpha);
     const kr = div(k, cx(k0));                 // k'/k
     const rhoE = scl(mul(kr, kr), air.rho);    // effective density
     const jwr = mul(cx(0, omega), rhoE);       // j w rho'
+    if (seg.lin && seg.lin.Pl > 0 && seg.lin.d > 0) {   // lined walls: k^2 = k^2 - j k0 (Pl / S) beta (the walls take in and lose sound)
+      const beta = linerBeta(omega, seg.lin.d, seg.lin.sigma || 9000, air);
+      k = csqrt(sub(mul(k, k), mul(cx(0, k0 * seg.lin.Pl / Sm), beta)));
+      if (k.i > 0) k = neg(k);   // the decaying root
+    }
     let type = seg.type;
     if (type !== 'exp' && Math.abs(seg.S2 / seg.S1 - 1) < 1e-6) type = 'cyl';
     if (type === 'exp' && Math.abs(Math.log(seg.S2 / seg.S1)) < 1e-9) type = 'cyl';
 
     if (type === 'cyl') {
       const kL = scl(k, L);
-      const Zc = div(scl(mul(kr, cx(1)), air.rho * air.c), cx(seg.S1)); // rho c k'/k / S
+      const Zc = div(scl(rhoE, omega), scl(k, seg.S1));               // w rho' / (k S)  (= rho c k'/k / S without lining)
       const c = ccos(kL), s = csin(kL);
       return [c, mul(J, mul(Zc, s)), div(mul(J, s), Zc), c];
     }
@@ -324,6 +339,10 @@
     for (const c of P.chambers) {
       const Ca = c.V / (air.rho * air.c * air.c);
       let y = cx(0, w * Ca);
+      if (c.fill && c.fill.phi > 0) {   // fibre-filled share phi: compliance x [gamma - (gamma-1) / (1 + wt/(jw))] (isothermal below wt)
+        const g = 1.4, F = sub(cx(g), scl(inv(cx(1, -c.fill.wt / w)), g - 1)), ph = Math.min(1, c.fill.phi);
+        y = mul(cx(0, w * Ca), add(cx(1 - ph), scl(F, ph)));
+      }
       if (c.Qa) y = add(y, cx(w * Ca / c.Qa)); // absorption: G = wC/Q
       addY(c.ni, c.ni, y);
     }
@@ -461,7 +480,7 @@
   }
 
   root.HornCore = {
-    AIR, cx, add, sub, mul, div, inv, abs, arg, scl, cexp, zRad, voiceCoilZ, segABCD, chainABCD, tsToDriver, driverToTS,
+    AIR, cx, add, sub, mul, div, inv, abs, arg, scl, cexp, linerBeta, zRad, voiceCoilZ, segABCD, chainABCD, tsToDriver, driverToTS,
     compositeDriver, prepare, solveAt, sweep, logFreqs, besselJ1, struveH1, protoPoles, dspH,
   };
 })(typeof module !== 'undefined' && module.exports ? (module.exports = {}, module.exports) : (typeof window !== 'undefined' ? window : globalThis));
