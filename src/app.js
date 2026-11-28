@@ -2962,9 +2962,24 @@
   }
   addEventListener('pointerup', slideEnd, true); addEventListener('pointercancel', slideEnd, true);
   const r2 = (v) => Math.round(v * 100) / 100;
+  /** tick marks along a length slider: every foot when the grid is in inches, every metre in cm / mm; small labels
+   *  on each when they fit, else on every 5th. Positions follow the thumb's travel (8 px in from each end). */
+  function sliderTicks(min, max) {
+    min = +min; max = +max; if (!(max > min)) return '';
+    const ft = unit() === 'in', u = ft ? 304.8 : 1000, k0 = Math.ceil(min / u - 1e-9), k1 = Math.floor(max / u + 1e-9), n = k1 - k0 + 1;
+    if (n < 1 || n > 60) return '';
+    const every = n <= 8 ? 1 : n <= 30 ? 5 : 10;
+    let h = '';
+    for (let k = k0; k <= k1; k++) {
+      const f = (k * u - min) / (max - min), x = `calc(8px + (100% - 16px) * ${f.toFixed(4)})`;
+      h += `<i style="left:${x}"></i>`;
+      if (k % every === 0) h += `<b style="left:${x}">${k}${ft ? '′' : ' m'}</b>`;
+    }
+    return `<div class="ticks" aria-hidden="true">${h}</div>`;
+  }
   function sliderRow(id, labelTxt, val, min, max, step, isAngle) {
     const shown = isAngle ? val.toFixed(1) : toU(val);
-    return `<div class="sl"><label for="${id}">${labelTxt}</label><input type="range" id="${id}" min="${min}" max="${max}" step="${step}" value="${val}"><input class="num" id="${id}_t" type="text" inputmode="decimal" value="${shown}" aria-label="${String(labelTxt || "value").replace(/<[^>]+>/g, "")}"><span class="u">${isAngle ? '°' : USUF[unit()].trim()}</span></div>`;
+    return `<div class="sl"><label for="${id}">${labelTxt}</label><div class="rw"><input type="range" id="${id}" min="${min}" max="${max}" step="${step}" value="${val}">${isAngle ? '' : sliderTicks(min, max)}</div><input class="num" id="${id}_t" type="text" inputmode="decimal" value="${shown}" aria-label="${String(labelTxt || "value").replace(/<[^>]+>/g, "")}"><span class="u">${isAngle ? '°' : USUF[unit()].trim()}</span></div>`;
   }
   function bindSlider(id, apply, isAngle, root) {
     const r = (root || document).querySelector('#' + CSS.escape(id)), tbox = (root || document).querySelector('#' + CSS.escape(id + '_t'));
