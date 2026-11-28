@@ -4648,12 +4648,18 @@
     const el = $('cabTabs'); if (!el) return;
     proj.cabs[proj.active] = design;
     el.innerHTML = proj.cabs.map((d, i) => `<button class="cab ${i === proj.active ? 'on' : ''}" role="tab" aria-selected="${i === proj.active}" data-i="${i}" title="${i === proj.active ? 'Double-click to rename' : 'Switch to this cabinet'}">${esc(d.name || 'Cabinet ' + (i + 1))}</button><button class="eye ${d.hidden ? 'off' : ''}" data-eye="${i}" title="${d.hidden ? 'Hidden: not heard and not drawn. Click to show it again' : 'Hide this cabinet: leave it out of the sound and the picture'}" aria-label="${d.hidden ? 'Show' : 'Hide'} ${esc(d.name || 'cabinet')}" aria-pressed="${!!d.hidden}"><svg viewBox="0 0 24 24" width="14" height="14"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="3" fill="currentColor"/>${d.hidden ? '<path d="M3 3l18 18" stroke="currentColor" stroke-width="2.4"/>' : ''}</svg></button>${proj.cabs.length > 1 ? `<button class="x" data-x="${i}" title="Remove this cabinet from the project" aria-label="Remove ${esc(d.name || 'cabinet')}">×</button>` : ''}`).join('') +
-      `<button id="cabAdd" title="Add a cabinet to this project">+ Cabinet</button><span class="grow"></span>` +
+      `<button id="cabAdd" title="Add a cabinet to this project">+ Cabinet</button>` +
+      ((proj.mic && proj.mic.panels) || []).map((q, i) => `<button class="pan" data-pe="${i}" title="Edit this acoustic panel">${esc(q.name || 'Panel ' + (i + 1))}</button><button class="eye ${q.hidden ? 'off' : ''}" data-peye="${i}" title="${q.hidden ? 'Hidden: not heard and not drawn. Click to show it again' : 'Hide this panel'}" aria-label="${q.hidden ? 'Show' : 'Hide'} ${esc(q.name || 'panel')}" aria-pressed="${!!q.hidden}"><svg viewBox="0 0 24 24" width="14" height="14"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="3" fill="currentColor"/>${q.hidden ? '<path d="M3 3l18 18" stroke="currentColor" stroke-width="2.4"/>' : ''}</svg></button><button class="x" data-px="${i}" title="Remove this panel" aria-label="Remove ${esc(q.name || 'panel')}">×</button>`).join('') +
+      `<button id="panAdd" title="Add an acoustic panel on a wall, the floor or the ceiling">+ Panel</button><span class="grow"></span>` +
       (proj.cabs.length > 1 ? `<label title="Draw every cabinet and their sum on the SPL graph"><input type="checkbox" id="cabStack" ${proj.stack ? 'checked' : ''}> Show the stack on SPL</label>` : '');
     el.querySelectorAll('[data-i]').forEach((b) => { b.onclick = () => switchCab(+b.dataset.i); b.ondblclick = () => { if (+b.dataset.i !== proj.active) return; const n = prompt('Cabinet name', design.name || ''); if (n != null && n.trim()) { commit(); design.name = n.trim(); changed(); } }; });
     el.querySelectorAll('[data-x]').forEach((b) => b.onclick = () => delCab(+b.dataset.x));
     el.querySelectorAll('[data-eye]').forEach((b) => b.onclick = () => { const i = +b.dataset.eye, d = i === proj.active ? design : proj.cabs[i]; if (!d) return; d.hidden = !d.hidden || undefined; if (i !== proj.active) proj.cabs[i] = d; changed(); });
     $('cabAdd').onclick = addCab;
+    $('panAdd').onclick = () => panelDialog(-1);
+    el.querySelectorAll('[data-pe]').forEach((b) => b.onclick = () => panelDialog(+b.dataset.pe));
+    el.querySelectorAll('[data-peye]').forEach((b) => b.onclick = () => { const q = proj.mic.panels[+b.dataset.peye]; if (!q) return; q.hidden = !q.hidden || undefined; panelsChanged(); });
+    el.querySelectorAll('[data-px]').forEach((b) => b.onclick = () => { const i = +b.dataset.px, q = proj.mic.panels[i]; if (!q || !confirm(`Remove “${q.name || 'Panel ' + (i + 1)}”?`)) return; proj.mic.panels.splice(i, 1); panelsChanged(); });
     if ($('cabStack')) $('cabStack').onchange = (e) => { proj.stack = e.target.checked; saveProject(); drawChart(); refreshLegend(); };
   }
   function showCab() { sel = []; if (cmd) endCmd(); refit3d(); fit(); changed(); setPickerText(); renderSnap(); renderViewSide(); }
@@ -4677,6 +4683,67 @@
       m.querySelector('#aBlank').onclick = () => add(Object.assign(baseDesign('Cabinet ' + (proj.cabs.length + 1)), { W: design.W, t: design.t, snap: design.snap }));   // (a blank one has no boards, so nothing to move)
       m.querySelector('#aPre').onchange = (e) => { if (e.target.value) add(makePreset(e.target.value)); };
     });
+  }
+  // ---------------------------------------------------------------- acoustic panels (not cabinets)
+  // proj.mic.panels: [{name, surf, u, v, w, h, d, dens (kg/m3), gap, hidden}] -- see SURF for what u and v measure
+  const LBFT3 = 16.0185;   // kg/m3 per lb/ft3
+  const imperial = () => unit() === 'in';
+  function panelsChanged() { roomUpdate(); simulate(); saveProject(); draw(); renderCabTabs(); }
+  /** a sensible spot on a surface for a w x h panel: where the mic's first reflections land, roughly */
+  function panelSpot(sf, w, h) {
+    const rm = room, mc = proj.mic || {}, z = micZAbs(), out = rm && isFinite(mc.x) ? Math.abs(rm.xw - mc.x) / 2 : 1000, my = rm && isFinite(mc.y) ? mc.y - rm.yf : 600;
+    if (sf === 'back') return { u: Math.round(z), v: Math.round(h / 2) };
+    if (sf === 'left' || sf === 'right') return { u: Math.round(Math.max(w / 2, out)), v: Math.round(Math.max(h / 2, my)) };
+    return { u: Math.round(z), v: Math.round(Math.max(h / 2, out)) };
+  }
+  function panelDialog(i) {
+    const ps = proj.mic.panels = proj.mic.panels || [], old = ps[i], isNew = !old;
+    const q = old ? { ...old } : { surf: 'back', w: 609.6, h: 1219.2, d: 101.6, dens: 48 };
+    if (isNew) Object.assign(q, panelSpot(q.surf, q.w, q.h));
+    const U = USUF[unit()].trim(), dU = imperial() ? 'lb/ft³' : 'kg/m³', dv = (kg) => +(imperial() ? kg / LBFT3 : kg).toFixed(imperial() ? 2 : 1);
+    const f = (id, v, len = true) => `<input class="num" id="${id}" type="text" inputmode="decimal" ${len ? 'data-len="1"' : ''} value="${v}" style="width:6em">`;
+    const S = SURF[q.surf] || SURF.back, cap = (t) => t[0].toUpperCase() + t.slice(1);
+    modal(`<h3 style="margin:0">${isNew ? 'Add an acoustic panel' : 'Acoustic panel'}</h3>
+      <div class="note">A slab of fiberglass flat on a wall, the floor or the ceiling. It soaks the first reflection that lands on it, and the sound that passes through it.</div>
+      <div class="grid2">
+        <label>Name <input type="text" id="pnName" value="${esc(q.name || 'Panel ' + (isNew ? ps.length + 1 : i + 1))}"></label>
+        <label>Goes on <select id="pnSurf">${Object.entries(SURF).map(([k, v]) => `<option value="${k}" ${k === q.surf ? 'selected' : ''}>${v[0]}</option>`).join('')}</select></label>
+        <label>Width (${U}) ${f('pnW', toU(q.w))}</label>
+        <label>Height (${U}) ${f('pnH', toU(q.h))}</label>
+        <label>Thickness (${U}) ${f('pnD', toU(q.d))}</label>
+        <label>Density (${dU}) ${f('pnK', dv(q.dens || 48), false)}</label>
+        <label><span id="pnUl">${cap(S[1])}</span> (${U}) ${f('pnU', toU(q.u))}</label>
+        <label><span id="pnVl">${cap(S[2])}</span> (${U}) ${f('pnV', toU(q.v))}</label>
+      </div>
+      <div class="note" id="pnNote"></div>
+      <div class="row">${isNew ? '' : '<button id="pnDel">Remove</button><span class="grow" style="flex:1"></span>'}<button id="pnOk" class="primary">${isNew ? 'Add panel' : 'Save'}</button></div>`, (m, close) => {
+      const g = (id) => m.querySelector('#' + id);
+      const where = () => { const sf = g('pnSurf').value, T = SURF[sf]; g('pnUl').textContent = cap(T[1]); g('pnVl').textContent = cap(T[2]);
+        g('pnNote').textContent = (sf === 'back' ? 'Across: from the room’s centre line (+ toward the right-hand wall as you face the speakers from the mic). Up: to the panel’s middle, from the floor.'
+          : sf === 'left' || sf === 'right' ? 'From back wall: to the panel’s middle. Up: to its middle, from the floor.'
+          : 'Across: from the room’s centre line. From back wall: to the panel’s middle.') + (room ? '' : ' Turn on the room surfaces in the Mic bar for panels to count.'); };
+      where();
+      g('pnSurf').onchange = () => { const w = parseL(g('pnW').value) || q.w, h = parseL(g('pnH').value) || q.h, p = panelSpot(g('pnSurf').value, w, h); g('pnU').value = toU(p.u); g('pnV').value = toU(p.v); where(); };
+      g('pnOk').onclick = () => {
+        const w = parseL(g('pnW').value), h = parseL(g('pnH').value), d = parseL(g('pnD').value), u = parseL(g('pnU').value), v = parseL(g('pnV').value);
+        let k = parseFloat(g('pnK').value); if (imperial()) k *= LBFT3;
+        if (!(w > 0 && h > 0 && d > 0 && isFinite(u) && isFinite(v))) { flash('Width, height and thickness need sizes above zero.'); return; }
+        if (!(k >= 2 && k <= 300)) { flash(imperial() ? 'Density: between 0.12 and 18.7 lb/ft³.' : 'Density: between 2 and 300 kg/m³.'); return; }
+        Object.assign(q, { name: g('pnName').value.trim() || undefined, surf: g('pnSurf').value, w, h, d, u, v, dens: +k.toFixed(2) });
+        if (isNew) ps.push(q); else ps[i] = q;
+        close(); panelsChanged();
+      };
+      if (g('pnDel')) g('pnDel').onclick = () => { ps.splice(i, 1); close(); panelsChanged(); };
+    });
+  }
+  /** a panel's box in the room (x as in the side view, y up, z across from the room's centre) */
+  function panelBox(q, R) {
+    const sd = R.side || 1, ox = (o) => R.xw - sd * o, gp = q.gap || 0, lo = (a, b) => Math.min(a, b), hi = (a, b) => Math.max(a, b);
+    let b;
+    if (q.surf === 'back') { const a = R.xw - sd * gp, c = R.xw - sd * (gp + q.d); b = { x0: lo(a, c), x1: hi(a, c), y0: R.yf + q.v - q.h / 2, y1: R.yf + q.v + q.h / 2, z0: q.u - q.w / 2, z1: q.u + q.w / 2 }; }
+    else if (q.surf === 'floor' || q.surf === 'ceil') { const a = ox(q.v - q.h / 2), c = ox(q.v + q.h / 2), y0 = q.surf === 'floor' ? R.yf + gp : R.yc - gp - q.d; b = { x0: lo(a, c), x1: hi(a, c), y0, y1: y0 + q.d, z0: q.u - q.w / 2, z1: q.u + q.w / 2 }; }
+    else { const a = ox(q.u - q.w / 2), c = ox(q.u + q.w / 2), z0 = q.surf === 'left' ? -R.Wr / 2 + gp : R.Wr / 2 - gp - q.d; b = { x0: lo(a, c), x1: hi(a, c), y0: R.yf + q.v - q.h / 2, y1: R.yf + q.v + q.h / 2, z0, z1: z0 + q.d }; }
+    return Object.assign(b, { dens: q.dens || 48, frac: 1, face: Math.min(q.w, q.h), zc: 0, rot: null });
   }
   function delCab(i) {
     if (proj.cabs.length < 2) return;
@@ -4810,7 +4877,9 @@
     const cabW = Math.max(...list.map((d) => (copiesOf(d) - 1) * copyPitch(d) + (d.W || 500) + 2 * (d.t || 18))), Wr = Math.max(cabW + 50, mc.roomW || 4876.8);
     const mat = Object.assign({ floor: 'hardwood', ceil: 'sheetrock', wall: 'sheetrock', sides: 'sheetrock' }, mc.mat || {});
     const absorb = absorberPanels(list, { xw, side, yf: y0, yc: y0 + H, Wr: Math.max(cabW + 50, mc.roomW || 4876.8) });
-    room = { absorbers: absorb.info, blocks: absorb.blocks, panels: (mc.panels || []).map((q) => ({ ...q })).concat(absorb.panels), mat, sides: !!mc.sides, Wr, cabW, floor: !!mc.floor, wall: !!mc.wall, ceil: !!mc.ceil, H, yc: y0 + H, yf: y0, xw, side, x0, x1, back, held, bottom: bot && (bot.name || 'the bottom cabinet'), gap: side * (xw - back) };
+    const own = (mc.panels || []).filter((q) => !q.hidden).map((q) => ({ ...q })), PR = { xw, side, yf: y0, yc: y0 + H, Wr };
+    own.forEach((q) => { absorb.blocks.push(panelBox(q, PR)); q.blk = absorb.blocks.length - 1; });
+    room = { absorbers: absorb.info, blocks: absorb.blocks, panels: own.concat(absorb.panels), mat, sides: !!mc.sides, Wr, cabW, floor: !!mc.floor, wall: !!mc.wall, ceil: !!mc.ceil, H, yc: y0 + H, yf: y0, xw, side, x0, x1, back, held, bottom: bot && (bot.name || 'the bottom cabinet'), gap: side * (xw - back) };
   }
   /** absorber cabinets (no driver, filled with fiberglass) standing against a room surface (within 3"): each copy becomes
    *  a panel on that surface, as thick as the cabinet is deep off it, with the fill's density */
@@ -5023,30 +5092,11 @@
       ${mc.wall || mc.ceil ? '<span class="note">Drag the wall or ceiling in the drawing to move it.</span>' : ''}
       <div class="roomsl">${(() => { const sz = cabZ(subCab()), lo = room && room.sides ? -sz - room.Wr / 2 + 50 : -5000, hi = room && room.sides ? -sz + room.Wr / 2 - 50 : 5000, z = Math.max(lo, Math.min(hi, mc.z || 0)); return sliderRow('micZ', 'Mic off centre', z, Math.ceil(lo), Math.floor(hi), snapMode().step); })()}<div class="note">Sideways from ${esc(subCab().name || 'the sub')}'s middle (the cabinet the mic is in front of): + toward the right-hand wall as you face the speakers from the mic.</div></div>
       <span class="surf"><label class="row" title="The room's two side walls, across the cabinets (into the screen); the menu sets what they're made of"><input type="checkbox" id="micSides" ${mc.sides ? 'checked' : ''}> Side walls</label><select class="matsel" data-mat="sides" title="What this surface is made of: sets how much it absorbs at each frequency">${Object.entries(MATERIALS).map(([k, M]) => `<option value="${k}" ${((mc.mat || {}).sides || 'sheetrock') === k ? 'selected' : ''} title="${M.tip}">${M.name}</option>`).join('')}</select></span>
-      ${panelsHtml()}
       ${mc.sides && room ? `<div class="roomsl">${sliderRow('micRW', 'Room width', room.Wr, Math.ceil(room.cabW + 50), 15000, snapMode().step)}${(() => { const [lo, hi] = cabZRange(design, room.Wr), z = cabZ(design); return sliderRow('micOff', `${cabName() ? `<span class="cabtag">${esc(cabName())}</span>` : 'Speakers'} off centre`, z, Math.ceil(lo), Math.floor(hi), snapMode().step) + `<div class="note">${cabName() ? `This cabinet's own spot across the room (each cabinet has its own)` : 'Off centre'}: + toward the right-hand wall as you face the speakers from the mic. ${Math.abs(z) < 1 ? 'Centred' : `${fmtL(room.Wr / 2 - z)} to the right wall, ${fmtL(room.Wr / 2 + z)} to the left`}.</div>`; })()}</div>` : ''}
       ${(() => { const want = mc.floor && mc.wall ? 2 : mc.floor || mc.wall ? 1 : 0.5, sp = design.space || 1; return sp !== want ? `<span class="note warn" title="Design → Radiation space sets how the room loads the driver (its radiation impedance); the mic adds the reflections themselves.">Radiation space is ${({ 0.5: '4π', 1: '2π', 2: '1π', 4: '½π' })[sp] || sp}: ${({ 0.5: '4π free space', 1: '2π on the floor', 2: '1π floor + wall' })[want]} matches this room's loading.</span>` : ''; })()}` : ''}</div>`;
   }
   const SURF = { back: ['Back wall', 'across', 'up'], left: ['Left wall', 'from back wall', 'up'], right: ['Right wall', 'from back wall', 'up'], ceil: ['Ceiling', 'across', 'from back wall'], floor: ['Floor', 'across', 'from back wall'] };
-  /** the room's acoustic panels: surface, position, size, thickness and density */
-  function panelsHtml() {
-    const ps = proj.mic.panels || [], U = USUF[unit()].trim(), n = (id, i, k, v, wd) => `<input class="num" type="text" data-pn="${i}" data-k="${k}" ${k === 'dens' ? '' : 'data-len="1"'} value="${v}" style="width:${wd || 4.2}em" title="${k}">`;
-    if (!ps.length) return '';   // panels are cabinets now; only an older project's flat panels are listed, to edit or remove
-    return `<div class="roomsl panels"><div class="row"><b>Flat panels</b> <span class="note">from an older project: fiberglass straight on a surface. Acoustic panels are cabinets now</span></div>
-      ${ps.map((q, i) => { const S = SURF[q.surf] || SURF.back; return `<div class="panrow">
-        <select data-pn="${i}" data-k="surf">${Object.entries(SURF).map(([k, v]) => `<option value="${k}" ${k === q.surf ? 'selected' : ''}>${v[0]}</option>`).join('')}</select>
-        <span>${S[1]}</span>${n('', i, 'u', toU(q.u))}<span>${S[2]}</span>${n('', i, 'v', toU(q.v))}<span>size</span>${n('', i, 'w', toU(q.w))}<span>×</span>${n('', i, 'h', toU(q.h))}<span>${U}, thick</span>${n('', i, 'd', toU(q.d), 3.6)}<span>${U},</span>${n('', i, 'dens', q.dens, 3.2)}<span>kg/m³</span>
-        <button data-pdel="${i}" title="Remove this panel">×</button></div>`; }).join('')}</div>`;
-  }
   function bindMicBar() {
-    document.querySelectorAll('#legend2 [data-pn]').forEach((el) => { el.onchange = () => {
-      const q = proj.mic.panels[+el.dataset.pn], k = el.dataset.k; if (!q) return;
-      if (k === 'surf') q.surf = el.value;
-      else if (k === 'dens') { const v = parseFloat(el.value); if (v >= 2 && v <= 300) q.dens = v; }
-      else { const v = parseL(el.value); if (isFinite(v) && (k === 'u' || v > 0)) q[k] = v; }
-      roomUpdate(); simulate(); saveProject(); draw();
-    }; });
-    document.querySelectorAll('#legend2 [data-pdel]').forEach((b) => { b.onclick = () => { proj.mic.panels.splice(+b.dataset.pdel, 1); roomUpdate(); simulate(); saveProject(); draw(); }; });
     if ($('micOn')) $('micOn').onchange = (e) => { proj.mic.on = e.target.checked; if (proj.mic.on && !isFinite(proj.mic.x)) proj.mic.auto = true; simulate(); saveProject(); draw(); };
     if ($('micReset')) $('micReset').onclick = () => { proj.mic.auto = true; proj.mic.z = 0; simulate(); saveProject(); draw(); };
     if ($('micFloor')) $('micFloor').onchange = (e) => { proj.mic.floor = e.target.checked; simulate(); saveProject(); draw(); };
