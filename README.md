@@ -302,6 +302,10 @@ The default project is `data/default_design.json`. Replace its `design` with any
 - Advanced driver model after Thorborg & Futtrup, *JAES* 2011.
 - Driver data from Parts Express product listings and B&C, Beyma, Celestion, Eminence, Faital Pro and Lavoce data sheets. The hi-fi brands come from the T/S tables on their Parts Express product pages (a few without a cone area there have it worked out from Vas, Fs and Mms). Check critical numbers against the current manufacturer data sheet.
 
+### Room depth
+
+The room runs from the back wall to the **furthest object** in it (the mic, a cabinet, a panel, shelf or couch), so nothing pokes out of it in 3-D, and the side view marks where it ends with a dashed line. For now this sets the room's bounds only: the far end is not a reflecting wall in the sound yet.
+
 ### Position tab
 
 Under the graph, next to Mic and DSP. For the cabinet on screen: **copies** and their gap, **tilt**, **pan** (per copy), **off centre** (its spot across the room) and its **width**. For a selected acoustic panel or shelf: its surface and spot, its **air gap** (how far it stands off the wall, floor or ceiling; behind fiberglass it makes the panel absorb lower), width, copies, a **tilt** for fiberglass panels (every copy; + leans the top out from the wall, raises the far edge on the floor, lowers it on the ceiling; shelves and couches don't tilt), and a **pan for each copy** (a turn about the vertical through that copy's centre, + toward the right-hand wall as you face the speakers from the mic). A tilted or turned copy stands off the surface at an angle (pushed back into the room so it only touches the surface, i.e. it pivots on the edge against it), so it is no longer treated as a layer on the surface: it soaks the sound that crosses it, including on the way into the wall and back out. Its own angled face's reflection isn't modelled. The Mic bar keeps the room itself: walls, ceiling height, room width and materials.

@@ -2169,7 +2169,7 @@
       // standing ear height: a very faint band 4.5 to 7 ft above the floor, behind everything
       {
         const lo = room.yf + 1371.6, hi = room.yf + 2133.6;
-        const xa = room.wall ? (room.side > 0 ? X0 : room.xw) : X0, xb = room.wall ? (room.side > 0 ? room.xw : X1) : X1;
+        const xa = room.side > 0 ? (isFinite(room.xf) ? room.xf : X0) : room.wall ? room.xw : X0, xb = room.side > 0 ? (room.wall ? room.xw : X1) : isFinite(room.xf) ? room.xf : X1;
         const [ax, ay] = w2s(xa, hi), [bx, by] = w2s(xb, lo);
         ctx.save(); ctx.fillStyle = rgba(C.accent, 0.045); ctx.fillRect(Math.min(ax, bx), Math.min(ay, by), Math.abs(bx - ax), Math.abs(by - ay));
         ctx.fillStyle = rgba(C.muted, 0.6); ctx.font = `10.5px ${C.font}`; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
@@ -2179,16 +2179,23 @@
       ctx.save(); ctx.strokeStyle = rgba(C.muted, 0.9); ctx.lineWidth = 1.5; ctx.fillStyle = C.muted; ctx.font = `11px ${C.font}`;
       const hatch = (ax, ay, bx, by, dx, dy) => { const n = Math.ceil(Math.hypot(bx - ax, by - ay) / 14); ctx.beginPath(); for (let i = 0; i <= n; i++) { const x = ax + (bx - ax) * i / n, y = ay + (by - ay) * i / n; ctx.moveTo(x, y); ctx.lineTo(x + dx, y + dy); } ctx.globalAlpha = 0.45; ctx.lineWidth = 1; ctx.stroke(); ctx.globalAlpha = 1; ctx.lineWidth = 1.5; };
       if (room.floor) {
-        const xa = room.wall ? (room.side > 0 ? X0 : room.xw) : X0, xb = room.wall ? (room.side > 0 ? room.xw : X1) : X1;
+        const xa = room.side > 0 ? (isFinite(room.xf) ? room.xf : X0) : room.wall ? room.xw : X0, xb = room.side > 0 ? (room.wall ? room.xw : X1) : isFinite(room.xf) ? room.xf : X1;
         const [ax, ay] = w2s(xa, room.yf), [bx, by] = w2s(xb, room.yf);
         ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke(); hatch(Math.min(ax, bx), ay, Math.max(ax, bx), by, -8, 8);
         ctx.textAlign = 'left'; ctx.textBaseline = 'top'; ctx.fillText('Floor', Math.min(ax, bx) + 6, ay + 10);
       }
       if (room.ceil) {
-        const xa = room.wall ? (room.side > 0 ? X0 : room.xw) : X0, xb = room.wall ? (room.side > 0 ? room.xw : X1) : X1;
+        const xa = room.side > 0 ? (isFinite(room.xf) ? room.xf : X0) : room.wall ? room.xw : X0, xb = room.side > 0 ? (room.wall ? room.xw : X1) : isFinite(room.xf) ? room.xf : X1;
         const [ax, ay] = w2s(xa, room.yc), [bx, by] = w2s(xb, room.yc);
         ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke(); hatch(Math.min(ax, bx), ay, Math.max(ax, bx), by, -8, -8);
         ctx.textAlign = 'left'; ctx.textBaseline = 'bottom'; ctx.fillText(`Ceiling · ${fmtL(room.H)} up`, Math.min(ax, bx) + 6, ay - 10);
+      }
+      if (isFinite(room.xf)) {   // where the room ends: the furthest object (bounds only, not a wall yet)
+        const [ax, ay] = w2s(room.xf, room.yf), [bx, by] = w2s(room.xf, room.yc);
+        ctx.save(); ctx.setLineDash([5, 5]); ctx.lineWidth = 1; ctx.strokeStyle = rgba(C.muted, 0.5); ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke();
+        const out = (w2s(room.xf - room.side * 10, 0)[0] - ax) > 0 ? 8 : -8;
+        ctx.translate(ax + out * 1.4, (ay + by) / 2); ctx.rotate(-Math.PI / 2); ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = rgba(C.muted, 0.8);
+        ctx.fillText(`Room depth ${fmtL(room.L)} (to the furthest object)`, 0, 0); ctx.restore();
       }
       if (room.wall) {
         const [ax, ay] = w2s(room.xw, room.floor ? room.yf : Y0), [bx, by] = w2s(room.xw, room.ceil ? room.yc : Y1);
@@ -4281,7 +4288,7 @@
       const zx = (z) => mid + sd * (z - cabZ(design));                  // room sideways position -> 3-D across-width
       const zL = zx(-rm.Wr / 2), zR = zx(rm.Wr / 2), za = Math.min(zL, zR), zb = Math.max(zL, zR);
       const across = rm.sides ? [za, zb] : [mid - Math.max(rm.Wr / 2, 2000), mid + Math.max(rm.Wr / 2, 2000)];
-      const xb = rm.xw, xf = sd > 0 ? Math.min(mc.x, rm.x0) - 1500 : Math.max(mc.x, rm.x1) + 1500;
+      const xb = rm.xw, xf = isFinite(rm.xf) ? rm.xf : sd > 0 ? Math.min(mc.x, rm.x0) - 1500 : Math.max(mc.x, rm.x1) + 1500;   // to the furthest object
       const yTop = rm.ceil ? rm.yc : rm.yf + 3000;
       const rect = (x0, x1, y0, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
       const room3 = col01(C.muted), roomEdge = col01(C.muted);
@@ -5180,7 +5187,11 @@
       q._box = b;
       absorb.blocks.push(b); q.blk = absorb.blocks.length - 1;
     });
-    room = { absorbers: absorb.info, blocks: absorb.blocks, panels: own.concat(absorb.panels), mat, sides: !!mc.sides, Wr, cabW, floor: !!mc.floor, wall: !!mc.wall, ceil: !!mc.ceil, H, yc: y0 + H, yf: y0, xw, side, x0, x1, back, held, bottom: bot && (bot.name || 'the bottom cabinet'), gap: side * (xw - back) };
+    const into = -side, cornersOf = (b) => { const out = []; for (const x of [b.x0, b.x1]) for (const y of [b.y0, b.y1]) for (const z of [b.z0, b.z1]) {
+      if (!b.M) { out.push(x); continue; } const d = [x - b.c[0], y - b.c[1], z - b.c[2]]; out.push(b.c[0] + b.M[0][0] * d[0] + b.M[0][1] * d[1] + b.M[0][2] * d[2]); } return out; };
+    let deep = Math.max(0, into * (x0 - xw), into * (x1 - xw), isFinite(mc.x) ? into * (mc.x - xw) : 0);
+    for (const b of absorb.blocks) for (const x of cornersOf(b)) deep = Math.max(deep, into * (x - xw));
+    room = { xf: xw + into * deep, L: deep, absorbers: absorb.info, blocks: absorb.blocks, panels: own.concat(absorb.panels), mat, sides: !!mc.sides, Wr, cabW, floor: !!mc.floor, wall: !!mc.wall, ceil: !!mc.ceil, H, yc: y0 + H, yf: y0, xw, side, x0, x1, back, held, bottom: bot && (bot.name || 'the bottom cabinet'), gap: side * (xw - back) };
   }
   /** absorber cabinets (no driver, filled with fiberglass) standing against a room surface (within 3"): each copy becomes
    *  a panel on that surface, as thick as the cabinet is deep off it, with the fill's density */
@@ -5587,7 +5598,7 @@
   new ResizeObserver(() => { const cr = chartCv.getBoundingClientRect(); chartCv.width = Math.round(cr.width * view.dpr); chartCv.height = Math.round(cr.height * view.dpr); drawChart(); }).observe(chartCv);
   regenAutoPaths();   // a design saved or shipped without its paths (the default project) gets them before the first solve
   analyse(); resize(); renderCabTabs();
-  window.SHL = { stack: () => stackSeries(), quantizeBuild, quantizeIn, get design() { return design; }, get A() { return A; }, get R() { return R; }, get proj() { return proj; }, get room() { return room; }, roomUpdate, switchCab, addCab, changed, w2s, s2w, hit: (x, y) => hit(...s2w(x, y)), moveDriverTo, driverHits, get drag() { return drag; },
+  window.SHL = { stack: () => stackSeries(), quantizeBuild, quantizeIn, get design() { return design; }, get A() { return A; }, get R() { return R; }, get proj() { return proj; }, get room() { return room; }, roomUpdate, switchCab, addCab, cabGeo, micZAbs, subCab, changed, w2s, s2w, hit: (x, y) => hit(...s2w(x, y)), moveDriverTo, driverHits, get drag() { return drag; },
     makePreset,   // the built-in designs, for other local tools (the 3D Modeler lists and opens them)
     UI, runCmd, setControls, setLayout, get sel() { return sel; }, set sel(v) { sel = v; refreshSide(); draw(); }, get cmd() { return cmd; }, get view3d() { return VPS.map((v) => ({ id: v.id, v3: v.v3 })); } };
 })();
