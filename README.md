@@ -57,6 +57,14 @@ The **cube button** in the toolbar shows a 3-D view beside the drawing: the boar
 
 The side panels are drawn as the outline around all the boards, so a cabinet whose profile has a notch in it shows a filled-in side.
 
+### Dragging numbers (TouchDesigner style)
+
+Every number box in the app (filters, PEQs, width, power, driver parameters, delay, wall gap…) can be dragged as well as typed:
+
+- **Drag left / right on the number** to slide it. Hold **Shift** for 10× finer steps, **Ctrl** for 10× coarser. The step follows the number's decimals (small whole numbers such as a Q of 3 slide in tenths).
+- **Middle-button drag** (or **Alt + drag**) opens the **value ladder**: move up or down to pick the step (1000 … 0.001), then left or right to change the value by that step. Change rows mid-drag to go coarse, then fine.
+- The curves follow live while you drag, and a whole drag is one **Undo**. A plain click still puts the cursor in the box for typing.
+
 ### Tools (left toolbar)
 
 | Key | Tool | What it does |

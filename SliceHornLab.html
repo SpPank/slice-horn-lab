@@ -233,6 +233,11 @@ table.ts input { width: 70px; padding: 1px 4px; }
 .pwrbar #pwrStat { font-size: 11.5px; }
 details.adv { border: 1px solid var(--line); border-radius: var(--r); padding: 6px 8px; }
 details.adv summary { cursor: pointer; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+input.scrubbable:not(:focus) { cursor: ew-resize; }
+.ladder { position: fixed; z-index: 100; min-width: 68px; background: var(--raised); border: 1px solid var(--line); border-radius: var(--r); box-shadow: 0 8px 24px rgba(0,0,0,.3); font: 12px var(--font-data); pointer-events: none; user-select: none; overflow: hidden; }
+.ladder .lrow { height: 22px; line-height: 22px; padding: 0 10px; text-align: right; color: var(--muted); }
+.ladder .lrow.on { background: var(--accent); color: var(--accent-ink); }
+.ladder .lval { border-top: 1px solid var(--line); padding: 3px 10px; text-align: right; color: var(--ink); font-weight: 500; }
 .kbd { font-family: var(--font-data); font-size: 11px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 3px; padding: 0 4px; }
 @media (max-width: 980px) {
   html, body, .app { height: auto; }
@@ -2099,7 +2104,8 @@ details.adv summary { cursor: pointer; font-size: 12px; color: var(--muted); tex
   // ---- a project holds several cabinets (a sub and a top, say), each a full design with its own width, drivers and DSP.
   // `design` is always the one on screen; the others wait in proj.cabs. Each keeps its own undo history.
   const proj = { cabs: [], active: 0, hist: [], stack: true, mic: { auto: true, on: true, floor: true, wall: true, gap: 0 } };
-  function commit() { undo.push(snapshot()); if (undo.length > 120) undo.shift(); redo.length = 0; }
+  let scrub = null;   // a number being dragged (TouchDesigner style); commit() keeps a whole drag as one undo step
+  function commit() { if (scrub) { if (scrub.committed) return; scrub.committed = true; } undo.push(snapshot()); if (undo.length > 120) undo.shift(); redo.length = 0; }
   function doUndo() { if (!undo.length) return; if (cmd) endCmd(); redo.push(snapshot()); design = JSON.parse(undo.pop()); sel = []; changed(); renderSnap(); }
   function doRedo() { if (!redo.length) return; if (cmd) endCmd(); undo.push(snapshot()); design = JSON.parse(redo.pop()); sel = []; changed(); renderSnap(); }
   const nid = () => (design.seq = (design.seq || 0) + 1);
@@ -6489,6 +6495,85 @@ details.adv summary { cursor: pointer; font-size: 12px; color: var(--muted); tex
     if (out.length) out.push({ x: R.f, y: up(sum.map((h) => 20 * Math.log10(HC.abs(h) / 2e-5 + 1e-20))), color: C.ink || C.text || '#888', width: 2.6, label: 'Stack: all cabinets together' });
     return out;
   }
+
+
+  // ---------------------------------------------------------------- TouchDesigner-style number dragging
+  // Every number box: drag left/right on it to slide the value (Shift = 10x finer, Ctrl = 10x coarser); a plain click
+  // still types. Middle-button (or Alt + left) drag opens the value ladder: move up/down to pick the step
+  // (1000 … 0.001), then left/right to change the value by that step. Values apply live, like typing them.
+  const LADDER = [1000, 100, 10, 1, 0.1, 0.01, 0.001];
+  const isNumField = (el) => !!(el && el.tagName === 'INPUT' && el.type === 'text' && !el.disabled && !el.readOnly && el.id !== 'drvSearch' && /^\s*[-+]?(\d+\.?\d*|\.\d+)\s*$/.test(el.value));
+  const decOf = (st) => Math.max(0, Math.ceil(-Math.log10(st) - 1e-9));
+  let ladderEl = null;
+  /** the panel may rebuild while a value is dragged: keep following the box that now shows this parameter */
+  function scrubEl() {
+    const sc = scrub; if (sc.el.isConnected) return sc.el;
+    const n = sc.id ? document.getElementById(sc.id) : document.querySelectorAll('input[type=text]')[sc.idx];
+    if (n && n.tagName === 'INPUT') { sc.el = n; n.classList.add('scrubbable'); }
+    return sc.el;
+  }
+  function scrubApply(v) {
+    const sc = scrub; if (!sc) return;
+    scrubEl();
+    const d = Math.min(6, Math.max(sc.dec, decOf(sc.step)));
+    sc.v = v; sc.el.value = String(+v.toFixed(d));
+    if (ladderEl) ladderEl.querySelector('.lval').textContent = sc.el.value;
+    if (sc.raf) return;   // one change per frame: the panel re-solves once per frame at most
+    sc.raf = requestAnimationFrame(() => { if (!scrub) return; scrub.raf = 0; scrubFire(); });
+  }
+  function scrubFire() { const el = scrubEl(); el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); scrub.fired = el.value; }
+  function ladderShow(sc, x, y) {
+    ladderEl = document.createElement('div'); ladderEl.className = 'ladder';
+    ladderEl.innerHTML = LADDER.map((st, i) => `<div class="lrow ${i === sc.row ? 'on' : ''}">${st >= 1 ? st : st.toFixed(decOf(st))}</div>`).join('') + `<div class="lval">${sc.el.value}</div>`;
+    document.body.appendChild(ladderEl);
+    const rowH = 22; ladderEl.style.left = (x - 34) + 'px'; ladderEl.style.top = (y - rowH * sc.row - rowH / 2) + 'px';
+  }
+  function ladderRow(i) { if (!ladderEl) return; ladderEl.querySelectorAll('.lrow').forEach((r, k) => r.classList.toggle('on', k === i)); }
+  document.addEventListener('pointerover', (e) => { if (isNumField(e.target)) e.target.classList.add('scrubbable'); }, true);
+  document.addEventListener('pointerdown', (e) => {
+    const el = e.target; if (!isNumField(el)) return;
+    const ladder = e.button === 1 || (e.button === 0 && e.altKey);
+    if (!ladder && (e.button !== 0 || document.activeElement === el)) return;   // a focused box: click to place the caret, as usual
+    e.preventDefault(); e.stopPropagation();
+    const v0 = parseFloat(el.value), dec = ((el.value.split('.')[1] || '').match(/\d*/) || [''])[0].length;
+    const whole = el.id === 'dN';   // counts stay whole numbers
+    const step = dec > 0 ? Math.pow(10, -dec) : !whole && Math.abs(v0) < 10 ? 0.1 : 1;   // small whole numbers (Q 3, 0 dB) still slide finely
+    const row = Math.max(0, LADDER.indexOf(LADDER.reduce((a, q) => (Math.abs(Math.log10(q / step)) < Math.abs(Math.log10(a / step)) ? q : a), 1)));
+    scrub = { el, id: el.id, idx: [...document.querySelectorAll('input[type=text]')].indexOf(el), x0: e.clientX, y0: e.clientY, v0, v: v0, dec, step, ladder, row, xb: e.clientX, vb: v0, moved: false, committed: false, raf: 0 };
+    try { el.setPointerCapture(e.pointerId); } catch (err) { }
+    if (ladder) { scrub.step = LADDER[row]; ladderShow(scrub, e.clientX, e.clientY); }
+  }, true);
+  document.addEventListener('pointermove', (e) => {
+    const sc = scrub; if (!sc) return;
+    if (sc.ladder) {
+      if (sc.row0 == null) sc.row0 = sc.row;   // the row it opened on sits under the pointer
+      const cur = Math.max(0, Math.min(LADDER.length - 1, sc.row0 + Math.round((e.clientY - sc.y0) / 22)));
+      if (cur !== sc.row) { sc.row = cur; sc.step = LADDER[cur]; sc.vb = sc.v; sc.xb = e.clientX; ladderRow(cur); }   // new step: carry on from the current value
+      const n = Math.round((e.clientX - sc.xb) / 8);
+      if (n || sc.moved) { sc.moved = true; scrubApply(sc.vb + n * sc.step); }
+      e.preventDefault(); return;
+    }
+    const dx = e.clientX - sc.x0;
+    if (!sc.moved && Math.abs(dx) < 4) return;
+    sc.moved = true; e.preventDefault();
+    const k = e.shiftKey ? 0.1 : (e.ctrlKey || e.metaKey) ? 10 : 1;
+    const st = sc.step * k; if (k !== (sc.k || 1)) { sc.vb = sc.v; sc.x0 = e.clientX; sc.k = k; }   // changing Shift/Ctrl mid-drag carries on from here
+    scrubApply((sc.k ? sc.vb : sc.v0) + Math.round((e.clientX - sc.x0) / 4) * st);
+  }, true);
+  const scrubEnd = (e) => {
+    const sc = scrub; if (!sc) return;
+    if (sc.raf) { cancelAnimationFrame(sc.raf); sc.raf = 0; }
+    if (sc.moved) {   // the last value always lands
+      const str = String(+sc.v.toFixed(Math.min(6, Math.max(sc.dec, decOf(sc.step)))));
+      if (sc.fired !== str) { const el = scrubEl(); el.value = str; scrubFire(); }
+    }
+    if (ladderEl) { ladderEl.remove(); ladderEl = null; }
+    scrub = null;
+    if (!sc.moved && !sc.ladder && e && e.type === 'pointerup' && document.contains(sc.el)) { sc.el.focus(); sc.el.select(); }   // a click: type
+  };
+  document.addEventListener('pointerup', scrubEnd, true);
+  document.addEventListener('pointercancel', scrubEnd, true);
+  document.addEventListener('auxclick', (e) => { if (e.button === 1 && isNumField(e.target)) e.preventDefault(); }, true);   // no middle-click paste / autoscroll
 
   // ---------------------------------------------------------------- boot
   $('preset').onchange = (e) => { if (!e.target.value) return; commit(); design = makePreset(e.target.value); e.target.value = ''; sel = []; refit3d(); fit(); changed(); setPickerText(); renderSnap(); renderViewSide(); renderViewSide(); };
