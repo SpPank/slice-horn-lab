@@ -2196,8 +2196,22 @@
         ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke(); hatch(ax, Math.min(ay, by), bx, Math.max(ay, by), out, 8);
         ctx.save(); ctx.translate(ax + out * 1.6, (ay + by) / 2); ctx.rotate(-Math.PI / 2); ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('Back wall', 0, 0); ctx.restore();
       }
+      const ext2 = (q) => {   // a treatment's side-view extent [x0, x1, y0, y1] (after any tilt / turn)
+        const b = q._box; if (!b) return null; if (!q._rot) return [b.x0, b.x1, b.y0, b.y1];
+        const M = b.M, c = b.c, xs = [], ys = [];
+        for (const x of [b.x0, b.x1]) for (const y of [b.y0, b.y1]) for (const z of [b.z0, b.z1]) { const d = [x - c[0], y - c[1], z - c[2]]; xs.push(c[0] + M[0][0] * d[0] + M[0][1] * d[1] + M[0][2] * d[2]); ys.push(c[1] + M[1][0] * d[0] + M[1][1] * d[1] + M[1][2] * d[2]); }
+        return [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+      };
       for (const q of room.panels || []) {   // acoustic panels
-        if (q.derived) continue;   // an absorber cabinet: drawn as the cabinet
+        if (q.derived || q.part === 'seat') continue;   // an absorber cabinet: drawn as the cabinet; a couch's seat: drawn with its back
+        if (q.part === 'back') {
+          const st = (room.panels || []).find((p) => p.grp === q.grp && p.part === 'seat'), pc2 = KIND(q).col, side3 = q.wall === 'left' || q.wall === 'right';
+          ctx.beginPath();
+          if (q.wall === 'back' && !q._rot && st) { couchL(q._box, st._box, 'back', room.side || 1).poly.forEach(([x, y], i) => { const [px, py] = w2s(x, y); i ? ctx.lineTo(px, py) : ctx.moveTo(px, py); }); ctx.closePath(); }
+          else { const e1 = ext2(q), e2 = st ? ext2(st) : e1, r = [Math.min(e1[0], e2[0]), Math.max(e1[1], e2[1]), Math.min(e1[2], e2[2]), Math.max(e1[3], e2[3])], [a1, b1] = w2s(r[0], r[2]), [a2, b2] = w2s(r[1], r[3]); ctx.rect(Math.min(a1, a2), Math.min(b1, b2), Math.abs(a2 - a1), Math.abs(b2 - b1)); }
+          ctx.fillStyle = rgba(pc2, side3 ? 0.12 : 0.45); ctx.fill(); ctx.strokeStyle = pc2; ctx.setLineDash(side3 ? [4, 3] : []); ctx.stroke(); ctx.setLineDash([]);
+          continue;
+        }
         const sd = room.side || 1, ox = (o) => room.xw - sd * o;
         const r = q.surf === 'back' ? [room.xw, room.xw - sd * q.d, room.yf + q.v - q.h / 2, room.yf + q.v + q.h / 2]
           : q.surf === 'ceil' ? [ox(q.v - q.h / 2), ox(q.v + q.h / 2), room.yc - q.d, room.yc]
@@ -3307,6 +3321,7 @@
         <button data-pq="del">Remove</button></div>
       <div class="posrow"><span>${K.hLabel || 'Height'}</span>${f('h', toU(q.h))}<span class="u">${U}</span>
         <span>${K.dLabel || 'Thickness'}</span>${f('d', toU(q.d))}<span class="u">${U}</span>
+        ${k === 'couch' ? `<span>Seat height</span>${f('seat', toU(q.seat || COUCH_SEAT))}<span class="u">${U}</span>` : ''}
         ${k === 'shelf' ? `<span>Fullness</span>${f('full', Math.round((q.full != null ? q.full : 0.9) * 100), false)}<span class="u">%</span>` : k === 'fiber' ? `<span>Density</span>${f('dens', dv(q.dens || 48), false)}<span class="u">${dU}</span>` : ''}</div>
       <div class="note">${KIND_TXT[k]}${K.floor ? ` ${K.hLabel || 'Height'} ${K.lim.h[0]}–${K.lim.h[1]}", depth ${K.lim.d[0]}–${K.lim.d[1]}".` : ''}${room ? '' : ' Turn on the room surfaces in the Mic bar for it to count.'}</div></div></div>`;
   }
@@ -4290,6 +4305,32 @@
           }
           objs.push({ key: 'room', mesh, color: pc, edge: pc, alpha: 0.55, nopick: true, nofit: true });
         };
+        if (q.part === 'seat') continue;   // drawn with its back, as one L
+        if (q.part === 'back') {
+          const st = rm.panels.find((p) => p.grp === q.grp && p.part === 'seat'), b = q._box; if (!st) continue;
+          const L = couchL(b, st._box, q.wall, sd), A0 = zx(0), kz = zx(1) - zx(0);
+          let mesh;
+          if (L.ax === 0) { const a = zx(b.z0), c = zx(b.z1); mesh = H3.prism(L.poly, Math.min(a, c), Math.max(a, c)); }
+          else {   // a side wall: the L is across the room (z); extrude along x, then put z into the 3-D across slot
+            mesh = H3.prism(L.poly, Math.min(b.x0, st._box.x0), Math.max(b.x1, st._box.x1));
+            const sw = (arr, stride, withN) => { for (let i = 0; i < arr.length; i += stride) {
+              const x = arr[i], z = arr[i + 1]; arr[i] = A0 + kz * z; arr[i + 1] = x;
+              if (withN) { const nx = arr[i + 3], nz = arr[i + 4]; arr[i + 3] = kz * nz; arr[i + 4] = nx; }
+            } };
+            sw(mesh.t, 6, true); sw(mesh.l, 3, false);
+          }
+          if (q._rot) {   // a turned couch: about its centre
+            const M = b.M, c = b.c, mv = (v) => [0, 1, 2].map((k) => M[k][0] * v[0] + M[k][1] * v[1] + M[k][2] * v[2]);
+            const f = (arr, stride, withN) => { for (let i = 0; i < arr.length; i += stride) {
+              const p = mv([arr[i + 1] - c[0], arr[i + 2] - c[1], (arr[i] - A0) / kz - c[2]]);
+              arr[i + 1] = c[0] + p[0]; arr[i + 2] = c[1] + p[1]; arr[i] = A0 + kz * (c[2] + p[2]);
+              if (withN) { const n = mv([arr[i + 4], arr[i + 5], arr[i + 3] / kz]); arr[i + 4] = n[0]; arr[i + 5] = n[1]; arr[i + 3] = kz * n[2]; }
+            } };
+            f(mesh.t, 6, true); f(mesh.l, 3, false);
+          }
+          objs.push({ key: 'room', mesh, color: pc, edge: pc, alpha: 0.55, nopick: true, nofit: true });
+          continue;
+        }
         if (q._box) { const b = q._box, a = zx(b.z0), c = zx(b.z1); slab3(rect(b.x0, b.x1, b.y0, b.y1), Math.min(a, c), Math.max(a, c)); continue; }
         const ac = (u) => [Math.min(zx(u - q.w / 2), zx(u + q.w / 2)), Math.max(zx(u - q.w / 2), zx(u + q.w / 2))];
         if (q.surf === 'back') { const [a, b] = ac(q.u); slab3(rect(Math.min(xb, xb - sd * q.d), Math.max(xb, xb - sd * q.d), rm.yf + q.v - q.h / 2, rm.yf + q.v + q.h / 2), a, b); }
@@ -4833,7 +4874,7 @@
   // room treatments: fiberglass panels, bookshelves / record shelves, couches. Floor-bound kinds stand on the floor
   // against a wall (limits in inches: [min, max, default]).
   const SHELF = { w: [9, 96, 24], h: [36, 144, 96], d: [9, 18, 12] };
-  const COUCH = { w: [48, 120, 84], h: [24, 48, 34], d: [28, 48, 38] };
+  const COUCH = { w: [48, 120, 84], h: [24, 48, 34], d: [28, 48, 38], seat: [10, 30, 18] };
   const COUCH_BACK = 254, COUCH_SEAT = 457.2;   // a couch is two thick slabs in an L: a 10" back against the wall, an 18" seat on the floor
   const KINDS = {
     fiber: { name: 'Fiberglass panel (absorber)', label: 'Panel', col: '#e0a85a', dims: { w: 609.6, h: 1219.2, d: 101.6 } },
@@ -4845,7 +4886,7 @@
   const KIND_TXT = {
     fiber: 'A slab of fiberglass flat on a wall, the floor or the ceiling. It soaks the first reflection that lands on it, and the sound that passes through it.',
     shelf: 'A shelf of books or records standing on the floor against a wall: the uneven spines scatter (diffuse) what reaches them and soak up a modest part (about 30–40 % full, from 125 Hz up; RoomTreat). Fuller shelves do more.',
-    couch: 'A couch on the floor against a wall, modelled as two thick upholstered slabs in an L: a 10" back up to its back height, and an 18" high seat out to its depth. Each soaks what lands on it (upholstered seating: about 20 % at 125 Hz to 65 % at 1 kHz) and blocks what passes through. Pull it off the wall with the air gap.',
+    couch: 'A couch on the floor against a wall, one L-shaped upholstered solid: a 10" thick back up to its back height, and a seat (18" high to start; 10–30") out to its depth. Each soaks what lands on it (upholstered seating: about 20 % at 125 Hz to 65 % at 1 kHz) and blocks what passes through. Pull it off the wall with the air gap.',
   };
   /** set a treatment to a kind: its default size, a surface it can go on, a spot, and the fields it uses */
   function applyKind(q, k) {
@@ -4856,7 +4897,7 @@
     if (k === 'shelf') q.full = q.full != null ? q.full : 0.9; else delete q.full;
     if (k === 'couch') delete q.pans;
     if (k !== 'fiber') delete q.tilt;
-    if (k !== 'couch') delete q.crot;
+    if (k !== 'couch') { delete q.crot; delete q.seat; } else q.seat = q.seat || COUCH.seat[2] * 25.4;
     if (fl && !/^(back|left|right)$/.test(q.surf)) q.surf = 'back';
     Object.assign(q, panelSpot(q.surf, q.w, q.h, fl)); if (fl) q.v = q.h / 2;
     if (/^(Panel|Shelf|Couch) \d+$/.test(q.name || '')) q.name = K.label + ' ' + q.name.split(' ')[1];
@@ -4868,6 +4909,7 @@
     if (K.floor) {
       const L = K.lim; if (!inR(q.w, L.w) || !inR(q.h, L.h) || !inR(q.d, L.d)) return `${K.label}: width ${L.w[0]}–${L.w[1]}", ${(K.hLabel || 'height').toLowerCase()} ${L.h[0]}–${L.h[1]}", depth ${L.d[0]}–${L.d[1]}".`;
       if (q.full != null && !(q.full >= 0 && q.full <= 1)) return 'Fullness: 0 to 100 %.';
+      if (q.kind === 'couch' && q.seat != null && (!inR(q.seat, COUCH.seat) || q.seat > q.h - 50.8)) return `Seat height: ${COUCH.seat[0]}–${COUCH.seat[1]}", and at least 2" below the back.`;
     } else {
       if (!(q.w > 0 && q.h > 0 && q.d > 0)) return 'Width, height and thickness need sizes above zero.';
       if (!(q.dens >= 2 && q.dens <= 300)) return imperial() ? 'Density: between 0.12 and 18.7 lb/ft³.' : 'Density: between 2 and 300 kg/m³.';
@@ -4945,13 +4987,24 @@
     return { r: Math.sqrt(Math.max(0, (1 - al) * (1 - sc))), i: 0 };
   }
   function couchR(q, f) { const al = bandAt(COUCH_A.a, f), sc = bandAt(COUCH_A.scat, f); return { r: Math.sqrt(Math.max(0, (1 - al) * (1 - sc))), i: 0 }; }
+  /** a couch's L outline (profile across its wall, and y) from its back and seat slabs, inner corner first.
+   *  Returns { ax: 0 (x) or 2 (z), poly: [[p, y], ...] } */
+  function couchL(b, s, wall, side) {
+    const ax = wall === 'back' ? 0 : 2, lo = ['x0', 'y0', 'z0'][ax], hi = ['x1', 'y1', 'z1'][ax];
+    const out = wall === 'back' ? -side : wall === 'left' ? 1 : -1;   // the direction into the room
+    const bw = out > 0 ? b[lo] : b[hi], bf = out > 0 ? b[hi] : b[lo], sf = out > 0 ? s[hi] : s[lo];
+    let poly = [[bf, s.y1], [sf, s.y1], [sf, b.y0], [bw, b.y0], [bw, b.y1], [bf, b.y1]];
+    let A = 0; for (let i = 0; i < poly.length; i++) { const [x1, y1] = poly[i], [x2, y2] = poly[(i + 1) % poly.length]; A += x1 * y2 - x2 * y1; }
+    if (A < 0) poly = [poly[0], ...poly.slice(1).reverse()];   // counter-clockwise, still from the inner corner
+    return { ax, poly };
+  }
   /** a couch is two slabs: its back on the wall it stands against, its seat on the floor in front of that */
   function couchParts(q, Wr) {
     const gp = q.gap || 0, sd = Math.max(50, q.d - COUCH_BACK), grp = {}, crot = +q.crot || 0;
     q = { ...q, grp, crot, wall: q.surf };
     const back = { ...q, v: q.h / 2, d: COUCH_BACK, part: 'back', pan: 0, nolayer: gp > 76.2 };
-    const seat = q.surf === 'back' ? { ...q, surf: 'floor', u: q.u, v: gp + COUCH_BACK + sd / 2, w: q.w, h: sd, d: COUCH_SEAT, gap: 0, part: 'seat', pan: 0 }
-      : { ...q, surf: 'floor', u: q.surf === 'left' ? -Wr / 2 + gp + COUCH_BACK + sd / 2 : Wr / 2 - gp - COUCH_BACK - sd / 2, v: q.u, w: sd, h: q.w, d: COUCH_SEAT, gap: 0, part: 'seat', pan: 0 };
+    const seat = q.surf === 'back' ? { ...q, surf: 'floor', u: q.u, v: gp + COUCH_BACK + sd / 2, w: q.w, h: sd, d: q.seat || COUCH_SEAT, gap: 0, part: 'seat', pan: 0 }
+      : { ...q, surf: 'floor', u: q.surf === 'left' ? -Wr / 2 + gp + COUCH_BACK + sd / 2 : Wr / 2 - gp - COUCH_BACK - sd / 2, v: q.u, w: sd, h: q.w, d: q.seat || COUCH_SEAT, gap: 0, part: 'seat', pan: 0 };
     return [back, seat];
   }
   /** a panel's box in the room (x as in the side view, y up, z across from the room's centre) */
