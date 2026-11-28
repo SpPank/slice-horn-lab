@@ -616,9 +616,10 @@
     if (!d.dsp) {
       const xo = d.xover || {};
       d.dsp = { hp: { on: !!(xo.on && xo.hp > 0), type: 'LR', order: 4, f: xo.hp || 25 }, lp: { on: !!(xo.on && xo.lp > 0), type: 'LR', order: 4, f: xo.lp || 100 },
-        peq: PEQ_F.map((f) => ({ on: false, type: 'pk', f, g: 0, q: 2 })), gain: 0 };
+        peq: [], gain: 0, v: 2 };
       delete d.xover;
     }
+    if (!d.dsp.v) { d.dsp.peq = (d.dsp.peq || []).filter((b) => b.g); d.dsp.v = 2; }   // PEQs are added as needed: drop the empty slots
     return d.dsp;
   }
   const dspActive = () => { const d = dspOf(design); return d.hp.on || d.lp.on || d.peq.some((b) => b.on && b.g) || !!d.gain || !!d.inv || d.delay > 0; };
@@ -2816,14 +2817,14 @@
         <select data-f="order">${[1, 2, 3, 4, 6, 8].filter((n) => fl.type !== 'LR' || n % 2 === 0).map((n) => `<option value="${n}" ${n === fl.order ? 'selected' : ''}>${6 * n} dB/oct</option>`).join('')}</select>
         <span class="dspf"><input type="text" data-f="f" value="${fl.f}">Hz</span></div>`;
     const band = (b, i) => `<div class="dspc ${b.on && b.g ? 'on' : ''}" data-k="peq" data-i="${i}">
-        <label class="row"><input type="checkbox" data-f="on" ${b.on ? 'checked' : ''}><b>PEQ ${i + 1}</b></label><select data-f="type">${opt(DSP_PEQ, b.type)}</select>
+        <label class="row"><input type="checkbox" data-f="on" ${b.on ? 'checked' : ''}><b>PEQ ${i + 1}</b></label><select data-f="type">${opt(DSP_PEQ, b.type)}</select><button class="peqdel" data-del="${i}" title="Remove this PEQ" aria-label="Remove PEQ ${i + 1}">×</button>
         <span class="dspf"><input type="text" data-f="f" value="${b.f}">Hz</span><span class="dspf"><input type="text" data-f="g" value="${b.g}">dB</span><span class="dspf">Q<input type="text" data-f="q" value="${b.q}"></span></div>`;
     const dl = d.delay > 0 ? d.delay : 0, cm = dl * HC.AIR.c / 10;   // ms → cm of path
     const align = `<div class="dspc ${dl || d.inv ? 'on' : ''}" data-k="align" title="Time and polarity for this cabinet, for lining it up with the others in the stack (and with tops at a crossover). Delay this cabinet when its sound arrives earlier than the others'.">
         <b>Delay</b><span class="dspf"><input type="text" data-f="delay" value="${+dl.toFixed(2)}">ms</span><span class="note">${dl ? `= ${cm >= 100 ? (cm / 100).toFixed(2) + ' m' : cm.toFixed(1) + ' cm'} of path` : ''}</span>
         <label class="row"><input type="checkbox" data-f="inv" ${d.inv ? 'checked' : ''}><b>Invert polarity</b></label></div>`;
-    return `<div class="dspbar" data-bar="dsp"><div class="dsphead"><span class="tunettl bartitle" title="Drag onto the Mic panel to put the DSP panel above, below or beside it">DSP</span><button id="dspFlat" title="Zero all six PEQ bands">Flat EQ</button><button id="dspOff" title="Bypass every filter">Bypass all</button><label class="row note"><input type="checkbox" id="dspCurve" ${showDspCurve ? 'checked' : ''}> curve</label></div>
-      <div class="dspgrid">${pass('hp', 'HPF', d.hp)}${pass('lp', 'LPF', d.lp)}${d.peq.map(band).join('')}${align}</div></div>`;
+    return `<div class="dspbar" data-bar="dsp"><div class="dsphead"><span class="tunettl bartitle" title="Drag onto the Mic panel to put the DSP panel above, below or beside it">DSP</span><button id="dspFlat" title="Set every PEQ band to 0 dB (the bands stay)">Flat EQ</button><button id="dspOff" title="Bypass every filter">Bypass all</button><label class="row note"><input type="checkbox" id="dspCurve" ${showDspCurve ? 'checked' : ''}> curve</label></div>
+      <div class="dspgrid">${pass('hp', 'HPF', d.hp)}${pass('lp', 'LPF', d.lp)}${align}${d.peq.map(band).join('')}${d.peq.length < 12 ? '<button class="peqadd" id="peqAdd" title="Add a parametric EQ band">+ Add PEQ</button>' : ''}</div></div>`;
   }
   function dspChanged() { applyDsp(); refreshSide(); clearTimeout(saveTimer); saveTimer = setTimeout(() => { LS.set('shl.design', JSON.stringify(design)); saveProject(); }, 400); renderCabTabs(); }
   function bindDspBar() {
@@ -2854,7 +2855,12 @@
       };
     }));
     if ($('dspCurve')) $('dspCurve').onchange = (e) => { showDspCurve = e.target.checked; LS.set('shl.dspCurve', showDspCurve ? '1' : '0'); drawChart(); refreshLegend(); };
-    if ($('dspFlat')) $('dspFlat').onclick = () => { commit(); dspOf(design).peq.forEach((b) => { b.g = 0; b.on = false; }); dspChanged(); };
+    if ($('peqAdd')) $('peqAdd').onclick = () => {   // a new band, at a frequency no other band uses yet
+      commit(); const d = dspOf(design), used = new Set(d.peq.map((b) => b.f)), f = [50, 40, 63, 32, 80, 25, 100, 125].find((q) => !used.has(q)) || 50;
+      d.peq.push({ on: true, type: 'pk', f, g: 0, q: 2 }); dspChanged();
+    };
+    document.querySelectorAll('.dspc .peqdel').forEach((b) => { b.onclick = () => { commit(); dspOf(design).peq.splice(+b.dataset.del, 1); dspChanged(); }; });
+    if ($('dspFlat')) $('dspFlat').onclick = () => { commit(); dspOf(design).peq.forEach((b) => { b.g = 0; }); dspChanged(); };
     if ($('dspOff')) $('dspOff').onclick = () => { commit(); const d = dspOf(design); d.hp.on = d.lp.on = false; d.peq.forEach((b) => { b.on = false; }); dspChanged(); };
   }
   function refreshLegend() {
