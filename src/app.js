@@ -702,6 +702,8 @@
   const fmtW = (w) => w >= 1000 ? (+(w / 1000).toPrecision(w >= 10000 ? 3 : 2)) + ' kW' : w >= 10 ? Math.round(w) + ' W' : (+w.toPrecision(2)) + ' W';
   // Power is per cabinet (design.power, W): each cabinet in a project has its own amp. Every stored result is at 1 W into Re.
   const pw = () => (design && design.power > 0 ? design.power : 1);
+  /** the on-screen cabinet's name, for labelling its own controls; '' when the project has only one cabinet */
+  const cabName = () => (proj.cabs.length > 1 ? design.name || 'Cabinet ' + (proj.active + 1) : '');
   // Watts on the Power slider mean V² / Z. Amplifiers are rated into the nominal load (4 or 8 Ω), so that is the
   // default; 'Re' is Hornresp's convention (more watts for the same volts, since Re is below nominal).
   let pwrRef = LS.get('shl.pwrRef') === 're' ? 're' : 'nom';
@@ -2792,15 +2794,16 @@
     const pc = $('pwrCol'), showP = !!(R && R.Re), pwrTab = ['spl', 'exc', 'vel'].includes(tab);   // always on the left; it changes SPL, excursion and air velocity
     pc.hidden = !showP;
     if (showP) {
-      if (!$('pwrRange')) pc.innerHTML = `<span class="pttl">Power</span>
+      if (!$('pwrRange')) pc.innerHTML = `<span class="pttl">Power</span><span class="pcab" id="pwrCab"></span>
         <span class="pnum"><input type="text" id="pwrNum" title="Type a wattage (2.5k works)">W</span>
         <div class="ptrack"><input type="range" id="pwrRange" min="0" max="4" step="0.005" title="Amplifier power into Re, 1 W to 10 kW (log scale). Applies to SPL, Excursion and Air velocity.">
           <div class="pticks"><span>10k</span><span>1k</span><span>100</span><span>10</span><span>1</span></div></div>
         <select id="pwrRef" class="pref" aria-label="What the watts are measured into" title="Watts into the driver's nominal impedance, as amplifiers are rated (so the slider matches your amp's spec), or into Re, the voice coil's DC resistance (Hornresp's convention: the same watts mean fewer volts)."><option value="nom"></option><option value="re">into Re</option></select>`;
+      $('pwrCab').textContent = cabName(); $('pwrCab').title = cabName() ? `Power for ${cabName()} (each cabinet has its own)` : ''; $('pwrCab').hidden = !cabName();
       const zo = $('pwrRef').options[0]; zo.textContent = `into ${R.Znom} Ω`; $('pwrRef').value = pwrRef;
       $('pwrRange').value = Math.log10(pw()).toFixed(3); $('pwrNum').value = +pw().toPrecision(3);
       pc.classList.toggle('idle', !pwrTab); pc.title = pwrTab ? '' : 'Power has no effect on this tab (the model is linear); it applies to SPL, Excursion and Air velocity.';
-      if (pwrTab) parts.push(`<div class="pwrstat"><b>Power ${fmtW(pw())}</b> · <span id="pwrStat">${tab === 'vel' ? portStatus() : powerStatus()}</span></div>`);
+      if (pwrTab) parts.push(`<div class="pwrstat"><b>${cabName() ? esc(cabName()) + ' · ' : ''}Power ${fmtW(pw())}</b> · <span id="pwrStat">${tab === 'vel' ? portStatus() : powerStatus()}</span></div>`);
     }
     parts.push(`<span style="flex:1"></span><button id="pinBtn" title="Keep this curve as a grey overlay to compare against">Pin curve</button>${pins.length || ghostOn() ? `<button id="clrPins">${pins.length ? 'Clear pins' : 'Clear before'}</button>` : ''}`);
     const dspTabs = ['spl', 'exc', 'gd', 'step', 'decay', 'vel'];
@@ -2848,7 +2851,7 @@
       const setW = (W, fromSlider) => {
         design.power = +clamp(W, 1, 10000).toPrecision(3); clearTimeout(saveTimer); saveTimer = setTimeout(() => { LS.set('shl.design', JSON.stringify(design)); saveProject(); }, 400);
         $('pwrNum').value = +pw().toPrecision(3); if (!fromSlider) pr.value = Math.log10(pw()).toFixed(3);
-        if ($('pwrStat')) $('pwrStat').innerHTML = tab === 'vel' ? portStatus() : powerStatus(); const b = document.querySelector('.pwrstat b'); if (b) b.textContent = 'Power ' + fmtW(pw()); drawChart();
+        if ($('pwrStat')) $('pwrStat').innerHTML = tab === 'vel' ? portStatus() : powerStatus(); const b = document.querySelector('.pwrstat b'); if (b) b.textContent = (cabName() ? cabName() + ' · ' : '') + 'Power ' + fmtW(pw()); drawChart();
         if (!fromSlider && proj.cabs.length > 1 && proj.stack) refreshLegend();   // the stack's legend names each cabinet's power
       };
       pr.onchange = () => { if (proj.cabs.length > 1 && proj.stack) refreshLegend(); };
@@ -2902,7 +2905,7 @@
   const r2 = (v) => Math.round(v * 100) / 100;
   function sliderRow(id, labelTxt, val, min, max, step, isAngle) {
     const shown = isAngle ? val.toFixed(1) : toU(val);
-    return `<div class="sl"><label for="${id}">${labelTxt}</label><input type="range" id="${id}" min="${min}" max="${max}" step="${step}" value="${val}"><input class="num" id="${id}_t" type="text" inputmode="decimal" value="${shown}" aria-label="${labelTxt || 'value'}"><span class="u">${isAngle ? '°' : USUF[unit()].trim()}</span></div>`;
+    return `<div class="sl"><label for="${id}">${labelTxt}</label><input type="range" id="${id}" min="${min}" max="${max}" step="${step}" value="${val}"><input class="num" id="${id}_t" type="text" inputmode="decimal" value="${shown}" aria-label="${String(labelTxt || "value").replace(/<[^>]+>/g, "")}"><span class="u">${isAngle ? '°' : USUF[unit()].trim()}</span></div>`;
   }
   function bindSlider(id, apply, isAngle, root) {
     const r = (root || document).querySelector('#' + CSS.escape(id)), tbox = (root || document).querySelector('#' + CSS.escape(id + '_t'));
@@ -2958,7 +2961,7 @@
     const el = $('widthBar'); if (!el) return;
     const wr = widthRange();
     el.title = 'Inside width of the cabinet: how far the side view extends into the screen. Every air-path area (throat, mouth, ports) and every chamber volume is the side-view size × this width. The driver sets the limits: its frame + 1" up to 2 × its frame. A new design starts at frame + 3".';
-    el.innerHTML = sliderRow('dsWs', 'Cabinet width', design.W, wr.min, wr.max, snapMode().step) + '<div class="wnote" id="wNote"></div>';
+    el.innerHTML = sliderRow('dsWs', cabName() ? `<span class="cabtag">${esc(cabName())}</span> width` : 'Cabinet width', design.W, wr.min, wr.max, snapMode().step) + '<div class="wnote" id="wNote"></div>';
     bindSlider('dsWs', (v) => { ghostSnap(); const r = widthRange(); design.W = Math.min(r.max, Math.max(r.min, v)); }, false, el);
     widthNote();
   }

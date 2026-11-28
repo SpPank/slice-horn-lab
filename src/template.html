@@ -132,6 +132,9 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .pwrcol .pnum { display: flex; align-items: center; gap: 2px; font-size: 11px; color: var(--muted); }
 .pwrcol .pnum input { width: 44px; padding: 2px 3px; font-size: 11px; text-align: right; }
 .pwrcol select.pref { width: 100%; font-size: 10.5px; padding: 1px 0; }
+.pwrcol .pcab { max-width: 58px; font-size: 10px; color: var(--accent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: center; }
+.pwrcol .pcab[hidden] { display: none; }
+.wbar .sl label .cabtag { color: var(--accent); display: inline-block; max-width: 14em; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
 .pwrcol .ptrack { flex: 1; min-height: 0; display: flex; gap: 2px; width: 100%; justify-content: center; }
 .pwrcol input[type=range] { writing-mode: vertical-lr; direction: rtl; width: 22px; height: 100%; margin: 0; accent-color: var(--accent); }
 .pwrcol .pticks { display: flex; flex-direction: column; justify-content: space-between; padding: 6px 0; font: 10px var(--font-data); color: var(--muted); }
