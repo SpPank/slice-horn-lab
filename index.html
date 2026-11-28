@@ -1888,7 +1888,7 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
     function bounds(keys) {
       let b = null;
       for (const o of objs) {
-        if (keys && !keys.has(o.key)) continue;
+        if (keys ? !keys.has(o.key) : o.nofit) continue;   // nofit: drawn, but the camera frames the rest
         for (let i = 0; i < o.t.length; i += 6) {
           if (!b) b = [o.t[i], o.t[i + 1], o.t[i + 2], o.t[i], o.t[i + 1], o.t[i + 2]];
           for (let k = 0; k < 3; k++) { if (o.t[i + k] < b[k]) b[k] = o.t[i + k]; if (o.t[i + k] > b[k + 3]) b[k + 3] = o.t[i + k]; }
@@ -1905,7 +1905,7 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
         const t = new Float32Array(o.mesh.t), l = new Float32Array(o.mesh.l), tb = gl.createBuffer(), lb = gl.createBuffer();
         gl.bindBuffer(gl.ARRAY_BUFFER, tb); gl.bufferData(gl.ARRAY_BUFFER, t, gl.STATIC_DRAW);
         gl.bindBuffer(gl.ARRAY_BUFFER, lb); gl.bufferData(gl.ARRAY_BUFFER, l, gl.STATIC_DRAW);
-        return { key: o.key, color: o.color, edge: o.edge, alpha: o.alpha == null ? 1 : o.alpha, sel: !!o.sel, nopick: !!o.nopick, t, l, tb, lb };
+        return { key: o.key, color: o.color, edge: o.edge, alpha: o.alpha == null ? 1 : o.alpha, sel: !!o.sel, nopick: !!o.nopick, nofit: !!o.nofit, t, l, tb, lb };
       });
       box = bounds();
       // construction-plane grid on Z = 0, sized to the model, with the X (red) and Y (green) axes from the origin
@@ -5843,6 +5843,28 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
       objs.push({ key: 'driver:' + d.id, mesh: body, color: drvBody, edge: drvEdge, sel: s });
       objs.push({ key: 'driver:' + d.id, mesh: cone, color: drvCone, edge: drvEdge, sel: s });
     }
+    // the room the mic hears: floor, ceiling, back wall and side walls as faint slabs (open at the front, 1.5 m past
+    // the mic), and the mic itself. Across the width, the cabinets' middle plane is W / 2; + is toward the right-hand
+    // wall as you face the speakers from the mic. Left out of the camera's framing so the cabinets stay in view.
+    if (micOn() && room) {
+      const rm = room, mc = proj.mic, sd = rm.side || 1, T = 20, mid = W / 2;
+      const zx = (z) => mid + sd * z;                                   // room sideways position -> 3-D across-width
+      const zL = zx(-rm.off - rm.Wr / 2), zR = zx(-rm.off + rm.Wr / 2), za = Math.min(zL, zR), zb = Math.max(zL, zR);
+      const across = rm.sides ? [za, zb] : [mid - Math.max(rm.Wr / 2, 2000), mid + Math.max(rm.Wr / 2, 2000)];
+      const xb = rm.xw, xf = sd > 0 ? Math.min(mc.x, rm.x0) - 1500 : Math.max(mc.x, rm.x1) + 1500;
+      const yTop = rm.ceil ? rm.yc : rm.yf + 3000;
+      const rect = (x0, x1, y0, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+      const room3 = col01(C.muted), roomEdge = col01(C.muted);
+      const slab = (poly, a0, a1, alpha) => objs.push({ key: 'room', mesh: H3.prism(poly, a0, a1), color: room3, edge: roomEdge, alpha, nopick: true, nofit: true });
+      if (rm.floor) slab(rect(xf, xb, rm.yf - T, rm.yf), across[0], across[1], 0.16);
+      if (rm.ceil) slab(rect(xf, xb, rm.yc, rm.yc + T), across[0], across[1], 0.06);
+      if (rm.wall) slab(rect(xb, xb + sd * T, rm.yf, yTop), across[0], across[1], 0.08);
+      if (rm.sides) { slab(rect(xf, xb, rm.yf, yTop), za - T, za, 0.06); slab(rect(xf, xb, rm.yf, yTop), zb, zb + T, 0.06); }
+      // the mic: a small orange block on a thin stand down to the floor
+      const mz = zx(mc.z || 0), micCol = col01(C.warn);
+      objs.push({ key: 'mic', mesh: H3.prism(rect(mc.x - 30, mc.x + 30, mc.y - 30, mc.y + 30), mz - 30, mz + 30), color: micCol, edge: micCol, nopick: true, nofit: true });
+      if (rm.floor && mc.y - 30 > rm.yf) objs.push({ key: 'mic', mesh: H3.prism(rect(mc.x - 4, mc.x + 4, rm.yf, mc.y - 30), mz - 4, mz + 4), color: micCol, edge: micCol, alpha: 0.6, nopick: true, nofit: true });
+    }
     return objs;
   }
   let sig3 = '', raf3 = 0;
@@ -5855,7 +5877,7 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
   }
   function sync3dNow() {
     const shown = shownVps().filter((id) => id !== '2d'); if (!design || !shown.length) return;
-    const sig = JSON.stringify([proj.cabs.map((d, i) => (i === proj.active ? 0 : [d.panels, d.W, d.t, d.drivers])), design.panels, design.drivers, design.drivers.map((d) => { const m = driverDims(d.key); return [m.outer, m.depth, m.cutout]; }), design.W, design.t, design.material, sel, UI.mode3d, UI.sides, C.bg, C.accent, unit()]);
+    const sig = JSON.stringify([micOn() ? [proj.mic, room] : 0, proj.cabs.map((d, i) => (i === proj.active ? 0 : [d.panels, d.W, d.t, d.drivers])), design.panels, design.drivers, design.drivers.map((d) => { const m = driverDims(d.key); return [m.outer, m.depth, m.cutout]; }), design.W, design.t, design.material, sel, UI.mode3d, UI.sides, C.bg, C.accent, unit()]);
     const dirty = sig !== sig3; sig3 = sig;
     if (dirty) VPS.forEach((v) => { v.stale = true; });
     let objs = null;

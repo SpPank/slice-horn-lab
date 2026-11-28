@@ -186,7 +186,7 @@
     function bounds(keys) {
       let b = null;
       for (const o of objs) {
-        if (keys && !keys.has(o.key)) continue;
+        if (keys ? !keys.has(o.key) : o.nofit) continue;   // nofit: drawn, but the camera frames the rest
         for (let i = 0; i < o.t.length; i += 6) {
           if (!b) b = [o.t[i], o.t[i + 1], o.t[i + 2], o.t[i], o.t[i + 1], o.t[i + 2]];
           for (let k = 0; k < 3; k++) { if (o.t[i + k] < b[k]) b[k] = o.t[i + k]; if (o.t[i + k] > b[k + 3]) b[k + 3] = o.t[i + k]; }
@@ -203,7 +203,7 @@
         const t = new Float32Array(o.mesh.t), l = new Float32Array(o.mesh.l), tb = gl.createBuffer(), lb = gl.createBuffer();
         gl.bindBuffer(gl.ARRAY_BUFFER, tb); gl.bufferData(gl.ARRAY_BUFFER, t, gl.STATIC_DRAW);
         gl.bindBuffer(gl.ARRAY_BUFFER, lb); gl.bufferData(gl.ARRAY_BUFFER, l, gl.STATIC_DRAW);
-        return { key: o.key, color: o.color, edge: o.edge, alpha: o.alpha == null ? 1 : o.alpha, sel: !!o.sel, nopick: !!o.nopick, t, l, tb, lb };
+        return { key: o.key, color: o.color, edge: o.edge, alpha: o.alpha == null ? 1 : o.alpha, sel: !!o.sel, nopick: !!o.nopick, nofit: !!o.nofit, t, l, tb, lb };
       });
       box = bounds();
       // construction-plane grid on Z = 0, sized to the model, with the X (red) and Y (green) axes from the origin
