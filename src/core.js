@@ -143,6 +143,21 @@
     const k0g = omega / air.c * gap, Zb = cx(0, -air.rho * air.c * Math.cos(k0g) / Math.sin(k0g));   // the air gap: -j rho c cot(k0 g)
     return div(mul(Zm, add(mul(Zb, c), mul(cx(0, 1), mul(Zm, s)))), add(mul(Zm, c), mul(cx(0, 1), mul(Zb, s))));
   }
+  /** pressure transmission through a fibrous slab d (m) thick standing in free air (Miki, flow resistivity sigma), at
+   *  normal incidence, relative to the same distance of plain air: 1 / (cos kd + j/2 (Z/rc + rc/Z) sin kd) * e^{j k0 d} */
+  function layerT(omega, d, sigma, air = AIR, bulk = 48) {
+    if (!(d > 0)) return cx(1);
+    const f = omega / (2 * Math.PI), X = Math.max(1e-5, f / sigma), a = Math.pow(X, -0.632), b = Math.pow(X, -0.618);
+    const Z0 = cx(air.rho * air.c * (1 + 0.070 * a), -air.rho * air.c * 0.107 * a);
+    const k0m = cx(omega / air.c * (1 + 0.109 * b), -omega / air.c * 0.160 * b);
+    // limp frame: free-standing, the fibres (bulk kg/m3) move with the air at low frequencies, so the slab goes see-through
+    const re = scl(mul(Z0, k0m), 1 / omega), K = scl(div(Z0, k0m), omega), rb = bulk + air.rho;
+    const rl = div(sub(scl(re, rb), cx(air.rho * air.rho)), add(re, cx(rb - 2 * air.rho)));
+    const Zm = csqrt(mul(rl, K)), km = scl(csqrt(div(rl, K)), omega);
+    const kd = scl(km, d), z = scl(Zm, 1 / (air.rho * air.c));
+    const den = add(ccos(kd), mul(cx(0, 0.5), mul(add(z, inv(z)), csin(kd))));
+    return mul(inv(den), cexp(cx(0, omega / air.c * d)));
+  }
   function segABCD(seg, omega, lossMul, air = AIR) {
     const k0 = omega / air.c;
     const L = seg.L;
@@ -491,7 +506,7 @@
   }
 
   root.HornCore = {
-    AIR, cx, add, sub, mul, div, inv, abs, arg, scl, cexp, linerBeta, layerZs, zRad, voiceCoilZ, segABCD, chainABCD, tsToDriver, driverToTS,
+    AIR, cx, add, sub, mul, div, inv, abs, arg, scl, cexp, linerBeta, layerZs, layerT, zRad, voiceCoilZ, segABCD, chainABCD, tsToDriver, driverToTS,
     compositeDriver, prepare, solveAt, sweep, logFreqs, besselJ1, struveH1, protoPoles, dspH,
   };
 })(typeof module !== 'undefined' && module.exports ? (module.exports = {}, module.exports) : (typeof window !== 'undefined' ? window : globalThis));

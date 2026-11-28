@@ -62,6 +62,9 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .cabtabs button { padding: 3px 10px; border-radius: var(--r, 5px); }
 .cabtabs button.cab.on { background: var(--accent); color: var(--accent-ink, #fff); border-color: var(--accent); }
 .cabtabs button.x { padding: 1px 6px; margin-left: -3px; opacity: .7; }
+.cabtabs button.eye { padding: 1px 4px; margin-left: -3px; opacity: .7; line-height: 0; }
+.cabtabs button.eye.off { opacity: 1; color: var(--muted, #888); }
+.cabtabs button.cab:has(+ .eye.off) { opacity: .55; }
 .cabtabs .grow { flex: 1; }
 .cabtabs label { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); white-space: nowrap; }
 .board { position: relative; min-width: 0; min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
