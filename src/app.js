@@ -3138,7 +3138,7 @@
   }
   function sliderRow(id, labelTxt, val, min, max, step, isAngle) {
     const shown = isAngle ? val.toFixed(1) : toU(val);
-    return `<div class="sl"><label for="${id}">${labelTxt}</label><div class="rw"><input type="range" id="${id}" min="${min}" max="${max}" step="${step}" value="${val}">${isAngle ? '' : sliderTicks(min, max)}</div><input class="num" id="${id}_t" type="text" inputmode="decimal" ${isAngle ? '' : 'data-len="1"'} value="${shown}" aria-label="${String(labelTxt || "value").replace(/<[^>]+>/g, "")}"><span class="u">${isAngle ? '°' : USUF[unit()].trim()}</span></div>`;
+    return `<div class="sl"><label for="${id}">${labelTxt}</label><div class="rw"><input type="range" id="${id}" min="${min}" max="${max}" step="${step}" value="${val}">${isAngle ? '' : sliderTicks(min, max)}</div><input class="num" id="${id}_t" type="text" inputmode="decimal" ${isAngle ? 'data-deg="1"' : 'data-len="1"'} value="${shown}" aria-label="${String(labelTxt || "value").replace(/<[^>]+>/g, "")}"><span class="u">${isAngle ? '°' : USUF[unit()].trim()}</span></div>`;
   }
   function bindSlider(id, apply, isAngle, root) {
     const r = (root || document).querySelector('#' + CSS.escape(id)), tbox = (root || document).querySelector('#' + CSS.escape(id + '_t'));
@@ -3196,8 +3196,8 @@
       <span>Copies</span><input class="num" id="cabCopies" type="text" inputmode="numeric" value="${n}" style="width:3.2em">
       <span>side by side, gap</span><input class="num" id="cabGap" data-len="1" type="text" inputmode="decimal" value="${toU(design.copyGap || 0)}" style="width:4.5em" ${n > 1 ? '' : 'disabled'}><span class="u">${USUF[unit()].trim()}</span>
       ${n > 1 ? `<span class="note">row ${fmtL(rowW)} wide, ${fmtL(copyPitch(design))} centre to centre</span>` : ''}
-      <span title="Tilt about the across-width axis, through the cabinet's centre: + raises the front (the side facing the mic). Applied first.">Tilt</span><input class="num" id="cabTilt" type="text" inputmode="decimal" value="${+(design.tilt || 0)}" style="width:3.6em"><span class="u">°</span>
-      <span title="Turn about the vertical axis, through the cabinet's centre (each copy turns in place): + swings the front toward the right-hand wall as you face the speakers from the mic. Applied after the tilt.">turn</span><input class="num" id="cabTurn" type="text" inputmode="decimal" value="${+(design.turn || 0)}" style="width:3.6em"><span class="u">°</span>
+      <span title="Tilt about the across-width axis, through the cabinet's centre: + raises the front (the side facing the mic). Applied first.">Tilt</span><input class="num" id="cabTilt" data-deg="1" type="text" inputmode="decimal" value="${+(design.tilt || 0)}" style="width:3.6em"><span class="u">°</span>
+      <span title="Turn about the vertical axis, through the cabinet's centre (each copy turns in place): + swings the front toward the right-hand wall as you face the speakers from the mic. Applied after the tilt.">turn</span><input class="num" id="cabTurn" data-deg="1" type="text" inputmode="decimal" value="${+(design.turn || 0)}" style="width:3.6em"><span class="u">°</span>
       ${design.tilt || design.turn ? '<span class="note">shown in 3-D and in the sound; the side view stays upright for editing</span>' : ''}</div>`;
   }
   function bindCopyRow() {
@@ -5033,7 +5033,7 @@
   // (1000 … 0.001), then left/right to change the value by that step. Values apply live, like typing them.
   const LADDER = [1000, 100, 10, 1, 0.1, 0.01, 0.001];
   /** the ladder's steps: lengths in the grid's unit get only the sensible ones (inches: a foot down to 1/100; mm: a metre down to 1) */
-  const ladderFor = (el) => (el.dataset.len ? (unit() === 'in' ? [12, 1, 0.1, 0.01] : unit() === 'mm' ? [1000, 100, 10, 1] : [100, 10, 1, 0.1]) : LADDER);
+  const ladderFor = (el) => (el.dataset.deg ? [15, 10, 5, 1] : el.dataset.len ? (unit() === 'in' ? [12, 1, 0.1, 0.01] : unit() === 'mm' ? [1000, 100, 10, 1] : [100, 10, 1, 0.1]) : LADDER);
   const isNumField = (el) => !!(el && el.tagName === 'INPUT' && el.type === 'text' && !el.disabled && !el.readOnly && el.id !== 'drvSearch' && /^\s*[-+]?(\d+\.?\d*|\.\d+)\s*$/.test(el.value));
   const decOf = (st) => Math.max(0, Math.ceil(-Math.log10(st) - 1e-9));
   let ladderEl = null;
@@ -5062,6 +5062,12 @@
   }
   function ladderRow(i) { if (!ladderEl) return; ladderEl.querySelectorAll('.lrow').forEach((r, k) => r.classList.toggle('on', k === i)); }
   document.addEventListener('pointerover', (e) => { if (isNumField(e.target)) e.target.classList.add('scrubbable'); }, true);
+  /** open the ladder for a drag in progress (middle button, Alt + left, or a still left-button hold of a second) */
+  function ladderOpen(sc, x, y) {
+    const lad = sc.lad, step = sc.step;
+    sc.row = Math.max(0, lad.indexOf(lad.reduce((a, q) => (Math.abs(Math.log10(q / step)) < Math.abs(Math.log10(a / step)) ? q : a), lad[0])));
+    sc.ladder = true; sc.step = lad[sc.row]; sc.row0 = sc.row; sc.y0 = y; sc.xp = x; sc.locked = false; ladderShow(sc, x, y);
+  }
   document.addEventListener('pointerdown', (e) => {
     const el = e.target; if (!isNumField(el)) return;
     const ladder = e.button === 1 || (e.button === 0 && e.altKey);
@@ -5069,24 +5075,32 @@
     e.preventDefault(); e.stopPropagation();
     const v0 = parseFloat(el.value), dec = ((el.value.split('.')[1] || '').match(/\d*/) || [''])[0].length;
     const whole = el.id === 'dN' || el.id === 'cabCopies';   // counts stay whole numbers
-    const step = dec > 0 ? Math.pow(10, -dec) : !whole && Math.abs(v0) < 10 ? 0.1 : 1;   // small whole numbers (Q 3, 0 dB) still slide finely
-    const lad = ladderFor(el), row = Math.max(0, lad.indexOf(lad.reduce((a, q) => (Math.abs(Math.log10(q / step)) < Math.abs(Math.log10(a / step)) ? q : a), lad[0])));
-    scrub = { lad, el, id: el.id, idx: [...document.querySelectorAll('input[type=text]')].indexOf(el), x0: e.clientX, y0: e.clientY, v0, v: v0, dec, step, ladder, row, xb: e.clientX, vb: v0, moved: false, committed: false, raf: 0 };
+    const step = dec > 0 ? Math.pow(10, -dec) : !whole && Math.abs(v0) < 10 && !el.dataset.deg ? 0.1 : 1;   // small whole numbers (Q 3, 0 dB) still slide finely
+    scrub = { lad: ladderFor(el), el, id: el.id, idx: [...document.querySelectorAll('input[type=text]')].indexOf(el), x0: e.clientX, y0: e.clientY, v0, v: v0, dec, step, ladder: false, row: 0, vb: v0, acc: 0, moved: false, committed: false, raf: 0 };
     try { el.setPointerCapture(e.pointerId); } catch (err) { }
-    if (ladder) { scrub.step = lad[row]; ladderShow(scrub, e.clientX, e.clientY); }
+    if (ladder) ladderOpen(scrub, e.clientX, e.clientY);
+    else { const sc = scrub; sc.hold = setTimeout(() => { if (scrub === sc && !sc.moved) ladderOpen(sc, sc.x0, sc.y0); }, 1000); }   // no middle button: hold still for a second
   }, true);
   document.addEventListener('pointermove', (e) => {
     const sc = scrub; if (!sc) return;
     if (sc.ladder) {
-      if (sc.row0 == null) sc.row0 = sc.row;   // the row it opened on sits under the pointer
-      const cur = Math.max(0, Math.min(sc.lad.length - 1, sc.row0 + Math.round((e.clientY - sc.y0) / 22)));
-      if (cur !== sc.row) { sc.row = cur; sc.step = sc.lad[cur]; sc.vb = sc.v; sc.xb = e.clientX; ladderRow(cur); }   // new step: carry on from the current value
-      const n = Math.round((e.clientX - sc.xb) / 8);
+      e.preventDefault();
+      if (!sc.locked) {   // picking the step: up / down chooses the row
+        const cur = Math.max(0, Math.min(sc.lad.length - 1, sc.row0 + Math.round((e.clientY - sc.y0) / 22)));
+        if (cur !== sc.row) { sc.row = cur; sc.step = sc.lad[cur]; ladderRow(cur); }
+        if (Math.abs(e.clientX - sc.xp) < 6) return;
+        // sideways: the step holds, the ladder goes, and the pointer stays put until the button is released
+        sc.locked = true; sc.vb = sc.v; sc.acc = e.clientX - sc.xp;
+        if (ladderEl) { ladderEl.remove(); ladderEl = null; }
+        try { const r = document.documentElement.requestPointerLock && document.documentElement.requestPointerLock(); if (r && r.catch) r.catch(() => {}); } catch (err) { }
+      } else sc.acc += e.movementX || 0;
+      const n = Math.round(sc.acc / 8);
       if (n || sc.moved) { sc.moved = true; scrubApply(sc.vb + n * sc.step); }
-      e.preventDefault(); return;
+      return;
     }
     const dx = e.clientX - sc.x0;
     if (!sc.moved && Math.abs(dx) < 4) return;
+    if (sc.hold) { clearTimeout(sc.hold); sc.hold = 0; }   // moved before the hold: an ordinary drag
     sc.moved = true; e.preventDefault();
     const k = e.shiftKey ? 0.1 : (e.ctrlKey || e.metaKey) ? 10 : 1;
     const st = sc.step * k; if (k !== (sc.k || 1)) { sc.vb = sc.v; sc.x0 = e.clientX; sc.k = k; }   // changing Shift/Ctrl mid-drag carries on from here
@@ -5094,6 +5108,8 @@
   }, true);
   const scrubEnd = (e) => {
     const sc = scrub; if (!sc) return;
+    if (sc.hold) { clearTimeout(sc.hold); sc.hold = 0; }
+    if (document.pointerLockElement) try { document.exitPointerLock(); } catch (err) { }
     if (sc.raf) { cancelAnimationFrame(sc.raf); sc.raf = 0; }
     if (sc.moved) {   // the last value always lands
       const str = String(+sc.v.toFixed(Math.min(6, Math.max(sc.dec, decOf(sc.step)))));
