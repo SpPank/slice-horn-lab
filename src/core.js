@@ -271,8 +271,8 @@
     const chambers = (net.chambers || []).map((c) => ({ ...c, ni: idx.get(c.node) }));
     const radiators = (net.radiators || []).map((r) => ({ ...r, ni: idx.get(r.node) }));
     for (const o of drivers) {
-      if (o.fAir) radiators.push({ ni: o.fi, S: o.c.Sd, label: 'driver front', sign: 1 });
-      if (o.rAir) radiators.push({ ni: o.ri, S: o.c.Sd, label: 'driver rear', sign: 1 });
+      if (o.fAir) radiators.push({ ni: o.fi, S: o.c.Sd, label: 'driver front', sign: 1, did: o.raw.id });
+      if (o.rAir) radiators.push({ ni: o.ri, S: o.c.Sd, label: 'driver rear', sign: 1, did: o.raw.id });
     }
     const lumped = (net.lumped || []).map((l) => ({ ...l, ai: idx.get(l.a), bi: l.b === 'gnd' ? -1 : idx.get(l.b) }));
     for (const x of [...ducts, ...chambers, ...radiators, ...lumped]) {
@@ -371,8 +371,10 @@
       const pm = scl(mul(cx(0, w * air.rho), U), 1 / (Omega * dist));
       pmono = add(pmono, pm);
       // Hornresp "power response": scale so |p|^2 = rho c W / (Omega r^2), W = |U|^2 Re(Zrad)
-      pff = add(pff, scl(pm, Math.sqrt(Math.max(0, radZ[i].r) / Rlf)));
-      return { U, S: r.S, label: r.label, W: abs(U) * abs(U) * radZ[i].r };
+      const p1 = net.splMode === 'pressure' ? pm : scl(pm, Math.sqrt(Math.max(0, radZ[i].r) / Rlf));
+      pff = add(pff, p1);
+      // p1: this radiator's share of pff (pressure at dist, no travel time), for summing at a microphone position
+      return { U, S: r.S, label: r.label, did: r.did, p1, W: abs(U) * abs(U) * radZ[i].r };
     });
     if (net.splMode === 'pressure') pff = pmono;
     const Zin = div(cx(eg), Itot);

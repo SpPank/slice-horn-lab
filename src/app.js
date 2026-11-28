@@ -74,7 +74,7 @@
   function snapshot() { return JSON.stringify(design); }
   // ---- a project holds several cabinets (a sub and a top, say), each a full design with its own width, drivers and DSP.
   // `design` is always the one on screen; the others wait in proj.cabs. Each keeps its own undo history.
-  const proj = { cabs: [], active: 0, hist: [], stack: true };
+  const proj = { cabs: [], active: 0, hist: [], stack: true, mic: { auto: true, on: true } };
   function commit() { undo.push(snapshot()); if (undo.length > 120) undo.shift(); redo.length = 0; }
   function doUndo() { if (!undo.length) return; if (cmd) endCmd(); redo.push(snapshot()); design = JSON.parse(undo.pop()); sel = []; changed(); renderSnap(); }
   function doRedo() { if (!redo.length) return; if (cmd) endCmd(); undo.push(snapshot()); design = JSON.parse(redo.pop()); sel = []; changed(); renderSnap(); }
@@ -509,6 +509,7 @@
     for (const p of design.panels) { xs.push(p.x1, p.x2); ys.push(p.y1, p.y2); }
     for (const p of design.paths) for (const q of p.pts) { xs.push(q.x); ys.push(q.y); }
     for (const o of (typeof proj !== 'undefined' ? otherCabs() : [])) for (const q of o.quads) for (const v of q) { xs.push(v.x); ys.push(v.y); }
+    if (xs.length && typeof proj !== 'undefined' && proj.mic && proj.mic.on !== false && isFinite(proj.mic.x)) { xs.push(proj.mic.x - 80, proj.mic.x + 80); ys.push(proj.mic.y - 60, proj.mic.y + 60); }   // keep the mic in view
     if (!xs.length) { xs.push(-200, 1000); ys.push(-200, 800); }
     fitBox(Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys));
     view.auto = true;   // still framed as fitted: a resize re-fits until the user pans or zooms
@@ -647,8 +648,11 @@
     const out = { f: FREQS, spl: [], splRaw: [], H: [], Hraw: [], velRaw: [], ze: [], zePh: [], x: [], xRaw: [], vel: [], ra: [], xa: [], W: [] };
     const drv0 = net.drivers[0];
     const hr0 = HC.compositeDriver(drv0.d, drv0.n || 1, drv0.wiring);
+    micUpdate();
+    curGeo = micOn() ? radGeo(design, A, Pp) : null;
     for (const f of FREQS) {
       const s = HC.solveAt(Pp, f);
+      if (curGeo) s.pff = micP(s, curGeo, f);   // what the mic hears
       const F = xoverH(f), aF = HC.abs(F);
       const p = HC.mul(s.pff, F);
       out.H.push(p); out.Hraw.push(s.pff);
@@ -671,7 +675,7 @@
     // max SPL
     const spec = specOf(design.drivers[0] && design.drivers[0].key) || {};
     const n = design.drivers.reduce((a, d) => a + (d.n || 1), 0);
-    const Pe = (spec.Pe || 0) * n, Xmax = spec.Xmax || 0, eg = design.eg || 2.83;
+    const Pe = (spec.Pe || 0) * n, Xmax = spec.Xmax || 0, eg = net.eg || design.eg || 2.83;   // the voltage this solve ran at
     const Rec = hr0.Re;
     out.maxTh = []; out.maxX = []; out.maxPort = []; out.maxSpl = [];
     const hasPort = out.ports.some(Boolean);
@@ -1155,7 +1159,7 @@
           const f = k * df;
           if (f > fTop) break;
           const s = HC.solveAt(Pp, f);
-          let p = HC.mul(s.pff, xoverH(f));
+          let p = HC.mul(curGeo ? micP(s, curGeo, f) : s.pff, xoverH(f));
           const taper = f > 800 ? 0.5 * (1 + Math.cos(Math.PI * (f - 800) / (fTop - 800))) : 1;
           Hre[k] = p.r * taper; Him[k] = p.i * taper;
         }
@@ -1408,6 +1412,7 @@
     closeCtx(); setActiveVp('2d');
     if (e.button === 1 || e.button === 2 || spaceDown) { drag = { kind: 'pan', sx, sy, tx: view.tx, ty: view.ty, click: true, button: e.button }; return; }
     if (RH() && cmdWantsPoint()) { cmdGotPoint(cmdPoint(wx, wy)); return; }   // a running command is asking for a point
+    if (micOn() && e.button === 0) { const [mx, my] = w2s(proj.mic.x, proj.mic.y); if (Math.hypot(sx - mx, sy - (my + 6)) < 15) { drag = { kind: 'mic', moved: false }; draw(); return; } }
     if (tool === 'select') {
       const h = hit(wx, wy), picking = RH() && !!(cmd && cmd.step && cmd.step.select);
       if (!h) {
@@ -1495,6 +1500,7 @@
     if (drag) {
       if (drag.kind === 'pan') { view.tx = drag.tx + sx - drag.sx; view.ty = drag.ty + sy - drag.sy; if (hyp(sx - drag.sx, sy - drag.sy) > 3) { drag.click = false; view.auto = false; } draw(); return; }
       if (drag.kind === 'marquee') { drag.x2 = wx; drag.y2 = wy; draw(); return; }
+      if (drag.kind === 'mic') { proj.mic.x = wx; proj.mic.y = wy; proj.mic.auto = false; drag.moved = true; micLive(); return; }
       if (drag.kind === 'pend' || drag.kind === 'bend') {
         const arr = drag.kind === 'pend' ? design.panels : design.boundaries;
         const p = arr.find((q) => q.id === drag.id);
@@ -1576,6 +1582,7 @@
   });
   cv.addEventListener('pointerup', (e) => {
     if (e.button === 0 && !(cmd && cmd.step)) rh.dist = rh.ang = null;   // a typed distance / angle lasts for one point
+    if (drag && drag.kind === 'mic') { drag = null; if (micMoved) { cancelAnimationFrame(micMoved); micMoved = 0; } simulate(); saveProject(); draw(); return; }
     if (drag) {
       if (drag.kind === 'marquee' && drag.rhino) rhMarquee(drag);
       else if (drag.kind === 'marquee') {
@@ -1969,7 +1976,7 @@
     design.paths = [...manual, ...fresh];
     fresh.forEach((q) => { if (!q.name) q.name = nextPathName(); });
   }
-  function saveProject() { proj.cabs[proj.active] = design; LS.set('shl.project', JSON.stringify({ cabs: proj.cabs.map((d, i) => (i === proj.active ? null : d)), active: proj.active, stack: proj.stack, names: proj.cabs.map((d) => d.name) })); }
+  function saveProject() { proj.cabs[proj.active] = design; LS.set('shl.project', JSON.stringify({ cabs: proj.cabs.map((d, i) => (i === proj.active ? null : d)), active: proj.active, stack: proj.stack, mic: proj.mic, names: proj.cabs.map((d) => d.name) })); }
   function changed() { sliding = false; syncArcsIn(design); syncDrivers(); regenAutoPaths(); analyse(); draw(); refreshSide(); clearTimeout(saveTimer); saveTimer = setTimeout(() => { LS.set('shl.design', JSON.stringify(design)); saveProject(); }, 400); renderCabTabs(); }
   function liveChanged() { if (liveRaf) return; liveRaf = requestAnimationFrame(() => { liveRaf = 0; syncArcsIn(design); syncDrivers(); if (design.autoPaths && performance.now() - lastAuto > 180 && !(drag && drag.kind === 'vert')) regenAutoPaths(); analyse(); draw(); }); }
   let flashTimer = null;
@@ -2020,6 +2027,20 @@
       try { for (const d of o.d.drivers || []) drawDriver(d, true); } catch (e) { console.warn('other cabinet drivers', e); } finally { design = keep; }
       ctx.restore();
       if (isFinite(lx)) { ctx.fillStyle = C.muted; ctx.font = `11.5px ${C.font}`; ctx.textAlign = 'center'; ctx.textBaseline = 'top'; ctx.fillText(`${o.d.name || 'Cabinet'} (its tab to edit)`, (lx + rx) / 2, ly + 6); }
+    }
+    // the microphone (shared by every cabinet): drag it anywhere; a dashed line to where its distance is measured from
+    if (micOn()) {
+      const mc = proj.mic, [mx, my] = w2s(mc.x, mc.y), [ax, ay] = w2s(mc.ax, mc.ay), hot = drag && drag.kind === 'mic';
+      ctx.save();
+      ctx.setLineDash([4, 4]); ctx.strokeStyle = rgba(C.warn, 0.7); ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(mx, my); ctx.stroke(); ctx.setLineDash([]);
+      ctx.fillStyle = C.warn; ctx.beginPath(); ctx.arc(ax, ay, 3, 0, 7); ctx.fill();
+      ctx.lineWidth = hot ? 2.5 : 1.8; ctx.strokeStyle = C.warn; ctx.fillStyle = rgba(C.warn, 0.25);
+      ctx.beginPath(); ctx.arc(mx, my, 8, 0, 7); ctx.fill(); ctx.stroke();                      // capsule
+      ctx.beginPath(); ctx.moveTo(mx, my + 8); ctx.lineTo(mx, my + 20); ctx.moveTo(mx - 6, my + 20); ctx.lineTo(mx + 6, my + 20); ctx.stroke();   // stand
+      const dist = Math.hypot(mc.x - mc.ax, mc.y - mc.ay) / 1000;
+      ctx.font = `600 11.5px ${C.font}`; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillStyle = C.warn;
+      ctx.fillText(`Mic · ${dist.toFixed(2)} m from ${mc.auto ? `${mc.cab}'s ${mc.what}` : 'the reference'}`, mx + 13, my);
+      ctx.restore(); ctx.textBaseline = 'alphabetic';
     }
     // panels
     const mat = design.material === 'mdf' ? { f: C.mdf, e: C['mdf-edge'] } : { f: C.birch, e: C['birch-edge'] };
@@ -2487,7 +2508,7 @@
     const base = { xlog: true, xmin: f0, xmax: f1, series: [] };
     if (tab === 'spl') {
       const dB = pdB(), ov = overRatio(kAmp()), up = (a) => a.map((v) => v + dB);
-      base.yLabel = `dB SPL @ 1 m, ${driveLabel(pw())}`; base.series.push({ x: f, y: up(R.spl), color: C.accent, width: 2.2, label: 'This design', over: ov });
+      base.yLabel = `dB SPL ${micOn() ? 'at the mic' : '@ 1 m'}, ${driveLabel(pw())}`; base.series.push({ x: f, y: up(R.spl), color: C.accent, width: 2.2, label: 'This design', over: ov });
       if (ov) base.bands = overBands(f, ov);
       if (dspActive()) base.series.push({ x: f, y: up(R.splRaw), color: C.accent, width: 1, dash: [4, 3], label: 'Unfiltered' });
       const stk = stackSeries(); if (stk.length) { base.series[0].label = `${design.name || 'This cabinet'} (${fmtW(pw())})`; base.series.push(...stk); }
@@ -2813,6 +2834,7 @@
     const dspTabs = ['spl', 'exc', 'gd', 'step', 'decay', 'vel'];
     parts.push(`<select id="fRangeSel" aria-label="Frequency range"><option value="20,500">20–500 Hz</option><option value="20,1000">20–1k Hz</option><option value="20,2000">20–2k Hz</option></select>`);
     const lower = [];   // DSP bar and target live at the top of the scrolling part of the panel
+    if (R && tab === 'spl') lower.push(micBarHtml());
     if (R && dspTabs.includes(tab)) lower.push(dspBarHtml());
     if (R && tab === 'vel' && R.ports.some(Boolean)) {
       const seen = new Set(), rows = [];
@@ -2846,6 +2868,7 @@
     if ($('tgLevel')) $('tgLevel').onchange = (e) => { design.target.level = e.target.checked; refreshLegend(); };
     if ($('tgRun')) $('tgRun').onclick = () => autoTune();
     if ($('tgStop')) $('tgStop').onclick = () => { if (tuneJob) tuneJob.stop = true; };
+    bindMicBar();
     document.querySelectorAll('#legend2 select[data-edge]').forEach((s) => { s.onchange = () => {
       const p = design.paths.find((q) => q.id === +s.dataset.edge); if (!p) return;
       commit(); p.edge = s.value; changed();
@@ -3308,7 +3331,7 @@
     <label class="note">Paste a design JSON here to load it:</label><textarea id="mPaste" placeholder='{"name": ...}'></textarea>
     <div class="row"><button id="mLoadPaste">Load pasted design</button></div>
     <div class="note">Your work also autosaves in this browser. Driver files: WinISD .wdr files can be imported and are added to this design.</div>`, (m, close) => {
-    m.querySelector('#mSave').onclick = () => { proj.cabs[proj.active] = design; if (proj.cabs.length > 1) download(fileSafe(proj.cabs.map((d) => d.name).join(' + ')) + '.json', JSON.stringify({ app: 'slice-horn-lab-project', active: proj.active, stack: proj.stack, cabs: proj.cabs }, null, 1), 'application/json'); else download(fileSafe(design.name) + '.json', JSON.stringify(design, null, 1), 'application/json'); };
+    m.querySelector('#mSave').onclick = () => { proj.cabs[proj.active] = design; if (proj.cabs.length > 1) download(fileSafe(proj.cabs.map((d) => d.name).join(' + ')) + '.json', JSON.stringify({ app: 'slice-horn-lab-project', active: proj.active, stack: proj.stack, mic: proj.mic, cabs: proj.cabs }, null, 1), 'application/json'); else download(fileSafe(design.name) + '.json', JSON.stringify(design, null, 1), 'application/json'); };
     if (m.querySelector('#mSaveOne')) m.querySelector('#mSaveOne').onclick = () => download(fileSafe(design.name) + '.json', JSON.stringify(design, null, 1), 'application/json');
     m.querySelector('#mCopy').onclick = (e) => copyText(JSON.stringify(design), e.target);
     m.querySelector('#mOpen').onclick = () => { $('fileIn').click(); close(); };
@@ -3508,7 +3531,7 @@
 
   function loadDesign(d) {
     if (d && Array.isArray(d.cabs) && d.cabs.length && d.cabs.every((c) => c && Array.isArray(c.panels))) {   // a whole project
-      commit(); proj.cabs = d.cabs.map((c) => Object.assign(baseDesign('Cabinet'), c)); proj.hist = []; proj.stack = d.stack !== false;
+      commit(); proj.cabs = d.cabs.map((c) => Object.assign(baseDesign('Cabinet'), c)); proj.hist = []; proj.stack = d.stack !== false; if (d.mic && typeof d.mic === 'object') proj.mic = Object.assign({ auto: true, on: true }, d.mic);
       proj.active = Math.max(0, Math.min(proj.cabs.length - 1, d.active || 0)); design = proj.cabs[proj.active]; undo.length = 0; redo.length = 0; showCab(); return;
     }
     if (!d || !Array.isArray(d.panels)) throw new Error('bad');
@@ -4261,10 +4284,101 @@
     if (d.target && d.target.pts) { /* frequencies, not positions */ }
   }
   const boxOf = (d) => { let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity; for (const p of d.panels || []) { const h = (p.t || d.t || 18) / 2; x0 = Math.min(x0, p.x1 - h, p.x2 - h); x1 = Math.max(x1, p.x1 + h, p.x2 + h); y0 = Math.min(y0, p.y1 - h, p.y2 - h); y1 = Math.max(y1, p.y1 + h, p.y2 + h); } return isFinite(x0) ? { x0, x1, y0, y1 } : null; };
+
+  // ---------------------------------------------------------------- microphone
+  // One mic for the whole project, in the shared side-view space (on the cabinets' middle plane). Every mouth, port and
+  // open cone is a source at its real position: its 1 m pressure (same weighting as Hornresp's power response) is scaled
+  // by 1/r and delayed by r/c. Time zero is sound leaving the anchor (by default the sub's front port), so a mic 1 m out
+  // from it reads like the usual 1 m response. Directivity and the floor are not modelled beyond the radiation space.
+  const micOn = () => !!(proj.mic && proj.mic.on !== false && isFinite(proj.mic.x));
+  /** where each radiator of a cabinet sits: {x, y, nx, ny} (mm, outward normal), in the solver's radiator order */
+  function radGeo(d, A2, Pp) {
+    return Pp.radiators.map((r) => {
+      const m = /path (\d+) (start|end)/.exec(r.label || '');
+      if (m) {
+        const P = (A2.paths || []).find((q) => q.src.id === +m[1]); if (!P || !P.m.samples.length) return null;
+        const end = m[2] === 'end', s0 = end ? P.sB : P.sA;
+        let q = P.m.samples[0]; for (const v of P.m.samples) if (Math.abs(v.s - s0) < Math.abs(q.s - s0)) q = v;
+        const L = Math.hypot(q.tx, q.ty) || 1;
+        return { x: q.x, y: q.y, nx: (end ? 1 : -1) * q.tx / L, ny: (end ? 1 : -1) * q.ty / L, S: r.S, kind: 'opening', port: (P.ends || []).some((e) => e.endCorr) || (P.sB - P.sA) <= 500 };
+      }
+      if (r.did != null) {   // an open cone face: the driver's own position
+        const dd = (d.drivers || []).find((q) => q.id === r.did); if (!dd) return null;
+        const L = Math.hypot(dd.nx, dd.ny) || 1, nx = dd.nx / L, ny = dd.ny / L, sg = r.label === 'driver rear' ? -1 : 1;
+        const off = sg > 0 ? (d.t || 18) / 2 : -(driverDims(dd.key).depth || 100);
+        return { x: dd.x + nx * off, y: dd.y + ny * off, nx: nx * sg, ny: ny * sg, S: r.S, kind: 'cone' };
+      }
+      return null;
+    });
+  }
+  const geoCache = new Map();
+  /** a cabinet's analysis, solver network and radiator positions (the one on screen uses the live analysis) */
+  function cabGeo(d) {
+    if (d === design) { if (!A || !A.net || !A.net.drivers.length) return null; try { const Pp = HC.prepare(A.net); return { A, Pp, geo: radGeo(d, A, Pp) }; } catch (e) { return null; } }
+    const key = JSON.stringify([d.panels, d.paths, d.drivers, d.W, d.t, d.boundaries, d.arcs]);
+    const c = geoCache.get(d); if (c && c.key === key) return c.v;
+    const keep = design; let v = null;
+    try { design = d; const A2 = HG.analyse(d, libFn); if (A2.net && A2.net.drivers.length) { const Pp = HC.prepare(A2.net); v = { A: A2, Pp, geo: radGeo(d, A2, Pp) }; } }
+    catch (e) { v = null; } finally { design = keep; try { HG.computeJoints(design); } catch (e) { } }
+    geoCache.set(d, { key, v }); return v;
+  }
+  /** the sub: the cabinet with the most cone area (one cabinet: that one) */
+  function subCab() {
+    let best = design, bs = -1;
+    const list = proj.cabs.length ? proj.cabs.map((d, i) => (i === proj.active ? design : d)) : [design];   // the one on screen may be newer than proj.cabs
+    for (const d of list) {
+      const keep = design; let sd = 0;
+      try { design = d; for (const dd of d.drivers || []) { const sp = specOf(dd.key); if (sp && sp.Sd) sd += sp.Sd * (dd.n || 1); } } finally { design = keep; }
+      if (sd > bs) { bs = sd; best = d; }
+    }
+    return best;
+  }
+  /** default mic: 1 m out from the sub's front opening (its biggest mouth or port facing sideways), else its cone */
+  function micDefault() {
+    const d = subCab(), g = cabGeo(d); if (!g) return null;
+    const ops = g.geo.filter((q) => q && q.kind === 'opening'), side = ops.filter((q) => Math.abs(q.nx) >= Math.abs(q.ny));
+    const pick = (arr) => arr.reduce((a, q) => (!a || q.S > a.S ? q : a), null);
+    const o = pick(side) || pick(ops) || pick(g.geo.filter((q) => q && q.kind === 'cone'));
+    if (!o) return null;
+    return { x: o.x + o.nx * 1000, y: o.y + o.ny * 1000, ax: o.x, ay: o.y, cab: d.name || 'the sub', what: o.kind === 'cone' ? 'cone' : o.port ? 'port' : 'mouth' };
+  }
+  /** follow the default while the mic hasn't been moved by hand */
+  function micUpdate() {
+    if (!proj.mic || !proj.mic.auto) return;
+    const m = micDefault(); if (!m) return;
+    Object.assign(proj.mic, m);
+  }
+  /** pressure at the mic from one solve of a cabinet, given its radiator positions */
+  function micP(s, geo, f) {
+    const mc = proj.mic, w = 2 * Math.PI * f, c = HC.AIR.c;
+    const r0 = Math.hypot(mc.x - mc.ax, mc.y - mc.ay) / 1000;   // time zero: sound leaving the anchor
+    let p = { r: 0, i: 0 };
+    s.rad.forEach((r, i) => {
+      const g = geo && geo[i];
+      if (!g || !r.p1) { if (r.p1) p = HC.add(p, r.p1); return; }
+      const dist = Math.max(0.05, Math.hypot(mc.x - g.x, mc.y - g.y) / 1000);
+      p = HC.add(p, HC.mul(HC.scl(r.p1, 1 / dist), HC.cexp({ r: 0, i: -w * (dist - r0) / c })));
+    });
+    return p;
+  }
+  let curGeo = null;   // radiator positions of the cabinet on screen, for the transient solve
+  let micMoved = 0;
+  function micLive() { draw(); if (micMoved) return; micMoved = requestAnimationFrame(() => { micMoved = 0; simulate(); draw(); }); }
+  function micBarHtml() {
+    const mc = proj.mic || {}, on = micOn(), dist = on ? Math.hypot(mc.x - mc.ax, mc.y - mc.ay) / 1000 : 0;
+    return `<div class="tunebar"><span class="tunettl">Mic</span>
+      <label class="row" title="On: SPL is what one microphone hears, every mouth, port and open cone at its real distance and arrival time (shared by all cabinets). Off: Hornresp's 1 m power response, everything summed at one point."><input type="checkbox" id="micOn" ${on || mc.on !== false ? 'checked' : ''}> SPL at the mic</label>
+      ${on ? `<span class="note">${mc.auto ? `1 m out from <b>${esc(mc.cab || 'the sub')}</b>'s ${mc.what || 'port'} (follows it)` : `moved by hand · <b>${dist.toFixed(2)} m</b> from the reference point`}. Drag the orange mic in the drawing to move it.</span>
+      ${mc.auto ? '' : '<button id="micReset" title="Put it back 1 m out from the sub\'s front port, and keep it there as you edit">Back to 1 m from the sub</button>'}` : ''}</div>`;
+  }
+  function bindMicBar() {
+    if ($('micOn')) $('micOn').onchange = (e) => { proj.mic.on = e.target.checked; if (proj.mic.on && !isFinite(proj.mic.x)) proj.mic.auto = true; simulate(); saveProject(); draw(); };
+    if ($('micReset')) $('micReset').onclick = () => { proj.mic.auto = true; simulate(); saveProject(); draw(); };
+  }
   /** another cabinet's pressure response (with its own DSP and drive), on the same frequencies as R. Cached. */
   const cabResp = new Map();
   function respOf(d) {
-    const key = JSON.stringify(d) + pwrRef; if (cabResp.has(key)) return cabResp.get(key);
+    const key = JSON.stringify(d) + pwrRef + (micOn() ? JSON.stringify([proj.mic.x, proj.mic.y, proj.mic.ax, proj.mic.ay]) : ''); if (cabResp.has(key)) return cabResp.get(key);
     const keep = design; let out = null;
     try {
       design = d;   // driver lookups (custom drivers) read the design on screen
@@ -4273,7 +4387,8 @@
         const P2 = HC.prepare(A2.net), dsp = dspOf(d), d0 = A2.net.drivers[0];
         const Re2 = HC.compositeDriver(d0.d, d0.n || 1, d0.wiring).Re, Z2 = pwrRef === 're' ? Re2 : (nominalZ(d, d0) || Re2);
         const P = d.power > 0 ? d.power : 1, k = Math.sqrt(P * Z2) / (A2.net.eg || 2.83);   // its own amp: P watts into Z2
-        out = { H: FREQS.map((f) => HC.scl(HC.mul(HC.solveAt(P2, f).pff, HC.dspH(dsp, f)), k)), P };
+        const geo = micOn() ? radGeo(d, A2, P2) : null;
+        out = { H: FREQS.map((f) => { const s2 = HC.solveAt(P2, f); return HC.scl(HC.mul(geo ? micP(s2, geo, f) : s2.pff, HC.dspH(dsp, f)), k); }), P };
       }
     } catch (e) { console.warn('cabinet', d.name, e); out = null; } finally { design = keep; }
     if (cabResp.size > 20) cabResp.clear();
@@ -4303,6 +4418,7 @@
   if (!design) design = makePreset(DEF ? 'default' : 'th');
   try {   // the other cabinets of the project (the one on screen is shl.design)
     const pj = JSON.parse(LS.get('shl.project') || 'null');
+    if (pj && pj.mic && typeof pj.mic === 'object') proj.mic = Object.assign({ auto: true, on: true }, pj.mic);
     if (pj && Array.isArray(pj.cabs) && pj.cabs.length > 1 && pj.cabs[pj.active] === null) { proj.cabs = pj.cabs.map((d, i) => (i === pj.active ? design : Object.assign(baseDesign('Cabinet'), d))); proj.active = pj.active; proj.stack = pj.stack !== false; }
   } catch (e) { /* one cabinet */ }
   if (!proj.cabs.length) proj.cabs = [design];
@@ -4326,6 +4442,7 @@
   if (RH()) echo('Rhino-style controls are on. Type a command (M, Co, Ro, Mi, L, ZS, ZE ...) and press Enter.');
   new ResizeObserver(resize).observe($('vp2d'));
   new ResizeObserver(() => { const cr = chartCv.getBoundingClientRect(); chartCv.width = Math.round(cr.width * view.dpr); chartCv.height = Math.round(cr.height * view.dpr); drawChart(); }).observe(chartCv);
+  regenAutoPaths();   // a design saved or shipped without its paths (the default project) gets them before the first solve
   analyse(); resize(); renderCabTabs();
   window.SHL = { quantizeBuild, quantizeIn, get design() { return design; }, get A() { return A; }, get R() { return R; }, changed, w2s, s2w, hit: (x, y) => hit(...s2w(x, y)), moveDriverTo, driverHits, get drag() { return drag; },
     makePreset,   // the built-in designs, for other local tools (the 3D Modeler lists and opens them)

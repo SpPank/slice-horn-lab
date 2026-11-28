@@ -103,6 +103,15 @@ Chart tabs above the graph:
 | **Max SPL** | Highest output before hitting the thermal (Pe), excursion (Xmax) or port-noise limit. |
 | **Flare** | Cross-section area along each air path. |
 
+### The microphone
+
+One microphone serves every cabinet in the project. It's the orange mic in the drawing, and it starts **1 m out from the sub's front port or mouth** (the sub is the cabinet with the most cone area). The SPL graph, the stack, group delay and the step / decay tabs all show what that mic hears. Each mouth, port and open cone (a sealed box, a vented box's woofer, a direct-radiating top) counts from where it really is, with its own distance and arrival time. So moving a driver, a port or a whole cabinet changes the response the way it would on a real measurement: path differences between cone and port, sub and top, cabinet and cabinet.
+
+- **Drag the mic** anywhere in the side view (it sits on the cabinets' middle plane). The **Mic** bar above the DSP says where it is; **Back to 1 m from the sub** puts it back, and from then on it follows the sub's port as you edit.
+- Time zero is sound leaving the sub's port, so a mic 1 m out reads like the usual 1 m response.
+- Untick **SPL at the mic** for Hornresp's 1 m power response, with everything summed at one point.
+- Only distance and timing are modelled: no directivity, and no floor or room reflections beyond the radiation space setting.
+
 **Hover** any chart for exact values. **Pin curve** keeps the current curve as a grey overlay so you can compare a change. The range menu picks 20–500 Hz, 20–1k or 20–2k.
 
 The stats boxes give passband level, −3/−6 dB points, the low hump, peak excursion, minimum impedance, max SPL and the air path length and areas.
