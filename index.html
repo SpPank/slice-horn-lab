@@ -4381,7 +4381,9 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
           : q.surf === 'floor' ? [ox(q.v - q.h / 2), ox(q.v + q.h / 2), room.yf, room.yf + q.d]
           : [ox(q.u - q.w / 2), ox(q.u + q.w / 2), room.yf + q.v - q.h / 2, room.yf + q.v + q.h / 2];
         if (q._box) { const b = q._box; r[0] = b.x0; r[1] = b.x1; r[2] = b.y0; r[3] = b.y1; }
-        if (q._rot) { const b = q._box, R = q._rot, xs = [[b.x0, b.z0], [b.x1, b.z0], [b.x0, b.z1], [b.x1, b.z1]].map(([x, z]) => R.px + (x - R.px) * R.cp - (z - b.zc) * R.sp); r[0] = Math.min(...xs); r[1] = Math.max(...xs); r[2] = b.y0; r[3] = b.y1; }
+        if (q._rot) { const b = q._box, M = b.M, c = b.c, xs = [], ys = [];
+          for (const x of [b.x0, b.x1]) for (const y of [b.y0, b.y1]) for (const z of [b.z0, b.z1]) { const d = [x - c[0], y - c[1], z - c[2]]; xs.push(c[0] + M[0][0] * d[0] + M[0][1] * d[1] + M[0][2] * d[2]); ys.push(c[1] + M[1][0] * d[0] + M[1][1] * d[1] + M[1][2] * d[2]); }
+          r[0] = Math.min(...xs); r[1] = Math.max(...xs); r[2] = Math.min(...ys); r[3] = Math.max(...ys); }
         const [a1, b1] = w2s(r[0], r[2]), [a2, b2] = w2s(r[1], r[3]);
         const pc2 = KIND(q).col;
         ctx.fillStyle = rgba(pc2, q.surf === 'left' || q.surf === 'right' ? 0.12 : 0.45); ctx.fillRect(Math.min(a1, a2), Math.min(b1, b2), Math.abs(a2 - a1), Math.abs(b2 - b1));
@@ -5430,9 +5432,10 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
         <div class="posrow"><span>Width</span>${f('w', toU(q.w))}<span class="u">${U}</span>
           <span>Copies</span>${f('copies', n, 3.2, false)}<span>side by side, gap</span>${f('copyGap', toU(q.copyGap || 0))}<span class="u">${U}</span>
           ${n > 1 ? `<span class="note">copies go ${q.surf === 'left' || q.surf === 'right' ? 'out from the back wall' : 'toward the right-hand wall'}</span>` : ''}</div>
+        ${kindOf(q) === 'fiber' ? `<div class="posrow" title="Tilt about the panel's width, through its centre, for every copy (applied before each copy's pan): + leans the top out from the wall; on the floor it raises the edge farther from the back wall, on the ceiling it lowers it. A tilted panel stands at an angle: it soaks what passes through it instead of lying flat as a layer."><span>Tilt</span><input class="num" type="text" inputmode="decimal" data-deg="1" data-pp="tilt" value="${+(q.tilt || 0)}" style="width:3.6em"><span class="u">°</span></div>` : ''}
         ${kindOf(q) === 'couch' ? '' : `<div class="posrow" title="Turn about the vertical axis through each copy's own centre: + swings its face toward the right-hand wall as you face the speakers from the mic. A turned copy stands off the surface at an angle: it soaks what passes through it (on the way to the wall and back) instead of lying flat as a layer.">
           ${Array.from({ length: n }, (_, k) => `<span>${k ? '' : 'Pan'}${n > 1 ? ' ' + (k + 1) : ''}</span><input class="num" type="text" inputmode="decimal" data-deg="1" data-ppan="${k}" value="${+(((q.pans || [])[k]) || 0)}" style="width:3.6em"><span class="u">°</span>`).join('')}
-          ${(q.pans || []).some((p) => p) ? `<span class="note">a turned copy counts as an absorber in the way, not a layer on the ${off}</span>` : ''}</div>`}</div></div>`;
+          ${(q.pans || []).some((p) => p) || q.tilt ? `<span class="note">a turned or tilted copy counts as an absorber in the way, not a layer on the ${off}</span>` : ''}</div>`}</div></div>`;
     }
     const Wr = room ? room.Wr : (proj.mic && proj.mic.roomW) || 4876.8, [lo, hi] = cabZRange(design, Wr), wr = widthRange();
     return `<div class="tunebar posbar" data-bar="pos"><span class="tunettl">Position</span>
@@ -5451,6 +5454,7 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
       document.querySelectorAll('#legend2 [data-pp]').forEach((el) => { el.onchange = () => {
         const k = el.dataset.pp;
         if (k === 'surf') { q.surf = el.value; Object.assign(q, panelSpot(q.surf, q.w, q.h, !!KIND(q).floor)); if (KIND(q).floor) q.v = q.h / 2; }
+        else if (k === 'tilt') { const v = parseFloat(el.value); if (!isFinite(v) || Math.abs(v) > 90) { el.value = +(q.tilt || 0); return; } q.tilt = +v.toFixed(2) || undefined; }
         else if (k === 'copies') { const v = Math.round(parseFloat(el.value)); if (!(v >= 1 && v <= 24)) { el.value = q.copies || 1; return; } q.copies = v; }
         else {
           const v = parseL(el.value); if (!isFinite(v)) { el.value = toU(q[k] || 0); return; }
@@ -6450,12 +6454,12 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
         if (q.derived) continue;
         const ox = (o) => xb - sd * o, pc = col01(KIND(q).col), slab3 = (poly, a0, a1) => {
           const mesh = H3.prism(poly, a0, a1);
-          if (q._rot) {   // turned copy: rotate in the plan (room x, z) about its centre
-            const R = q._rot, A0 = zx(0), kz = zx(1) - zx(0), zc = q._box.zc;
+          if (q._rot) {   // tilted / turned copy: rotate about its centre (3-D across = room z)
+            const M = q._box.M, c = q._box.c, A0 = zx(0), kz = zx(1) - zx(0), mv = (v) => [0, 1, 2].map((k) => M[k][0] * v[0] + M[k][1] * v[1] + M[k][2] * v[2]);
             const f = (arr, stride, withN) => { for (let i = 0; i < arr.length; i += stride) {
-              const z = (arr[i] - A0) / kz, dx = arr[i + 1] - R.px, dz = z - zc;
-              arr[i + 1] = R.px + dx * R.cp - dz * R.sp; arr[i] = A0 + kz * (zc + dx * R.sp + dz * R.cp);
-              if (withN) { const nz = arr[i + 3] / kz, nx = arr[i + 4]; arr[i + 4] = nx * R.cp - nz * R.sp; arr[i + 3] = kz * (nx * R.sp + nz * R.cp); }
+              const p = mv([arr[i + 1] - c[0], arr[i + 2] - c[1], (arr[i] - A0) / kz - c[2]]);
+              arr[i + 1] = c[0] + p[0]; arr[i + 2] = c[1] + p[1]; arr[i] = A0 + kz * (c[2] + p[2]);
+              if (withN) { const n = mv([arr[i + 4], arr[i + 5], arr[i + 3] / kz]); arr[i + 4] = n[0]; arr[i + 5] = n[1]; arr[i + 3] = kz * n[2]; }
             } };
             f(mesh.t, 6, true); f(mesh.l, 3, false);
           }
@@ -7026,6 +7030,7 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
     if (k === 'fiber') { delete q.kind; q.dens = q.dens || 48; } else { q.kind = k; delete q.dens; }
     if (k === 'shelf') q.full = q.full != null ? q.full : 0.9; else delete q.full;
     if (k === 'couch') delete q.pans;
+    if (k !== 'fiber') delete q.tilt;
     if (fl && !/^(back|left|right)$/.test(q.surf)) q.surf = 'back';
     Object.assign(q, panelSpot(q.surf, q.w, q.h, fl)); if (fl) q.v = q.h / 2;
     if (/^(Panel|Shelf|Couch) \d+$/.test(q.name || '')) q.name = K.label + ' ' + q.name.split(' ')[1];
@@ -7266,10 +7271,19 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
     const own = (mc.panels || []).filter((q) => !q.hidden).flatMap((q) => Array.from({ length: Math.max(1, Math.round(q.copies || 1)) }, (_, k) => ({ ...q, u: q.u + k * (q.w + (q.copyGap || 0)), pan: q.kind === 'couch' ? 0 : +(((q.pans || [])[k]) || 0) }))).flatMap((q) => (q.kind === 'couch' ? couchParts(q, Wr) : [q])), PR = { xw, side, yf: y0, yc: y0 + H, Wr };
     own.forEach((q) => {
       const b = panelBox(q, PR);
-      if (q.pan) {   // turned about the vertical through its centre (same sense as a cabinet's pan)
-        const px = (b.x0 + b.x1) / 2, py = (b.y0 + b.y1) / 2, fdir = isFinite(mc.x) ? (mc.x < px ? -1 : 1) : -1, ph = fdir * q.pan * Math.PI / 180;
-        b.rot = { px, py, ct: 1, st: 0, cp: Math.cos(ph), sp: Math.sin(ph) }; b.zc = (b.z0 + b.z1) / 2;
-        q._rot = b.rot;
+      if (q.pan || q.tilt) {   // tilted (about its width, + top / far edge out into the room), then turned about the vertical through its centre
+        const c = [(b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, (b.z0 + b.z1) / 2], fdir = isFinite(mc.x) ? (mc.x < c[0] ? -1 : 1) : -1, ph = fdir * (q.pan || 0) * Math.PI / 180, t = (q.tilt || 0) * Math.PI / 180;
+        const mm = (A, B) => A.map((r) => [0, 1, 2].map((j) => r[0] * B[0][j] + r[1] * B[1][j] + r[2] * B[2][j]));
+        const rxy = (a) => [[Math.cos(a), -Math.sin(a), 0], [Math.sin(a), Math.cos(a), 0], [0, 0, 1]], ryz = (a) => [[1, 0, 0], [0, Math.cos(a), -Math.sin(a)], [0, Math.sin(a), Math.cos(a)]];
+        const T = q.surf === 'back' ? rxy(side * t) : q.surf === 'floor' ? rxy(-side * t) : q.surf === 'ceil' ? rxy(side * t) : ryz(q.surf === 'left' ? t : -t);
+        const Pn = [[Math.cos(ph), 0, -Math.sin(ph)], [0, 1, 0], [Math.sin(ph), 0, Math.cos(ph)]];
+        b.M = mm(Pn, T); b.c = c; q._rot = true;
+        // keep it out of its surface: after the turn, push it back into the room until no corner goes through (it pivots on the edge against the wall)
+        const gp = q.gap || 0, cn = [];
+        for (const x of [b.x0, b.x1]) for (const y of [b.y0, b.y1]) for (const z of [b.z0, b.z1]) { const d = [x - c[0], y - c[1], z - c[2]]; cn.push([0, 1, 2].map((k) => c[k] + b.M[k][0] * d[0] + b.M[k][1] * d[1] + b.M[k][2] * d[2])); }
+        const plane = q.surf === 'back' ? [0, xw - side * gp, -side] : q.surf === 'floor' ? [1, y0 + gp, 1] : q.surf === 'ceil' ? [1, y0 + H - gp, -1] : q.surf === 'left' ? [2, -Wr / 2 + gp, 1] : [2, Wr / 2 - gp, -1];
+        const [ax, pl, into] = plane, pen = Math.max(0, ...cn.map((P) => into * (pl - P[ax])));   // into: the room side of the plane
+        if (pen > 0) { const sh = into * pen, lo = ['x0', 'y0', 'z0'][ax], hi = ['x1', 'y1', 'z1'][ax]; b[lo] += sh; b[hi] += sh; c[ax] += sh; }
       }
       q._box = b;
       absorb.blocks.push(b); q.blk = absorb.blocks.length - 1;
@@ -7418,7 +7432,8 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
     const out = [];
     rm.blocks.forEach((bx, j) => {
       if (j === skip) return;
-      const loc = (P) => { if (!bx.rot) return P; const q = unrotPt(bx.rot, P[0], P[1], P[2] - bx.zc); return [q.x, q.y, q.z + bx.zc]; };   // into the box's own (unrotated) frame
+      const loc = (P) => { if (bx.M) { const d = [P[0] - bx.c[0], P[1] - bx.c[1], P[2] - bx.c[2]], M = bx.M; return [0, 1, 2].map((k) => bx.c[k] + M[0][k] * d[0] + M[1][k] * d[1] + M[2][k] * d[2]); }
+        if (!bx.rot) return P; const q = unrotPt(bx.rot, P[0], P[1], P[2] - bx.zc); return [q.x, q.y, q.z + bx.zc]; };   // into the box's own (unrotated) frame
       let L = 0; for (const [a, b] of segs) L += segInBox(loc(a), loc(b), bx);
       if (L > 1) out.push({ j, L: L * bx.frac });
     });
@@ -7434,7 +7449,7 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
     const t = (plane - M[ax]) / den, P = [0, 1, 2].map((k) => M[k] + t * (I[k] - M[k]));
     const out = Math.abs(P[0] - rm.xw), up = P[1] - rm.yf;
     const u = sf === 'back' || sf === 'floor' || sf === 'ceil' ? P[2] : out, v = sf === 'floor' || sf === 'ceil' ? out : up;
-    const i = rm.panels.findIndex((q) => !q.pan && !q.nolayer && q.surf === sf && Math.abs(u - q.u) <= q.w / 2 && Math.abs(v - q.v) <= q.h / 2);
+    const i = rm.panels.findIndex((q) => !q.pan && !q.tilt && !q.nolayer && q.surf === sf && Math.abs(u - q.u) <= q.w / 2 && Math.abs(v - q.v) <= q.h / 2);
     return i >= 0 ? i : null;
   }
   /** a panel's pressure reflection at normal incidence: a fibrous layer d thick on the hard surface, (1 - beta) / (1 + beta) */
