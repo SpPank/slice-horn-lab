@@ -74,7 +74,7 @@
   function snapshot() { return JSON.stringify(design); }
   // ---- a project holds several cabinets (a sub and a top, say), each a full design with its own width, drivers and DSP.
   // `design` is always the one on screen; the others wait in proj.cabs. Each keeps its own undo history.
-  const proj = { cabs: [], active: 0, hist: [], stack: true, mic: { auto: true, on: true, floor: true, wall: true, gap: 0, ceil: true, ceilH: 3657.6, sides: true, roomW: 4876.8, off: 0, z: 0 } };
+  const proj = { cabs: [], active: 0, hist: [], stack: true, mic: { auto: true, on: true, floor: true, wall: true, gap: 0, ceil: true, ceilH: 3657.6, sides: true, roomW: 4876.8, off: 0, z: 0, mat: { floor: 'hardwood', ceil: 'sheetrock', wall: 'sheetrock', sides: 'sheetrock' } } };
   let scrub = null;   // a number being dragged (TouchDesigner style); commit() keeps a whole drag as one undo step
   function commit() { if (scrub) { if (scrub.committed) return; scrub.committed = true; } undo.push(snapshot()); if (undo.length > 120) undo.shift(); redo.length = 0; }
   function doUndo() { if (!undo.length) return; if (cmd) endCmd(); redo.push(snapshot()); design = JSON.parse(undo.pop()); sel = []; changed(); renderSnap(); }
@@ -3563,7 +3563,7 @@
 
   function loadDesign(d) {
     if (d && Array.isArray(d.cabs) && d.cabs.length && d.cabs.every((c) => c && Array.isArray(c.panels))) {   // a whole project
-      commit(); proj.cabs = d.cabs.map((c) => Object.assign(baseDesign('Cabinet'), c)); proj.hist = []; proj.stack = d.stack !== false; if (d.mic && typeof d.mic === 'object') proj.mic = Object.assign({ auto: true, on: true, floor: true, wall: true, gap: 0, ceil: true, ceilH: 3657.6, sides: true, roomW: 4876.8, off: 0, z: 0 }, d.mic);
+      commit(); proj.cabs = d.cabs.map((c) => Object.assign(baseDesign('Cabinet'), c)); proj.hist = []; proj.stack = d.stack !== false; if (d.mic && typeof d.mic === 'object') proj.mic = Object.assign({ auto: true, on: true, floor: true, wall: true, gap: 0, ceil: true, ceilH: 3657.6, sides: true, roomW: 4876.8, off: 0, z: 0, mat: { floor: 'hardwood', ceil: 'sheetrock', wall: 'sheetrock', sides: 'sheetrock' } }, d.mic);
       proj.active = Math.max(0, Math.min(proj.cabs.length - 1, d.active || 0)); design = proj.cabs[proj.active]; undo.length = 0; redo.length = 0; showCab(); return;
     }
     if (!d || !Array.isArray(d.panels)) throw new Error('bad');
@@ -4396,56 +4396,83 @@
     // side walls: the room's width runs across the cabinets (into the screen); the cabinets' middle plane sits `off` from the room's centre
     const cabW = Math.max(...list.map((d) => (d.W || 500) + 2 * (d.t || 18))), Wr = Math.max(cabW + 50, mc.roomW || 4876.8);
     const offMax = (Wr - cabW) / 2, off = Math.max(-offMax, Math.min(offMax, mc.off || 0));
-    room = { sides: !!mc.sides, Wr, off, offMax, cabW, floor: !!mc.floor, wall: !!mc.wall, ceil: !!mc.ceil, H, yc: y0 + H, yf: y0, xw, side, x0, x1, back, held, bottom: bot && (bot.name || 'the bottom cabinet'), gap: side * (xw - back) };
+    const mat = Object.assign({ floor: 'hardwood', ceil: 'sheetrock', wall: 'sheetrock', sides: 'sheetrock' }, mc.mat || {});
+    room = { mat, sides: !!mc.sides, Wr, off, offMax, cabW, floor: !!mc.floor, wall: !!mc.wall, ceil: !!mc.ceil, H, yc: y0 + H, yf: y0, xw, side, x0, x1, back, held, bottom: bot && (bot.name || 'the bottom cabinet'), gap: side * (xw - back) };
   }
   /** pressure at the mic from one solve of a cabinet, given its radiator positions */
-  /** images between two parallel surfaces at 0 and L (reflection r0 at 0, r1 at L; null = no surface) of a source at u:
-   *  [position, amplitude] with n round trips each way, n ≤ N */
-  function chain(u, L, r0, r1, N) {
-    const out = [[u, 1]];
-    if (r0 != null && r1 != null) {
+  // Surface materials: random-incidence absorption coefficients by octave band (125, 250, 500, 1k, 2k Hz), the usual
+  // published values (Everest, Master Handbook of Acoustics). A bounce keeps sqrt(1 - alpha) of the pressure; between
+  // bands it's interpolated on log frequency, and held flat below 125 Hz and above 2 kHz.
+  const MATERIALS = {
+    sheetrock: { name: 'Sheetrock', tip: '1/2" gypsum board on studs', a: [0.29, 0.10, 0.05, 0.04, 0.07] },
+    hardwood: { name: 'Hardwood', tip: 'wood floor on joists', a: [0.15, 0.11, 0.10, 0.07, 0.06] },
+    concrete: { name: 'Concrete', tip: 'poured concrete, sealed or painted', a: [0.01, 0.01, 0.015, 0.02, 0.02] },
+  };
+  const BANDS = [125, 250, 500, 1000, 2000];
+  function reflOf(m, f) {
+    const a = (MATERIALS[m] || MATERIALS.sheetrock).a;
+    let al;
+    if (f <= BANDS[0]) al = a[0]; else if (f >= BANDS[4]) al = a[4];
+    else { let i = 0; while (f > BANDS[i + 1]) i++; const t = Math.log(f / BANDS[i]) / Math.log(BANDS[i + 1] / BANDS[i]); al = a[i] + (a[i + 1] - a[i]) * t; }
+    return Math.sqrt(1 - Math.min(0.99, Math.max(0, al)));
+  }
+  /** images between two parallel surfaces at 0 and L (has0 / has1: is that surface there) of a source at u:
+   *  [position, bounces off the 0 surface, bounces off the L surface], up to N round trips */
+  function chain(u, L, has0, has1, N) {
+    const out = [[u, 0, 0]];
+    if (has0 && has1) {
       for (let n = -N; n <= N; n++) {
         const m = Math.abs(n);
-        if (n) out.push([2 * n * L + u, Math.pow(r0, m) * Math.pow(r1, m)]);
-        out.push([2 * n * L - u, n >= 1 ? Math.pow(r1, n) * Math.pow(r0, n - 1) : Math.pow(r0, m + 1) * Math.pow(r1, m)]);
+        if (n) out.push([2 * n * L + u, m, m]);
+        out.push(n >= 1 ? [2 * n * L - u, n - 1, n] : [2 * n * L - u, m + 1, m]);
       }
-    } else if (r0 != null) out.push([-u, r0]);
-    else if (r1 != null) out.push([2 * L - u, r1]);
+    } else if (has0) out.push([-u, 1, 0]);
+    else if (has1) out.push([2 * L - u, 0, 1]);
     return out;
   }
-  const SOFT_R = 0.85;   // ceiling and side walls keep 85 % of the pressure per bounce (drywall at bass); floor and back wall are hard
-  /** per radiator: every path to the mic as [distance m, amplitude], worked out once per mic / room / geometry change */
+  /** per radiator: every path to the mic as its distance (m) and how many times it bounces off each surface
+   *  (floor, ceiling, back wall, left wall, right wall), worked out once per mic / room / geometry change */
   const imgCache = new WeakMap();
   function micImgs(geo) {
     const mc = proj.mic, rm = room, mz = mc.z || 0, key = JSON.stringify([mc.x, mc.y, mz, rm]);
     const c0 = imgCache.get(geo); if (c0 && c0.key === key) return c0.list;
+    // drop paths that lose 98 % even off the most reflective surface each could be
+    const rmax = rm ? Object.fromEntries(Object.entries(rm.mat).map(([k, m]) => [k, Math.max(...BANDS.map((b) => reflOf(m, b)))])) : {};
     const list = geo.map((g) => {
       if (!g) return null;
+      if (!rm) return [{ d: Math.max(0.05, Math.hypot(mc.x - g.x, mc.y - g.y, mz) / 1000), n: [0, 0, 0, 0, 0] }];
       const out = [];
-      if (!rm) { out.push([Math.max(0.05, Math.hypot(mc.x - g.x, mc.y - g.y, mz) / 1000), 1]); return out; }
-      const xs = [[g.x, 1]]; if (rm.wall) xs.push([2 * rm.xw - g.x, 1]);
-      const ys = chain(g.y - rm.yf, rm.H, rm.floor ? 1 : null, rm.ceil ? SOFT_R : null, 8).map(([y, a]) => [rm.yf + y, a]);
-      const a0 = -rm.off - rm.Wr / 2;   // left side wall; the source and the mic are on the middle plane (z = 0)
-      const zs = rm.sides ? chain(-a0, rm.Wr, SOFT_R, SOFT_R, 6).map(([z, a]) => [a0 + z, a]) : [[0, 1]];
-      for (const [x, ax] of xs) for (const [y, ay] of ys) for (const [z, az] of zs) {
-        const a = ax * ay * az; if (a < 0.02) continue;   // paths that have lost 98 % don't matter
-        out.push([Math.max(0.05, Math.sqrt((mc.x - x) ** 2 + (mc.y - y) ** 2 + (z - mz) ** 2) / 1000), a]);
+      const xs = [[g.x, 0]]; if (rm.wall) xs.push([2 * rm.xw - g.x, 1]);
+      const ys = chain(g.y - rm.yf, rm.H, rm.floor, rm.ceil, 8);
+      const a0 = -rm.off - rm.Wr / 2;   // left side wall; sources sit on the middle plane (z = 0)
+      const zs = rm.sides ? chain(-a0, rm.Wr, true, true, 6) : [[0, 0, 0]];
+      for (const [x, nw] of xs) for (const [y, nf, nc] of ys) for (const [z, nl, nr] of zs) {
+        const amax = Math.pow(rmax.wall || 1, nw) * Math.pow(rmax.floor || 1, nf) * Math.pow(rmax.ceil || 1, nc) * Math.pow(rmax.sides || 1, nl + nr);
+        if (amax < 0.02) continue;
+        out.push({ d: Math.max(0.05, Math.sqrt((mc.x - x) ** 2 + (mc.y - rm.yf - y) ** 2 + (a0 + z - mz) ** 2) / 1000), n: [nf, nc, nw, nl, nr] });
       }
       return out;
     });
     imgCache.set(geo, { key, list }); return list;
   }
-  /** pressure at the mic from one solve of a cabinet: every radiator over every path, 1/r and r/c delay each */
+  /** pressure at the mic from one solve of a cabinet: every radiator over every path, 1/r, r/c delay and the
+   *  reflection of each surface it bounced off, at this frequency */
   function micP(s, geo, f) {
-    const mc = proj.mic, w = 2 * Math.PI * f, c = HC.AIR.c;
+    const mc = proj.mic, w = 2 * Math.PI * f, c = HC.AIR.c, rm = room;
     const r0 = Math.hypot(mc.x - mc.ax, mc.y - mc.ay, mc.z || 0) / 1000;   // time zero: sound leaving the anchor
-    const k = room ? geo.free : 1, imgs = micImgs(geo);
+    const k = rm ? geo.free : 1, imgs = micImgs(geo);
+    // powers of each surface's reflection at this frequency, by bounce count
+    const pw = rm ? ['floor', 'ceil', 'wall', 'sides', 'sides'].map((sf) => { const R = reflOf(rm.mat[sf], f), t = [1]; for (let i = 1; i <= 20; i++) t.push(t[i - 1] * R); return t; }) : null;
     let pr = 0, pi = 0;
     s.rad.forEach((r, i) => {
       if (!r.p1) return;
       const L = imgs[i]; if (!L) { pr += r.p1.r; pi += r.p1.i; return; }
       let tr = 0, ti = 0;   // the room's transfer for this radiator
-      for (let j = 0; j < L.length; j++) { const d = L[j][0], a = L[j][1] / d, ph = -w * (d - r0) / c; tr += a * Math.cos(ph); ti += a * Math.sin(ph); }
+      for (let j = 0; j < L.length; j++) {
+        const im = L[j], n = im.n;
+        const a = (pw ? pw[0][n[0]] * pw[1][n[1]] * pw[2][n[2]] * pw[3][n[3]] * pw[4][n[4]] : 1) / im.d, ph = -w * (im.d - r0) / c;
+        tr += a * Math.cos(ph); ti += a * Math.sin(ph);
+      }
       tr *= k; ti *= k;
       pr += r.p1.r * tr - r.p1.i * ti; pi += r.p1.r * ti + r.p1.i * tr;
     });
@@ -4461,13 +4488,13 @@
       <label class="row" title="On: SPL is what one microphone hears, every mouth, port and open cone at its real distance and arrival time (shared by all cabinets). Off: Hornresp's 1 m power response, everything summed at one point."><input type="checkbox" id="micOn" ${on || mc.on !== false ? 'checked' : ''}> SPL at the mic</label>
       ${on ? `<span class="note">${mc.auto && !mc.z ? `1 m out from <b>${esc(mc.cab || 'the sub')}</b>'s ${mc.what || 'port'} (follows it)` : `<b>${dist.toFixed(2)} m</b> from ${mc.auto ? `${esc(mc.cab || 'the sub')}'s ${mc.what || 'port'}` : 'the reference point'}`}. Drag the orange mic in the drawing to move it.</span>
       ${mc.auto && !mc.z ? '' : '<button id="micReset" title="Put it back 1 m out from the sub\'s front port, and keep it there as you edit">Back to 1 m from the sub</button>'}
-      <label class="row" title="A rigid floor under the lowest cabinet: every source gets a mirror image below it"><input type="checkbox" id="micFloor" ${mc.floor ? 'checked' : ''}> Floor</label>
-      <label class="row" title="A rigid wall behind the cabinets (the side away from the mic), at this gap from the back of the furthest-back cabinet"><input type="checkbox" id="micWall" ${mc.wall ? 'checked' : ''}> Back wall, <input type="text" id="micGap" class="num" style="width:4.5em" value="${toU(room && room.wall ? room.gap : mc.gap || 0)}" ${mc.wall ? '' : 'disabled'}> ${USUF[unit()].trim()} behind ${esc(room && room.bottom ? room.bottom : 'the bottom cabinet')}</label>
+      <span class="surf"><label class="row" title="The floor under the lowest cabinet: every source gets a mirror image below it; the menu sets what it's made of"><input type="checkbox" id="micFloor" ${mc.floor ? 'checked' : ''}> Floor</label><select class="matsel" data-mat="floor" title="What this surface is made of: sets how much it absorbs at each frequency">${Object.entries(MATERIALS).map(([k, M]) => `<option value="${k}" ${((mc.mat || {}).floor || 'hardwood') === k ? 'selected' : ''} title="${M.tip}">${M.name}</option>`).join('')}</select></span>
+      <span class="surf"><label class="row" title="A wall behind the cabinets (the side away from the mic; the menu sets what it's made of), at this gap from the back of the furthest-back cabinet"><input type="checkbox" id="micWall" ${mc.wall ? 'checked' : ''}> Back wall, <input type="text" id="micGap" class="num" style="width:4.5em" value="${toU(room && room.wall ? room.gap : mc.gap || 0)}" ${mc.wall ? '' : 'disabled'}> ${USUF[unit()].trim()} behind ${esc(room && room.bottom ? room.bottom : 'the bottom cabinet')}</label><select class="matsel" data-mat="wall" title="What this surface is made of: sets how much it absorbs at each frequency">${Object.entries(MATERIALS).map(([k, M]) => `<option value="${k}" ${((mc.mat || {}).wall || 'sheetrock') === k ? 'selected' : ''} title="${M.tip}">${M.name}</option>`).join('')}</select></span>
       ${room && room.wall && room.held ? '<span class="note warn">A cabinet above sticks out further back, so the wall can\'t come closer.</span>' : ''}
-      <label class="row" title="A ceiling this high above the floor, reflecting 85 % per bounce (drywall at bass). With the floor it makes a chain of reflections; the floor-to-ceiling mode is at 172 / height in m (Hz)."><input type="checkbox" id="micCeil" ${mc.ceil ? 'checked' : ''}> Ceiling <input type="text" id="micCeilH" class="num" style="width:4.5em" value="${toU(mc.ceilH || 3657.6)}" ${mc.ceil ? '' : 'disabled'}> ${USUF[unit()].trim()} up</label>
+      <span class="surf"><label class="row" title="A ceiling this high above the floor; the menu sets what it's made of. With the floor it makes a chain of reflections; the floor-to-ceiling mode is at 172 / height in m (Hz)."><input type="checkbox" id="micCeil" ${mc.ceil ? 'checked' : ''}> Ceiling <input type="text" id="micCeilH" class="num" style="width:4.5em" value="${toU(mc.ceilH || 3657.6)}" ${mc.ceil ? '' : 'disabled'}> ${USUF[unit()].trim()} up</label><select class="matsel" data-mat="ceil" title="What this surface is made of: sets how much it absorbs at each frequency">${Object.entries(MATERIALS).map(([k, M]) => `<option value="${k}" ${((mc.mat || {}).ceil || 'sheetrock') === k ? 'selected' : ''} title="${M.tip}">${M.name}</option>`).join('')}</select></span>
       ${mc.wall || mc.ceil ? '<span class="note">Drag the wall or ceiling in the drawing to move it.</span>' : ''}
       <div class="roomsl">${(() => { const lo = room && room.sides ? -room.off - room.Wr / 2 + 50 : -5000, hi = room && room.sides ? -room.off + room.Wr / 2 - 50 : 5000, z = Math.max(lo, Math.min(hi, mc.z || 0)); return sliderRow('micZ', 'Mic off centre', z, Math.ceil(lo), Math.floor(hi), snapMode().step); })()}<div class="note">Sideways from the speakers' middle: + toward the right-hand wall as you face the speakers from the mic.</div></div>
-      <label class="row" title="The room's two side walls, across the cabinets (into the screen), reflecting 85 % per bounce"><input type="checkbox" id="micSides" ${mc.sides ? 'checked' : ''}> Side walls</label>
+      <span class="surf"><label class="row" title="The room's two side walls, across the cabinets (into the screen); the menu sets what they're made of"><input type="checkbox" id="micSides" ${mc.sides ? 'checked' : ''}> Side walls</label><select class="matsel" data-mat="sides" title="What this surface is made of: sets how much it absorbs at each frequency">${Object.entries(MATERIALS).map(([k, M]) => `<option value="${k}" ${((mc.mat || {}).sides || 'sheetrock') === k ? 'selected' : ''} title="${M.tip}">${M.name}</option>`).join('')}</select></span>
       ${mc.sides && room ? `<div class="roomsl">${sliderRow('micRW', 'Room width', room.Wr, Math.ceil(room.cabW + 50), 15000, snapMode().step)}${sliderRow('micOff', 'Speakers off centre', room.off, -Math.floor(room.offMax), Math.floor(room.offMax), snapMode().step)}<div class="note">Off centre: + toward the right-hand wall as you face the speakers from the mic. ${Math.abs(room.off) < 1 ? 'Centred' : `${fmtL(room.Wr / 2 - room.off)} to the right wall, ${fmtL(room.Wr / 2 + room.off)} to the left`}.</div></div>` : ''}
       ${(() => { const want = mc.floor && mc.wall ? 2 : mc.floor || mc.wall ? 1 : 0.5, sp = design.space || 1; return sp !== want ? `<span class="note warn" title="Design → Radiation space sets how the room loads the driver (its radiation impedance); the mic adds the reflections themselves.">Radiation space is ${({ 0.5: '4π', 1: '2π', 2: '1π', 4: '½π' })[sp] || sp}: ${({ 0.5: '4π free space', 1: '2π on the floor', 2: '1π floor + wall' })[want]} matches this room's loading.</span>` : ''; })()}` : ''}</div>`;
   }
@@ -4476,6 +4503,7 @@
     if ($('micReset')) $('micReset').onclick = () => { proj.mic.auto = true; proj.mic.z = 0; simulate(); saveProject(); draw(); };
     if ($('micFloor')) $('micFloor').onchange = (e) => { proj.mic.floor = e.target.checked; simulate(); saveProject(); draw(); };
     if ($('micWall')) $('micWall').onchange = (e) => { proj.mic.wall = e.target.checked; simulate(); saveProject(); draw(); };
+    document.querySelectorAll('#legend2 select.matsel').forEach((el) => { el.onchange = () => { proj.mic.mat = Object.assign({ floor: 'hardwood', ceil: 'sheetrock', wall: 'sheetrock', sides: 'sheetrock' }, proj.mic.mat || {}, { [el.dataset.mat]: el.value }); simulate(); saveProject(); draw(); }; });
     if ($('micSides')) $('micSides').onchange = (e) => { proj.mic.sides = e.target.checked; simulate(); saveProject(); draw(); };
     for (const [id, key] of [['micRW', 'roomW'], ['micOff', 'off'], ['micZ', 'z']]) {   // room sliders: re-solve the mic only (no cabinet edit, no undo step)
       const r = $(id), t = $(id + '_t'); if (!r) continue;
@@ -4611,7 +4639,7 @@
   if (!design) design = makePreset(DEF ? 'default' : 'th');
   try {   // the other cabinets of the project (the one on screen is shl.design)
     const pj = JSON.parse(LS.get('shl.project') || 'null');
-    if (pj && pj.mic && typeof pj.mic === 'object') proj.mic = Object.assign({ auto: true, on: true, floor: true, wall: true, gap: 0, ceil: true, ceilH: 3657.6, sides: true, roomW: 4876.8, off: 0, z: 0 }, pj.mic);
+    if (pj && pj.mic && typeof pj.mic === 'object') proj.mic = Object.assign({ auto: true, on: true, floor: true, wall: true, gap: 0, ceil: true, ceilH: 3657.6, sides: true, roomW: 4876.8, off: 0, z: 0, mat: { floor: 'hardwood', ceil: 'sheetrock', wall: 'sheetrock', sides: 'sheetrock' } }, pj.mic);
     if (pj && Array.isArray(pj.cabs) && pj.cabs.length > 1 && pj.cabs[pj.active] === null) { proj.cabs = pj.cabs.map((d, i) => (i === pj.active ? design : Object.assign(baseDesign('Cabinet'), d))); proj.active = pj.active; proj.stack = pj.stack !== false; }
   } catch (e) { /* one cabinet */ }
   if (!proj.cabs.length) proj.cabs = [design];
