@@ -1606,6 +1606,7 @@
     hover = h; cv.style.cursor = cursorFor(h);
     draw();
   });
+  cv.addEventListener('pointerleave', () => { if (drag) return; mouse.out = true; hover = null; draw(); });
   cv.addEventListener('pointerup', (e) => {
     if (e.button === 0 && !(cmd && cmd.step)) rh.dist = rh.ang = null;   // a typed distance / angle lasts for one point
     if (drag && drag.kind === 'ceil') { drag = null; cv.style.cursor = ''; simulate(); saveProject(); draw(); return; }
@@ -2163,8 +2164,10 @@
       ctx.setLineDash([6, 4]); ctx.strokeStyle = isSel('boundary', b.id) ? C.accent : C.chamber; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(a, c); ctx.lineTo(d, e); ctx.stroke(); ctx.setLineDash([]);
     }
     // region labels
-    if (A && A.regions) A.regions.forEach((r) => {
-      if (!r || r.kind !== 'chamber' || r.unused) return;
+    // a chamber's volume and tuning show only while the pointer is inside it
+    const under = (() => { const g = A && A.g; if (!g || mouse.out) return -9; const i = Math.floor((mouse.wx - g.x0) / g.c), j = Math.floor((mouse.wy - g.y0) / g.c); return i < 0 || j < 0 || i >= g.nx || j >= g.ny ? -9 : g.lab[j * g.nx + i]; })();
+    if (A && A.regions) A.regions.forEach((r, l) => {
+      if (!r || r.kind !== 'chamber' || r.unused || l !== under) return;
       const [x, y] = w2s(r.cx, r.cy);
       tag(`${fmtV(r.Vnet || r.V)}${r.fb ? ` · fb ${r.fb.toFixed(0)} Hz` : ''}`, x, y, C.chamber, true);
     });
@@ -2312,7 +2315,8 @@
       const [x, y] = w2s(e.x, e.y);
       const word = e.kind === 'open' ? 'mouth' : e.kind === 'closed' ? 'closed' : e.kind === 'chamber' ? (e.endCorr ? 'port → chamber' : '→ chamber') : '→ joins ' + nameOf(e.path);
       const txt = `${p.name}${k ? ' end' : ' start'} · ${word} · ${(e.S * 1e4).toFixed(0)} cm²`;
-      if (e.kind === 'open' || hotVert(p, k === 0 ? 0 : p.pts.length - 1)) tag(txt, x + 8, y + (k ? -14 : 14), col);
+      const near = !mouse.out && Math.hypot(mouse.x - x, mouse.y - y) < 40;   // shown only while the pointer is at that end
+      if (near || hotVert(p, k === 0 ? 0 : p.pts.length - 1)) tag(txt, x + 8, y + (k ? -14 : 14), col);
     });
     p.pts.forEach((v, i) => { if (i === 0 || i === p.pts.length - 1 || !hotVert(p, i)) return; const smp = S.reduce((a, s) => (Math.abs(s.x - v.x) + Math.abs(s.y - v.y) < Math.abs(a.x - v.x) + Math.abs(a.y - v.y) ? s : a), S[0]); const [x, y] = w2s(v.x, v.y); tag(`${(smp.h * design.W / 100).toFixed(0)} cm²`, x + 8, y, col); });
   }
