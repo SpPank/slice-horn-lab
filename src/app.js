@@ -1241,6 +1241,7 @@
   const TOOLS = [
     { id: 'select', key: 'V', name: 'Select & move', icon: '<path d="M5 3l12 8-5 1 3 6-2 1-3-6-4 4z" fill="currentColor"/>' },
     { id: 'panel', key: 'P', name: 'Panel (3/4" board)', icon: '<rect x="3" y="9" width="18" height="6" rx="1" fill="none" stroke="currentColor" stroke-width="2"/>' },
+    { id: 'fabric', key: 'T', name: 'Acoustic fabric: a wall or grille that sound passes through (line it with the Fiberglass tool)', icon: '<rect x="3" y="9" width="18" height="6" rx="1" fill="none" stroke="currentColor" stroke-width="1.6" stroke-dasharray="2.5 2"/><path d="M6 12h2M11 12h2M16 12h2" stroke="currentColor" stroke-width="1.4"/>' },
     { id: 'arc', key: 'C', name: 'Curved board (bent ply)', icon: '<path d="M4 19 C5 9, 11 5, 20 5" fill="none" stroke="currentColor" stroke-width="3"/>' },
     { id: 'box', key: 'R', name: 'Box shell', icon: '<rect x="4" y="4" width="16" height="16" fill="none" stroke="currentColor" stroke-width="3"/>' },
     { id: 'path', key: 'A', name: 'Air path', icon: '<path d="M4 18 C4 6, 12 6, 12 12 S 20 18, 20 6" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="3 2"/><path d="M17 7l3-2 1 4" fill="none" stroke="currentColor" stroke-width="2"/>' },
@@ -1499,9 +1500,9 @@
       drag = moveDrag(wx, wy);
       refreshSide(); draw(); return;
     }
-    if (tool === 'panel' || tool === 'boundary') {
+    if (tool === 'panel' || tool === 'boundary' || tool === 'fabric') {
       const s = snap(wx, wy);
-      if (!draft) draft = { kind: tool, x1: s.x, y1: s.y, x2: s.x, y2: s.y, down: true };
+      if (!draft) draft = { kind: tool === 'fabric' ? 'panel' : tool, fabric: tool === 'fabric', x1: s.x, y1: s.y, x2: s.x, y2: s.y, down: true };
       else { finishLine(); }
       draw(); return;
     }
@@ -1622,7 +1623,7 @@
       if (draft.kind === 'arc') { if (draft.stage === 1) { const s = snap(wx, wy, { from: draft.a, free: e.shiftKey }); draft.b = { x: s.x, y: s.y }; snapInfo = s; } else { const s = snap(wx, wy, { noObjects: true }); draft.m = { x: s.x, y: s.y }; } draw(); return; }
       if (draft.kind === 'path') { const s = snap(wx, wy, { noObjects: true, from: draft.pts[draft.pts.length - 1], free: e.shiftKey }); draft.cur = s; draw(); return; }
     }
-    if (tool === 'panel' || tool === 'boundary') snapInfo = snap(wx, wy); else snapInfo = null;
+    if (tool === 'panel' || tool === 'boundary' || tool === 'fabric') snapInfo = snap(wx, wy); else snapInfo = null;
     const h = tool === 'select' ? hit(wx, wy) : null;
     hover = h; cv.style.cursor = cursorFor(h);
     draw();
@@ -1704,7 +1705,7 @@
       const L = hyp(x2 - x1, y2 - y1), nx = -(y2 - y1) / L, ny = (x2 - x1) / L, s = (align === 'left' ? 1 : -1) * design.t / 2;
       x1 += nx * s; x2 += nx * s; y1 += ny * s; y2 += ny * s;
     }
-    const p = { id: nid(), x1: r1(x1), y1: r1(y1), x2: r1(x2), y2: r1(y2) };
+    const p = { id: nid(), x1: r1(x1), y1: r1(y1), x2: r1(x2), y2: r1(y2), ...(d.fabric ? { fabric: true } : {}) };
     design.panels.push(p); sel = [{ t: 'panel', id: p.id }]; changed();
   }
   const r1 = (v) => Math.round(v * 10) / 10;
@@ -1964,7 +1965,7 @@
     if (k === 'Enter' && draft && draft.kind === 'path') { finishPath(); return; }
     if (k === 'Delete' || k === 'Backspace') { deleteSel(); return; }
     if (k === '0') { fit(); draw(); return; }
-    if (k.toLowerCase() === 'x' && tool === 'panel') { align = align === 'center' ? 'left' : align === 'left' ? 'right' : 'center'; flash('Drawing ' + (align === 'center' ? 'the board centre-line' : `the ${align} face of the board`)); draw(); return; }
+    if (k.toLowerCase() === 'x' && (tool === 'panel' || tool === 'fabric')) { align = align === 'center' ? 'left' : align === 'left' ? 'right' : 'center'; flash('Drawing ' + (align === 'center' ? 'the board centre-line' : `the ${align} face of the board`)); draw(); return; }
     if (k.toLowerCase() === 'f') { const ds = sel.filter((s) => s.t === 'driver'); if (ds.length) { commit(); ds.forEach((s) => { const d = design.drivers.find((q) => q.id === s.id); d.nx = -d.nx; d.ny = -d.ny; if (d.mount) d.mount.side = -d.mount.side; }); changed(); } return; }
     if (k.startsWith('Arrow') && sel.length) {
       e.preventDefault(); commit(); const st = e.shiftKey ? 10 : 1; const dx = k === 'ArrowLeft' ? -st : k === 'ArrowRight' ? st : 0, dy = k === 'ArrowDown' ? -st : k === 'ArrowUp' ? st : 0;
@@ -2295,7 +2296,7 @@
     // draft
     if (draft) drawDraft();
     if (cmd && cmd.step) drawCmdPreview();
-    if (snapInfo && (tool === 'panel' || tool === 'boundary' || drag || (cmd && cmd.step))) {
+    if (snapInfo && (tool === 'panel' || tool === 'boundary' || tool === 'fabric' || drag || (cmd && cmd.step))) {
       const [x, y] = w2s(snapInfo.x, snapInfo.y); ctx.strokeStyle = C.accent; ctx.lineWidth = 1.5;
       if (snapInfo.kind === 'corner' || snapInfo.kind === 'end') ctx.strokeRect(x - 5, y - 5, 10, 10);
       else if (snapInfo.kind === 'face' || snapInfo.kind === 'mid') { ctx.beginPath(); ctx.moveTo(x - 6, y + 5); ctx.lineTo(x, y - 6); ctx.lineTo(x + 6, y + 5); ctx.closePath(); ctx.stroke(); }
@@ -2653,7 +2654,7 @@
       const s = HG.summary(design, A);
       chips.push(`<span class="chip dims">Outside ${fmtL(s.D)} deep × ${fmtL(s.H)} high × ${fmtL(s.Wout)} wide · ${fmtV(s.Vext, 0)}</span>`);
     }
-    if (tool === 'panel') chips.push(`<span class="chip">Drawing: ${align === 'center' ? 'centre-line' : align + ' face'} (X)</span>`);
+    if (tool === 'panel' || tool === 'fabric') chips.push(`<span class="chip">Drawing: ${align === 'center' ? 'centre-line' : align + ' face'} (X)</span>`);
     for (const w of (A && A.warnings) || []) chips.push(`<span class="chip warn">${esc(w)}</span>`);
     if (!drag) for (const d of design.drivers) { const hb = driverHits(d); if (hb) chips.push(`<span class="chip warn">${esc((specOf(d.key) || {}).m || 'Driver')} cuts into ${esc(hitName(hb))} — move it, rear-mount it, or flip the basket.</span>`); }
     el.innerHTML = chips.join('');

@@ -82,6 +82,7 @@ Every number box in the app (filters, PEQs, width, power, driver parameters, del
 |---|---|---|
 | **V** | Select | Drag a board's **end** (joined ends follow; hold **Shift** for that end only), its **middle** to move it, or **between** to slide it sideways. Shift-drag box-selects. **Del** deletes. |
 | **P** | Board | Click-drag (or click, click) to draw a board. Snaps to corners, faces and the grid. **X** switches which face you draw on; **Shift** frees the angle. |
+| **T** | Acoustic fabric | Draws a board like **P**, but of acoustic fabric: it closes the outline while sound passes straight through (grille cloth, or the face of an acoustic panel). Line it with the Fiberglass tool. Any board can also be switched in its **Material** setting. |
 | **C** | Curved board | Bent-ply arc: click the start, click the end, then move to bend it and click. Drag its square end handles or round bend handle to reshape it; select it for an exact radius, "bend the other way", or "make it straight". It's simulated as short straight pieces, and the cut list gives its bent length, radius and ply layers. |
 | **R** | Box | Drag the outside corners; four boards are placed inside that outline. |
 | **A** | Air path | Click through the middle of the channel from the closed end/throat to the mouth, then Enter or double-click. Usually not needed: paths are found automatically. |
