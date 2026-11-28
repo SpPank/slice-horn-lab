@@ -1382,6 +1382,8 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
    *  the path follows the middle of the channel (max clearance) inward to the farthest dead end,
    *  and stops where the channel suddenly widens into a chamber (that makes it a port). */
   function autoPaths(design) {
+    // an absorber (no driver; fabric or fiberglass): nothing drives an air path through it
+    if (!(design.drivers || []).length && ((design.fills || []).length || (design.linings || []).length || (design.panels || []).some((p) => p.fabric))) return [];
     if ((design.panels || []).some((p) => p.fabric)) design = { ...design, panels: design.panels.filter((p) => !p.fabric) };   // fabric lets sound through
     if (!design.panels.length) return [];
     computeJoints(design);   // corner cuts must belong to this design
