@@ -165,6 +165,7 @@ Under the chart (SPL, Excursion, Group delay, Step, Decay and Air velocity tabs)
 - Typing a value turns that filter on. **Up/Down arrow keys** nudge frequency by 1/12 octave, gain by 0.5 dB, Q by 0.1.
 - The filters' combined response is drawn in **green** on its own right-hand axis (same dB scale as the SPL axis); untick **curve** to hide it. The dashed line is the unfiltered response.
 - **Delay** (ms, with the equivalent path length) and **Invert polarity**, per cabinet, for lining cabinets up in a stack or a sub with tops at a crossover. They act on the stack sum, group delay and the step / decay tabs; the SPL and excursion curves of a single cabinet don't change. Delay the cabinet whose sound arrives first.
+- **Arrange the Mic and DSP panels**: drag a panel by its name (**MIC** or **DSP**) onto the other and drop it on that panel's top, bottom, left or right part: stacked either way round, or side by side. The arrangement is remembered.
 - **Flat EQ** zeroes the PEQs; **Bypass all** turns every filter off (delay and polarity stay as set).
 
 The filters feed excursion (so the red over-Xmax marking includes them), group delay and the time-response tabs.
