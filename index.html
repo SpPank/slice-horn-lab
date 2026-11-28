@@ -3437,6 +3437,7 @@ details.adv summary { cursor: pointer; font-size: 12px; color: var(--muted); tex
     if (e.button === 1 || e.button === 2 || spaceDown) { drag = { kind: 'pan', sx, sy, tx: view.tx, ty: view.ty, click: true, button: e.button }; return; }
     if (RH() && cmdWantsPoint()) { cmdGotPoint(cmdPoint(wx, wy)); return; }   // a running command is asking for a point
     if (micOn() && e.button === 0) { const [mx, my] = w2s(proj.mic.x, proj.mic.y); if (Math.hypot(sx - mx, sy - (my + 6)) < 15) { drag = { kind: 'mic', moved: false }; draw(); return; } }
+    if (micOn() && e.button === 0 && room && room.wall) { const [wxs, wys] = w2s(room.xw, room.yf); if (Math.abs(sx - wxs) < 7 && (!room.floor || sy <= wys + 4)) { drag = { kind: 'wall' }; cv.style.cursor = 'ew-resize'; draw(); return; } }
     if (tool === 'select') {
       const h = hit(wx, wy), picking = RH() && !!(cmd && cmd.step && cmd.step.select);
       if (!h) {
@@ -3525,6 +3526,7 @@ details.adv summary { cursor: pointer; font-size: 12px; color: var(--muted); tex
       if (drag.kind === 'pan') { view.tx = drag.tx + sx - drag.sx; view.ty = drag.ty + sy - drag.sy; if (hyp(sx - drag.sx, sy - drag.sy) > 3) { drag.click = false; view.auto = false; } draw(); return; }
       if (drag.kind === 'marquee') { drag.x2 = wx; drag.y2 = wy; draw(); return; }
       if (drag.kind === 'mic') { proj.mic.x = wx; proj.mic.y = wy; proj.mic.auto = false; drag.moved = true; micLive(); return; }
+      if (drag.kind === 'wall' && room) { let g = room.side * (wx - room.back); if (snapMode && snapMode().step) g = Math.round(g / snapMode().step) * snapMode().step; proj.mic.gap = Math.max(0, g); roomUpdate(); micLive(); return; }
       if (drag.kind === 'pend' || drag.kind === 'bend') {
         const arr = drag.kind === 'pend' ? design.panels : design.boundaries;
         const p = arr.find((q) => q.id === drag.id);
@@ -3606,6 +3608,7 @@ details.adv summary { cursor: pointer; font-size: 12px; color: var(--muted); tex
   });
   cv.addEventListener('pointerup', (e) => {
     if (e.button === 0 && !(cmd && cmd.step)) rh.dist = rh.ang = null;   // a typed distance / angle lasts for one point
+    if (drag && drag.kind === 'wall') { drag = null; cv.style.cursor = ''; simulate(); saveProject(); draw(); return; }
     if (drag && drag.kind === 'mic') { drag = null; if (micMoved) { cancelAnimationFrame(micMoved); micMoved = 0; } simulate(); saveProject(); draw(); return; }
     if (drag) {
       if (drag.kind === 'marquee' && drag.rhino) rhMarquee(drag);
@@ -6398,11 +6401,14 @@ details.adv summary { cursor: pointer; font-size: 12px; color: var(--muted); tex
   function roomUpdate() {
     const mc = proj.mic; room = null; if (!mc || !(mc.floor || mc.wall)) return;
     const list = proj.cabs.length ? proj.cabs.map((d, i) => (i === proj.active ? design : d)) : [design];
-    let y0 = Infinity, x0 = Infinity, x1 = -Infinity;
-    for (const d of list) { const b = boxOf(d); if (b) { y0 = Math.min(y0, b.y0); x0 = Math.min(x0, b.x0); x1 = Math.max(x1, b.x1); } }
+    let y0 = Infinity, x0 = Infinity, x1 = -Infinity, bot = null, botB = null;
+    for (const d of list) { const b = boxOf(d); if (b) { if (b.y0 < y0) { y0 = b.y0; bot = d; botB = b; } x0 = Math.min(x0, b.x0); x1 = Math.max(x1, b.x1); } }
     if (!isFinite(y0)) return;
     const side = mc.side || (isFinite(mc.x) && mc.x > (x0 + x1) / 2 ? -1 : 1), gap = Math.max(0, mc.gap || 0);
-    room = { floor: !!mc.floor, wall: !!mc.wall, yf: y0, xw: side > 0 ? x1 + gap : x0 - gap, side, x0, x1 };
+    // the gap is from the back of the bottom cabinet (the one on the floor); a cabinet sticking out further back holds the wall off
+    const back = side > 0 ? botB.x1 : botB.x0, far = side > 0 ? x1 : x0;
+    let xw = back + side * gap; const held = side * (far - xw) > 0; if (held) xw = far;
+    room = { floor: !!mc.floor, wall: !!mc.wall, yf: y0, xw, side, x0, x1, back, held, bottom: bot && (bot.name || 'the bottom cabinet'), gap: side * (xw - back) };
   }
   /** pressure at the mic from one solve of a cabinet, given its radiator positions */
   function micP(s, geo, f) {
@@ -6437,7 +6443,9 @@ details.adv summary { cursor: pointer; font-size: 12px; color: var(--muted); tex
       ${on ? `<span class="note">${mc.auto ? `1 m out from <b>${esc(mc.cab || 'the sub')}</b>'s ${mc.what || 'port'} (follows it)` : `moved by hand · <b>${dist.toFixed(2)} m</b> from the reference point`}. Drag the orange mic in the drawing to move it.</span>
       ${mc.auto ? '' : '<button id="micReset" title="Put it back 1 m out from the sub\'s front port, and keep it there as you edit">Back to 1 m from the sub</button>'}
       <label class="row" title="A rigid floor under the lowest cabinet: every source gets a mirror image below it"><input type="checkbox" id="micFloor" ${mc.floor ? 'checked' : ''}> Floor</label>
-      <label class="row" title="A rigid wall behind the cabinets (the side away from the mic), at this gap from the back of the furthest-back cabinet"><input type="checkbox" id="micWall" ${mc.wall ? 'checked' : ''}> Back wall, gap <input type="text" id="micGap" class="num" style="width:4.5em" value="${toU(mc.gap || 0)}" ${mc.wall ? '' : 'disabled'}> ${USUF[unit()].trim()}</label>
+      <label class="row" title="A rigid wall behind the cabinets (the side away from the mic), at this gap from the back of the furthest-back cabinet"><input type="checkbox" id="micWall" ${mc.wall ? 'checked' : ''}> Back wall, <input type="text" id="micGap" class="num" style="width:4.5em" value="${toU(room && room.wall ? room.gap : mc.gap || 0)}" ${mc.wall ? '' : 'disabled'}> ${USUF[unit()].trim()} behind ${esc(room && room.bottom ? room.bottom : 'the bottom cabinet')}</label>
+      ${room && room.wall && room.held ? '<span class="note warn">A cabinet above sticks out further back, so the wall can\'t come closer.</span>' : ''}
+      ${mc.wall ? '<span class="note">Drag the wall in the drawing to move it.</span>' : ''}
       ${(() => { const want = mc.floor && mc.wall ? 2 : mc.floor || mc.wall ? 1 : 0.5, sp = design.space || 1; return sp !== want ? `<span class="note warn" title="Design → Radiation space sets how the room loads the driver (its radiation impedance); the mic adds the reflections themselves.">Radiation space is ${({ 0.5: '4π', 1: '2π', 2: '1π', 4: '½π' })[sp] || sp}: ${({ 0.5: '4π free space', 1: '2π on the floor', 2: '1π floor + wall' })[want]} matches this room's loading.</span>` : ''; })()}` : ''}</div>`;
   }
   function bindMicBar() {
