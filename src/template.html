@@ -111,7 +111,8 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .osbar .grow { flex: 1; }
 .hud { position: absolute; left: 10px; top: 34px; display: flex; flex-direction: column; gap: 6px; pointer-events: none; max-width: calc(100% - 20px); }
 .hud .chip { pointer-events: auto; align-self: flex-start; background: color-mix(in srgb, var(--panel) 92%, transparent); border: 1px solid var(--line); border-radius: var(--r); padding: 5px 9px; font-size: 12px; }
-.hud .hint { color: var(--muted); }
+.hud .hint { color: var(--muted); display: none; }
+.hud .hint.flash { display: block; }
 .hud .hint:empty { display: none; }
 .status { position: absolute; left: 10px; right: 10px; bottom: 10px; display: flex; flex-wrap: wrap; gap: 6px; pointer-events: none; }
 .status .chip { background: color-mix(in srgb, var(--panel) 94%, transparent); border: 1px solid var(--line); border-radius: var(--r); padding: 4px 8px; font-size: 12px; pointer-events: auto; }
