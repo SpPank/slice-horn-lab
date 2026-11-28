@@ -1353,6 +1353,7 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
    *  the path follows the middle of the channel (max clearance) inward to the farthest dead end,
    *  and stops where the channel suddenly widens into a chamber (that makes it a port). */
   function autoPaths(design) {
+    if ((design.panels || []).some((p) => p.fabric)) design = { ...design, panels: design.panels.filter((p) => !p.fabric) };   // fabric lets sound through
     if (!design.panels.length) return [];
     computeJoints(design);   // corner cuts must belong to this design
     const quads = design.panels.map((p) => panelQuad(p, design.t));
@@ -1464,6 +1465,7 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
   // ---------------- main analysis ----------------
   const OUT = 1;
   function analyse(design, lib) {
+    if ((design.panels || []).some((p) => p.fabric)) design = { ...design, panels: design.panels.filter((p) => !p.fabric) };   // fabric lets sound through
     const warnings = [];
     const W = design.W, tDef = design.t;
     const joints = computeJoints(design);
@@ -1761,7 +1763,7 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
     net.nodes = [...ids];
     // drop self-loops
     net.ducts = net.ducts.filter((d) => d.a !== d.b);
-    if (!net.drivers.length) warnings.push('Place a driver on a panel to simulate.');
+    if (!net.drivers.length && !(design.fills || []).length) warnings.push('Place a driver on a panel to simulate.');
     if (net.drivers.length && !net.radiators.length && !net.drivers.some((d) => d.front === 'air' || d.rear === 'air')) warnings.push('Nothing radiates: no open path end and no driver side facing outside.');
 
     let parts = [];
@@ -2801,7 +2803,7 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
   }
   function simulate() {
     gen++; T = null;
-    if (!A || !A.net || !A.net.drivers.length) { R = null; refreshSide(); return; }
+    if (!A || !A.net || !A.net.drivers.length) { R = null; if (proj.cabs.length > 1) micUpdate(); refreshSide(); return; }   // no driver here: the room (and an absorber in it) still counts for the others
     const net = A.net;
     if (!net.radiators.length && !net.drivers.some((d) => d.front === 'air' || d.rear === 'air')) { R = null; refreshSide(); return; }
     let Pp;
@@ -4129,6 +4131,12 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
       changed(); flash('Lined that face with 1" of 16 kg/m³ fiberglass: set its thickness and density on the right.'); return;
     }
     const l = regionAtPt(x, y), r = A && A.regions && A.regions[l];
+    if (!design.drivers.length) {   // no driver: an absorber (e.g. an acoustic panel): fill its outline
+      const b = boxOf(design); if (!b || x < b.x0 || x > b.x1 || y < b.y0 || y > b.y1) { flash('Click inside the cabinet to fill it.'); return; }
+      const ex = (design.fills || [])[0]; if (ex) { sel = [{ t: 'fill', id: ex.id }]; refreshSide(); draw(); return; }
+      commit(); const fl = { id: nid(), x: +x.toFixed(1), y: +y.toFixed(1), amt: 1, dens: 48 }; design.fills.push(fl); sel = [{ t: 'fill', id: fl.id }];
+      changed(); flash('Filled with 48 kg/m³ fiberglass (rigid board). Against a wall, the floor or the ceiling it now absorbs in the room: see the Mic bar.'); return;
+    }
     if (!r) { flash('Click inside a chamber to fill it, or on a board face to line it.'); return; }
     if (r.kind !== 'chamber') { flash('That is an air path: line its walls instead (click on a board face).'); return; }
     const ex = design.fills.find((q) => regionAtPt(q.x, q.y) === l);
@@ -4142,6 +4150,11 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
     const col = '#e0a85a', g = A && A.g;
     if (g && (design.fills || []).length) {
       for (const fl of design.fills) {
+        if (!design.drivers.length) {   // an absorber cabinet: dots over its whole outline
+          const b = boxOf(design); if (!b) continue; const sp = 14 / view.k; ctx.fillStyle = rgba(col, isSel('fill', fl.id) ? 0.9 : 0.55);
+          for (let yy = b.y0 + sp / 2; yy < b.y1; yy += sp) for (let xx = b.x0 + sp / 2; xx < b.x1; xx += sp) { const [px, py] = w2s(xx, yy); ctx.fillRect(px - 1, py - 1, 2, 2); }
+          continue;
+        }
         const l = regionAtPt(fl.x, fl.y); if (l < 1) continue;
         const s = isSel('fill', fl.id), step = Math.max(1, Math.round(10 / (g.c * view.k))) * 2, a = Math.min(1, fl.amt != null ? fl.amt : 1);
         ctx.fillStyle = rgba(col, s ? 0.9 : 0.55);
@@ -4299,6 +4312,7 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
         ctx.save(); ctx.translate(ax + out * 1.6, (ay + by) / 2); ctx.rotate(-Math.PI / 2); ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('Back wall', 0, 0); ctx.restore();
       }
       for (const q of room.panels || []) {   // acoustic panels
+        if (q.derived) continue;   // an absorber cabinet: drawn as the cabinet
         const sd = room.side || 1, ox = (o) => room.xw - sd * o;
         const r = q.surf === 'back' ? [room.xw, room.xw - sd * q.d, room.yf + q.v - q.h / 2, room.yf + q.v + q.h / 2]
           : q.surf === 'ceil' ? [ox(q.v - q.h / 2), ox(q.v + q.h / 2), room.yc - q.d, room.yc]
@@ -4329,6 +4343,10 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
     for (const p of design.panels) {
       const q = HG.panelQuad(p, design.t);
       ctx.beginPath(); q.forEach((v, i) => { const [x, y] = w2s(v.x, v.y); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }); ctx.closePath();
+      if (p.fabric) {   // acoustic fabric: a light dashed strip
+        ctx.fillStyle = rgba(C.muted, 0.18); ctx.fill(); ctx.setLineDash([4, 3]); ctx.strokeStyle = isSel('panel', p.id) ? C.accent : C.muted; ctx.lineWidth = 1.2; ctx.stroke(); ctx.setLineDash([]);
+        continue;
+      }
       ctx.fillStyle = mat.f; ctx.fill();
       if (design.material !== 'mdf' && view.k * design.t > 14) { // ply layers
         ctx.save(); ctx.clip(); ctx.strokeStyle = C['birch-ply']; ctx.lineWidth = 0.6;
@@ -4789,7 +4807,11 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
     $('tabs').querySelectorAll('button').forEach((b) => b.onclick = () => { tab = b.dataset.tab; LS.set('shl.tab', tab); renderTabs(); if (['step', 'decay'].includes(tab) && !T) scheduleTransient(); drawChart(); refreshLegend(); });
   }
   function seriesFor() {
-    if (!R) return null;
+    if (!R) {   // this cabinet has no driver (an absorber, say): show the others as the mic hears them
+      if (tab !== 'spl' || proj.cabs.length < 2) return null;
+      const st = stackSeries(), [f0, f1] = fRange(); if (!st.length) return null;
+      return { xlog: true, xmin: f0, xmax: f1, series: st, yLabel: 'dB SPL at the mic: the other cabinets (this one has no driver)' };
+    }
     const f = R.f, [f0, f1] = fRange();
     const base = { xlog: true, xmin: f0, xmax: f1, series: [] };
     if (tab === 'spl') {
@@ -5126,7 +5148,7 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
     parts.push(`<select id="fRangeSel" aria-label="Frequency range"><option value="20,500">20–500 Hz</option><option value="20,1000">20–1k Hz</option><option value="20,2000">20–2k Hz</option></select>`);
     const lower = [];   // DSP bar and target live at the top of the scrolling part of the panel
     {   // the Mic and DSP panels: stacked or side by side, either first (dragged into place by their names)
-      const mic = R && tab === 'spl' ? micBarHtml() : '', dsp = R && dspTabs.includes(tab) ? dspBarHtml() : '';
+      const mic = (R || proj.cabs.length > 1) && tab === 'spl' ? micBarHtml() : '', dsp = R && dspTabs.includes(tab) ? dspBarHtml() : '';
       if (mic && dsp) { const bp = UI.bars || {}; lower.push(`<div class="barpair ${bp.dir === 'row' ? 'beside' : ''}">${(bp.first === 'dsp' ? [dsp, mic] : [mic, dsp]).join('')}</div>`); }
       else { if (mic) lower.push(mic); if (dsp) lower.push(dsp); }
     }
@@ -5352,6 +5374,7 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
       h += `<h3>${esc(names.get(p.id))} <span class="pill">${fmtL(L)} × ${fmtL(design.W)} × ${fmtL(p.t || design.t, isIn() ? 3 : 1)}</span></h3>
         <div class="grid2">
           <label>Name <input type="text" id="pName" value="${esc(p.name || '')}" placeholder="${esc(names.get(p.id))}"></label>
+          <label title="Acoustic fabric closes the outline but sound passes straight through it (a grille cloth, or the face of an acoustic panel)">Material <select id="pFab"><option value="wood" ${p.fabric ? '' : 'selected'}>Board (solid)</option><option value="fabric" ${p.fabric ? 'selected' : ''}>Acoustic fabric (sound passes through)</option></select></label>
           <label>Role <select id="pRole"><option value="">Auto (${esc(pi ? pi.auto : '—')})</option>${HG.ROLES.map((r) => `<option value="${r}">${cap(r)}</option>`).join('')}</select></label>
         </div>
         <div class="note">${pi ? `Deduced: <b>${esc(cap(pi.auto))}</b>, because ${esc(pi.why || 'nothing else matched')}.` : ''} ${p.role ? 'Your label overrides that.' : 'Pick a role to override it.'}</div>
@@ -5366,6 +5389,7 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
       el.innerHTML = h;
       $('pRole').value = p.role || ''; $('growFrom').value = design.growFrom || 'start';
       $('pRole').onchange = (e) => { commit(); p.role = e.target.value || undefined; changed(); };
+      if ($('pFab')) $('pFab').onchange = (e) => { commit(); p.fabric = e.target.value === 'fabric' || undefined; changed(); };
       $('pName').onchange = (e) => { commit(); p.name = e.target.value.trim() || undefined; changed(); };
       $('growFrom').onchange = (e) => { design.growFrom = e.target.value; };
       bindSlider('slLen', (v) => setPanelLength(p, v));
@@ -6157,7 +6181,7 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
     for (const p of design.panels) {
       const q = HG.panelQuad(p, t).map((v) => [v.x, v.y]); pts.push(...q);
       const hs = holes.get(p.id);
-      for (const o of copyOffsets3(design)) objs.push({ key: p.arc ? 'arc:' + p.arc : 'panel:' + p.id, mesh: H3.board(q, o, W + o, hs && hs.map((h) => ({ ...h, cx: h.cx + o }))), color: wood, edge, sel: p.arc ? isSel('arc', p.arc) : isSel('panel', p.id) });
+      for (const o of copyOffsets3(design)) objs.push({ key: p.arc ? 'arc:' + p.arc : 'panel:' + p.id, mesh: H3.board(q, o, W + o, hs && hs.map((h) => ({ ...h, cx: h.cx + o }))), color: p.fabric ? col01(C.muted) : wood, edge, ...(p.fabric ? { alpha: 0.25 } : {}), sel: p.arc ? isSel('arc', p.arc) : isSel('panel', p.id) });
     }
     if (pts.length >= 3 && UI.sides !== 'hide') {   // side panels: the outline around all the boards
       const hl = H3.hull(pts);
@@ -6244,6 +6268,7 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
       if (rm.wall) slab(rect(xb, xb + sd * T, rm.yf, yTop), across[0], across[1], 0.08);
       if (rm.sides) { slab(rect(xf, xb, rm.yf, yTop), za - T, za, 0.06); slab(rect(xf, xb, rm.yf, yTop), zb, zb + T, 0.06); }
       for (const q of rm.panels || []) {   // acoustic panels
+        if (q.derived) continue;
         const ox = (o) => xb - sd * o, pc = col01('#e0a85a'), slab3 = (poly, a0, a1) => objs.push({ key: 'room', mesh: H3.prism(poly, a0, a1), color: pc, edge: pc, alpha: 0.55, nopick: true, nofit: true });
         const ac = (u) => [Math.min(zx(u - q.w / 2), zx(u + q.w / 2)), Math.max(zx(u - q.w / 2), zx(u + q.w / 2))];
         if (q.surf === 'back') { const [a, b] = ac(q.u); slab3(rect(Math.min(xb, xb - sd * q.d), Math.max(xb, xb - sd * q.d), rm.yf + q.v - q.h / 2, rm.yf + q.v + q.h / 2), a, b); }
@@ -6888,7 +6913,36 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
     // side walls: the room's width runs across the cabinets (into the screen); the cabinets' middle plane sits `off` from the room's centre
     const cabW = Math.max(...list.map((d) => (copiesOf(d) - 1) * copyPitch(d) + (d.W || 500) + 2 * (d.t || 18))), Wr = Math.max(cabW + 50, mc.roomW || 4876.8);
     const mat = Object.assign({ floor: 'hardwood', ceil: 'sheetrock', wall: 'sheetrock', sides: 'sheetrock' }, mc.mat || {});
-    room = { panels: (mc.panels || []).map((q) => ({ ...q })), mat, sides: !!mc.sides, Wr, cabW, floor: !!mc.floor, wall: !!mc.wall, ceil: !!mc.ceil, H, yc: y0 + H, yf: y0, xw, side, x0, x1, back, held, bottom: bot && (bot.name || 'the bottom cabinet'), gap: side * (xw - back) };
+    const absorb = absorberPanels(list, { xw, side, yf: y0, yc: y0 + H, Wr: Math.max(cabW + 50, mc.roomW || 4876.8) });
+    room = { absorbers: absorb.info, panels: (mc.panels || []).map((q) => ({ ...q })).concat(absorb.panels), mat, sides: !!mc.sides, Wr, cabW, floor: !!mc.floor, wall: !!mc.wall, ceil: !!mc.ceil, H, yc: y0 + H, yf: y0, xw, side, x0, x1, back, held, bottom: bot && (bot.name || 'the bottom cabinet'), gap: side * (xw - back) };
+  }
+  /** absorber cabinets (no driver, filled with fiberglass) standing against a room surface (within 3"): each copy becomes
+   *  a panel on that surface, as thick as the cabinet is deep off it, with the fill's density */
+  function absorberPanels(list, R) {
+    const panels = [], info = [];
+    for (const d of list) {
+      if (!d || (d.drivers || []).length || !(d.fills || []).length) continue;
+      const b = boxOf(d); if (!b) continue;
+      const dens = d.fills[0].dens || 48, half = (d.W || 500) / 2 + (d.t || 18), cx = (b.x0 + b.x1) / 2, cy = (b.y0 + b.y1) / 2;
+      const back = R.side > 0 ? R.xw - b.x1 : b.x0 - R.xw;
+      let best = null;
+      for (const o of copyOffsets(d)) {
+        const z = cabZ(d) + o;
+        const gaps = { back, floor: b.y0 - R.yf, ceil: R.yc - b.y1, left: (z - half) + R.Wr / 2, right: R.Wr / 2 - (z + half) };
+        // the surfaces it's within 3" of; of those, the one it lies flat against (shallowest off it); else the nearest, for the message
+        const depth = { back: b.x1 - b.x0, floor: b.y1 - b.y0, ceil: b.y1 - b.y0, left: 2 * half, right: 2 * half };
+        const near = Object.keys(gaps).filter((k) => gaps[k] <= 76.2);
+        const sf = near.length ? near.reduce((a, k) => (depth[k] < depth[a] ? k : a), near[0]) : Object.keys(gaps).reduce((a, k) => (gaps[k] < gaps[a] ? k : a), 'back');
+        best = { sf, gap: gaps[sf] };
+        if (gaps[sf] > 76.2) continue;
+        const out = Math.abs(cx - R.xw);
+        panels.push(sf === 'back' ? { surf: 'back', u: z, v: cy - R.yf, w: 2 * half, h: b.y1 - b.y0, d: b.x1 - b.x0, dens, derived: d.name }
+          : sf === 'floor' || sf === 'ceil' ? { surf: sf, u: z, v: out, w: 2 * half, h: b.x1 - b.x0, d: b.y1 - b.y0, dens, derived: d.name }
+          : { surf: sf, u: out, v: cy - R.yf, w: b.x1 - b.x0, h: b.y1 - b.y0, d: 2 * half, dens, derived: d.name });
+      }
+      info.push({ name: d.name || 'Cabinet', sf: best && best.sf, ok: !!best && best.gap <= 76.2, gap: best && best.gap });
+    }
+    return { panels, info };
   }
   /** the mic's sideways position in the room: Mic off centre is measured from the sub's middle */
   function micZAbs() { return cabZ(subCab()) + ((proj.mic && proj.mic.z) || 0); }
@@ -7018,7 +7072,9 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
   /** the room's acoustic panels: surface, position, size, thickness and density */
   function panelsHtml() {
     const ps = proj.mic.panels || [], U = USUF[unit()].trim(), n = (id, i, k, v, wd) => `<input class="num" type="text" data-pn="${i}" data-k="${k}" ${k === 'dens' ? '' : 'data-len="1"'} value="${v}" style="width:${wd || 4.2}em" title="${k}">`;
-    return `<div class="roomsl panels"><div class="row"><b>Acoustic panels</b> <span class="note">fiberglass on a wall, the ceiling or the floor; each changes the first reflection that lands on it</span> <button id="panAdd">+ Add panel</button></div>
+    const ab = (room && room.absorbers) || [], SN = { back: 'the back wall', floor: 'the floor', ceil: 'the ceiling', left: 'the left wall', right: 'the right wall' };
+    const abHtml = ab.length ? `<div class="note">${ab.map((a) => a.ok ? `<b>${esc(a.name)}</b> absorbs on ${SN[a.sf]}` : `<span class="warn"><b>${esc(a.name)}</b> isn't against a wall, the floor or the ceiling (${fmtL(a.gap)} off ${SN[a.sf]}), so it isn't counted: a free-standing absorber can't be modelled with reflections</span>`).join(' · ')}</div>` : '';
+    return `<div class="roomsl panels"><div class="row"><b>Acoustic panels</b> <span class="note">fiberglass on a wall, the ceiling or the floor; each changes the first reflection that lands on it</span> <button id="panAdd">+ Add panel</button></div>${abHtml}
       ${ps.map((q, i) => { const S = SURF[q.surf] || SURF.back; return `<div class="panrow">
         <select data-pn="${i}" data-k="surf">${Object.entries(SURF).map(([k, v]) => `<option value="${k}" ${k === q.surf ? 'selected' : ''}>${v[0]}</option>`).join('')}</select>
         <span>${S[1]}</span>${n('', i, 'u', toU(q.u))}<span>${S[2]}</span>${n('', i, 'v', toU(q.v))}<span>size</span>${n('', i, 'w', toU(q.w))}<span>×</span>${n('', i, 'h', toU(q.h))}<span>${U}, thick</span>${n('', i, 'd', toU(q.d), 3.6)}<span>${U},</span>${n('', i, 'dens', q.dens, 3.2)}<span>kg/m³</span>
@@ -7082,16 +7138,16 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
   const STACK_COL = ['#c2620a', '#1f8a4c', '#8a72b5', '#b56f80', '#5f9e8a'];
   /** series for the SPL graph: every other cabinet, and the sum of all of them (pressures added: same spot, no delay) */
   function stackSeries() {
-    if (proj.cabs.length < 2 || !proj.stack || !R || !R.H) return [];
-    const ka = kAmp(), out = [], sum = R.H.map((h) => HC.scl(h, ka)); let k = 0;   // every cabinet at its own power
+    if (proj.cabs.length < 2 || (R && !proj.stack)) return [];
+    const ka = kAmp(), out = [], fx = R ? R.f : FREQS, sum = R && R.H ? R.H.map((h) => HC.scl(h, ka)) : FREQS.map(() => ({ r: 0, i: 0 })); let k = 0;   // every cabinet at its own power
     const up = (a) => a;
     proj.cabs.forEach((d, i) => {
       if (i === proj.active) return;
       const r = respOf(d); if (!r) return;
       r.H.forEach((h, j) => { sum[j] = HC.add(sum[j], h); });
-      out.push({ x: R.f, y: up(r.H.map((h) => 20 * Math.log10(HC.abs(h) / 2e-5 + 1e-20))), color: STACK_COL[k++ % STACK_COL.length], width: 1.6, label: `${d.name || 'Cabinet ' + (i + 1)} (${fmtW(r.P)})` });
+      out.push({ x: fx, y: up(r.H.map((h) => 20 * Math.log10(HC.abs(h) / 2e-5 + 1e-20))), color: STACK_COL[k++ % STACK_COL.length], width: 1.6, label: `${d.name || 'Cabinet ' + (i + 1)} (${fmtW(r.P)})` });
     });
-    if (out.length) out.push({ x: R.f, y: up(sum.map((h) => 20 * Math.log10(HC.abs(h) / 2e-5 + 1e-20))), color: C.ink || C.text || '#888', width: 2.6, label: 'Stack: all cabinets together' });
+    if (out.length > (R ? 0 : 1)) out.push({ x: fx, y: up(sum.map((h) => 20 * Math.log10(HC.abs(h) / 2e-5 + 1e-20))), color: C.ink || C.text || '#888', width: 2.6, label: 'Stack: all cabinets together' });
     return out;
   }
 

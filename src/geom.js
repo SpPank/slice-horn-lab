@@ -458,6 +458,7 @@
    *  the path follows the middle of the channel (max clearance) inward to the farthest dead end,
    *  and stops where the channel suddenly widens into a chamber (that makes it a port). */
   function autoPaths(design) {
+    if ((design.panels || []).some((p) => p.fabric)) design = { ...design, panels: design.panels.filter((p) => !p.fabric) };   // fabric lets sound through
     if (!design.panels.length) return [];
     computeJoints(design);   // corner cuts must belong to this design
     const quads = design.panels.map((p) => panelQuad(p, design.t));
@@ -569,6 +570,7 @@
   // ---------------- main analysis ----------------
   const OUT = 1;
   function analyse(design, lib) {
+    if ((design.panels || []).some((p) => p.fabric)) design = { ...design, panels: design.panels.filter((p) => !p.fabric) };   // fabric lets sound through
     const warnings = [];
     const W = design.W, tDef = design.t;
     const joints = computeJoints(design);
@@ -866,7 +868,7 @@
     net.nodes = [...ids];
     // drop self-loops
     net.ducts = net.ducts.filter((d) => d.a !== d.b);
-    if (!net.drivers.length) warnings.push('Place a driver on a panel to simulate.');
+    if (!net.drivers.length && !(design.fills || []).length) warnings.push('Place a driver on a panel to simulate.');
     if (net.drivers.length && !net.radiators.length && !net.drivers.some((d) => d.front === 'air' || d.rear === 'air')) warnings.push('Nothing radiates: no open path end and no driver side facing outside.');
 
     let parts = [];
