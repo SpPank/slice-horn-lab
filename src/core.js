@@ -132,6 +132,17 @@
     const Zs = mul(cx(0, -1), mul(Zm, cot));
     return div(cx(air.rho * air.c), Zs);
   }
+  /** surface impedance (Pa s/m) of a fibrous layer d (m) thick (Miki, flow resistivity sigma) in front of an air gap
+   *  (m) on a hard wall; gap 0 = the layer straight on the wall. Normal incidence, e^{jwt}. */
+  function layerZs(omega, d, sigma, gap = 0, air = AIR) {
+    const f = omega / (2 * Math.PI), X = Math.max(1e-5, f / sigma), a = Math.pow(X, -0.632), b = Math.pow(X, -0.618);
+    const Zm = cx(air.rho * air.c * (1 + 0.070 * a), -air.rho * air.c * 0.107 * a);
+    const km = cx(omega / air.c * (1 + 0.109 * b), -omega / air.c * 0.160 * b);
+    const kd = scl(km, d), c = ccos(kd), s = csin(kd);
+    if (!(gap > 0)) return mul(cx(0, -1), mul(Zm, div(c, s)));
+    const k0g = omega / air.c * gap, Zb = cx(0, -air.rho * air.c * Math.cos(k0g) / Math.sin(k0g));   // the air gap: -j rho c cot(k0 g)
+    return div(mul(Zm, add(mul(Zb, c), mul(cx(0, 1), mul(Zm, s)))), add(mul(Zm, c), mul(cx(0, 1), mul(Zb, s))));
+  }
   function segABCD(seg, omega, lossMul, air = AIR) {
     const k0 = omega / air.c;
     const L = seg.L;
@@ -480,7 +491,7 @@
   }
 
   root.HornCore = {
-    AIR, cx, add, sub, mul, div, inv, abs, arg, scl, cexp, linerBeta, zRad, voiceCoilZ, segABCD, chainABCD, tsToDriver, driverToTS,
+    AIR, cx, add, sub, mul, div, inv, abs, arg, scl, cexp, linerBeta, layerZs, zRad, voiceCoilZ, segABCD, chainABCD, tsToDriver, driverToTS,
     compositeDriver, prepare, solveAt, sweep, logFreqs, besselJ1, struveH1, protoPoles, dspH,
   };
 })(typeof module !== 'undefined' && module.exports ? (module.exports = {}, module.exports) : (typeof window !== 'undefined' ? window : globalThis));

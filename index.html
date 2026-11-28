@@ -540,6 +540,17 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
     const Zs = mul(cx(0, -1), mul(Zm, cot));
     return div(cx(air.rho * air.c), Zs);
   }
+  /** surface impedance (Pa s/m) of a fibrous layer d (m) thick (Miki, flow resistivity sigma) in front of an air gap
+   *  (m) on a hard wall; gap 0 = the layer straight on the wall. Normal incidence, e^{jwt}. */
+  function layerZs(omega, d, sigma, gap = 0, air = AIR) {
+    const f = omega / (2 * Math.PI), X = Math.max(1e-5, f / sigma), a = Math.pow(X, -0.632), b = Math.pow(X, -0.618);
+    const Zm = cx(air.rho * air.c * (1 + 0.070 * a), -air.rho * air.c * 0.107 * a);
+    const km = cx(omega / air.c * (1 + 0.109 * b), -omega / air.c * 0.160 * b);
+    const kd = scl(km, d), c = ccos(kd), s = csin(kd);
+    if (!(gap > 0)) return mul(cx(0, -1), mul(Zm, div(c, s)));
+    const k0g = omega / air.c * gap, Zb = cx(0, -air.rho * air.c * Math.cos(k0g) / Math.sin(k0g));   // the air gap: -j rho c cot(k0 g)
+    return div(mul(Zm, add(mul(Zb, c), mul(cx(0, 1), mul(Zm, s)))), add(mul(Zm, c), mul(cx(0, 1), mul(Zb, s))));
+  }
   function segABCD(seg, omega, lossMul, air = AIR) {
     const k0 = omega / air.c;
     const L = seg.L;
@@ -888,7 +899,7 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
   }
 
   root.HornCore = {
-    AIR, cx, add, sub, mul, div, inv, abs, arg, scl, cexp, linerBeta, zRad, voiceCoilZ, segABCD, chainABCD, tsToDriver, driverToTS,
+    AIR, cx, add, sub, mul, div, inv, abs, arg, scl, cexp, linerBeta, layerZs, zRad, voiceCoilZ, segABCD, chainABCD, tsToDriver, driverToTS,
     compositeDriver, prepare, solveAt, sweep, logFreqs, besselJ1, struveH1, protoPoles, dspH,
   };
 })(typeof module !== 'undefined' && module.exports ? (module.exports = {}, module.exports) : (typeof window !== 'undefined' ? window : globalThis));
@@ -4127,10 +4138,12 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
       const p = f.p, t = p.t || design.t, L = hyp(p.x2 - p.x1, p.y2 - p.y1) || 1, ux = (p.x2 - p.x1) / L, uy = (p.y2 - p.y1) / L;
       const u = clamp((x - p.x1) * ux + (y - p.y1) * uy, 0, L), air = (sd) => { const o = sd * (t / 2 + 6), r = A && A.regions && A.regions[regionAtPt(p.x1 + ux * u - uy * o, p.y1 + uy * u + ux * o)]; return !!(r && (r.kind === 'chamber' || r.kind === 'path')); };
       const a1 = air(1), a2 = air(-1); if (a1 !== a2) f.side = a1 ? 1 : -1;
+      if (p.fabric) { const b = boxOf(design); if (b) { const cx = (b.x0 + b.x1) / 2 - (p.x1 + p.x2) / 2, cy = (b.y0 + b.y1) / 2 - (p.y1 + p.y2) / 2; f.side = (cx * -uy + cy * ux) >= 0 ? 1 : -1; } }   // fabric: line its inside
       const ex = design.linings.find((q) => q.pid === f.p.id && q.side === f.side);
       if (ex) { sel = [{ t: 'lining', id: ex.id }]; refreshSide(); draw(); return; }
-      commit(); const ln = { id: nid(), pid: f.p.id, side: f.side, d: 25.4, dens: 16 }; design.linings.push(ln); sel = [{ t: 'lining', id: ln.id }];
-      changed(); flash('Lined that face with 1" of 16 kg/m³ fiberglass: set its thickness and density on the right.'); return;
+      const onFab = !!f.p.fabric, ln = { id: nid(), pid: f.p.id, side: f.side, d: onFab ? 50.8 : 25.4, dens: onFab ? 48 : 16 };
+      commit(); design.linings.push(ln); sel = [{ t: 'lining', id: ln.id }];
+      changed(); flash(onFab ? 'Lined the fabric with 2" of 48 kg/m³ fiberglass. In a cabinet with no driver against a wall, the rest of its depth is an air gap behind it.' : 'Lined that face with 1" of 16 kg/m³ fiberglass: set its thickness and density on the right.'); return;
     }
     const l = regionAtPt(x, y), r = A && A.regions && A.regions[l];
     if (!design.drivers.length) {   // no driver: an absorber (e.g. an acoustic panel): fill its outline
@@ -6930,9 +6943,12 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
   function absorberPanels(list, R) {
     const panels = [], info = [];
     for (const d of list) {
-      if (!d || (d.drivers || []).length || !(d.fills || []).length) continue;
+      if (!d || (d.drivers || []).length || !((d.fills || []).length || (d.linings || []).length)) continue;
       const b = boxOf(d); if (!b) continue;
-      const dens = d.fills[0].dens || 48, half = (d.W || 500) / 2 + (d.t || 18), cx = (b.x0 + b.x1) / 2, cy = (b.y0 + b.y1) / 2;
+      // filled: the whole depth is fiberglass. Lined only (fabric face with fiberglass behind it): the thickest lining,
+      // with the rest of the depth as an air gap between it and the surface
+      const fill = (d.fills || [])[0], lin = (d.linings || []).reduce((a, q) => (!a || q.d > a.d ? q : a), null);
+      const dens = fill ? fill.dens || 48 : lin.dens || 48, half = (d.W || 500) / 2 + (d.t || 18), cx = (b.x0 + b.x1) / 2, cy = (b.y0 + b.y1) / 2;
       const back = R.side > 0 ? R.xw - b.x1 : b.x0 - R.xw;
       let best = null;
       for (const o of copyOffsets(d)) {
@@ -6945,11 +6961,13 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
         best = { sf, gap: gaps[sf] };
         if (gaps[sf] > 76.2) continue;
         const out = Math.abs(cx - R.xw);
-        panels.push(sf === 'back' ? { surf: 'back', u: z, v: cy - R.yf, w: 2 * half, h: b.y1 - b.y0, d: b.x1 - b.x0, dens, derived: d.name }
-          : sf === 'floor' || sf === 'ceil' ? { surf: sf, u: z, v: out, w: 2 * half, h: b.x1 - b.x0, d: b.y1 - b.y0, dens, derived: d.name }
-          : { surf: sf, u: out, v: cy - R.yf, w: b.x1 - b.x0, h: b.y1 - b.y0, d: 2 * half, dens, derived: d.name });
+        const full = depth[sf] + Math.max(0, gaps[sf]), th = fill ? depth[sf] : Math.min(lin.d, depth[sf]), gap = fill ? 0 : Math.max(0, full - th);
+        panels.push(sf === 'back' ? { surf: 'back', u: z, v: cy - R.yf, w: 2 * half, h: b.y1 - b.y0, d: th, gap, dens, derived: d.name }
+          : sf === 'floor' || sf === 'ceil' ? { surf: sf, u: z, v: out, w: 2 * half, h: b.x1 - b.x0, d: th, gap, dens, derived: d.name }
+          : { surf: sf, u: out, v: cy - R.yf, w: b.x1 - b.x0, h: b.y1 - b.y0, d: th, gap, dens, derived: d.name });
       }
-      info.push({ name: d.name || 'Cabinet', sf: best && best.sf, ok: !!best && best.gap <= 76.2, gap: best && best.gap });
+      const pl = panels.filter((q) => q.derived === d.name).slice(-1)[0];
+      info.push({ name: d.name || 'Cabinet', sf: best && best.sf, ok: !!best && best.gap <= 76.2, gap: best && best.gap, d: pl && pl.d, ag: pl && pl.gap, dens });
     }
     return { panels, info };
   }
@@ -7032,7 +7050,10 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
     return i >= 0 ? i : null;
   }
   /** a panel's pressure reflection at normal incidence: a fibrous layer d thick on the hard surface, (1 - beta) / (1 + beta) */
-  function panelR(q, w) { const b = HC.linerBeta(w, q.d / 1000, HG.fiberProps(q.dens || 48).sigma); return HC.div(HC.sub({ r: 1, i: 0 }, b), HC.add({ r: 1, i: 0 }, b)); }
+  function panelR(q, w) {   // (Zs - rho c) / (Zs + rho c), the layer over its air gap (if any) on the hard surface
+    const Zs = HC.layerZs(w, q.d / 1000, HG.fiberProps(q.dens || 48).sigma, (q.gap || 0) / 1000), rc = HC.AIR.rho * HC.AIR.c;
+    return HC.div(HC.sub(Zs, { r: rc, i: 0 }), HC.add(Zs, { r: rc, i: 0 }));
+  }
   /** pressure at the mic from one solve of a cabinet: every radiator over every path, 1/r, r/c delay and the
    *  reflection of each surface it bounced off, at this frequency */
   function micP(s, geo, f) {
@@ -7084,7 +7105,7 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
   function panelsHtml() {
     const ps = proj.mic.panels || [], U = USUF[unit()].trim(), n = (id, i, k, v, wd) => `<input class="num" type="text" data-pn="${i}" data-k="${k}" ${k === 'dens' ? '' : 'data-len="1"'} value="${v}" style="width:${wd || 4.2}em" title="${k}">`;
     const ab = (room && room.absorbers) || [], SN = { back: 'the back wall', floor: 'the floor', ceil: 'the ceiling', left: 'the left wall', right: 'the right wall' };
-    const abHtml = ab.length ? `<div class="note">${ab.map((a) => a.ok ? `<b>${esc(a.name)}</b> absorbs on ${SN[a.sf]}` : `<span class="warn"><b>${esc(a.name)}</b> isn't against a wall, the floor or the ceiling (${fmtL(a.gap)} off ${SN[a.sf]}), so it isn't counted: a free-standing absorber can't be modelled with reflections</span>`).join(' · ')}</div>` : '';
+    const abHtml = ab.length ? `<div class="note">${ab.map((a) => a.ok ? `<b>${esc(a.name)}</b> absorbs on ${SN[a.sf]}: ${fmtL(a.d)} of ${a.dens} kg/m³${a.ag > 1 ? ` over a ${fmtL(a.ag)} air gap` : ''}` : `<span class="warn"><b>${esc(a.name)}</b> isn't against a wall, the floor or the ceiling (${fmtL(a.gap)} off ${SN[a.sf]}), so it isn't counted: a free-standing absorber can't be modelled with reflections</span>`).join(' · ')}</div>` : '';
     return `<div class="roomsl panels"><div class="row"><b>Acoustic panels</b> <span class="note">fiberglass on a wall, the ceiling or the floor; each changes the first reflection that lands on it</span> <button id="panAdd">+ Add panel</button></div>${abHtml}
       ${ps.map((q, i) => { const S = SURF[q.surf] || SURF.back; return `<div class="panrow">
         <select data-pn="${i}" data-k="surf">${Object.entries(SURF).map(([k, v]) => `<option value="${k}" ${k === q.surf ? 'selected' : ''}>${v[0]}</option>`).join('')}</select>
