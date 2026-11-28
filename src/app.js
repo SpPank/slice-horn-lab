@@ -74,7 +74,7 @@
   function snapshot() { return JSON.stringify(design); }
   // ---- a project holds several cabinets (a sub and a top, say), each a full design with its own width, drivers and DSP.
   // `design` is always the one on screen; the others wait in proj.cabs. Each keeps its own undo history.
-  const proj = { cabs: [], active: 0, hist: [], stack: true, mic: { auto: true, on: true, floor: true, wall: true, gap: 0, ceil: true, ceilH: 3657.6, sides: true, roomW: 4876.8, off: 0 } };
+  const proj = { cabs: [], active: 0, hist: [], stack: true, mic: { auto: true, on: true, floor: true, wall: true, gap: 0, ceil: true, ceilH: 3657.6, sides: true, roomW: 4876.8, off: 0, z: 0 } };
   let scrub = null;   // a number being dragged (TouchDesigner style); commit() keeps a whole drag as one undo step
   function commit() { if (scrub) { if (scrub.committed) return; scrub.committed = true; } undo.push(snapshot()); if (undo.length > 120) undo.shift(); redo.length = 0; }
   function doUndo() { if (!undo.length) return; if (cmd) endCmd(); redo.push(snapshot()); design = JSON.parse(undo.pop()); sel = []; changed(); renderSnap(); }
@@ -2070,7 +2070,7 @@
       ctx.lineWidth = hot ? 2.5 : 1.8; ctx.strokeStyle = C.warn; ctx.fillStyle = rgba(C.warn, 0.25);
       ctx.beginPath(); ctx.arc(mx, my, 8, 0, 7); ctx.fill(); ctx.stroke();                      // capsule
       ctx.beginPath(); ctx.moveTo(mx, my + 8); ctx.lineTo(mx, my + 20); ctx.moveTo(mx - 6, my + 20); ctx.lineTo(mx + 6, my + 20); ctx.stroke();   // stand
-      const dist = Math.hypot(mc.x - mc.ax, mc.y - mc.ay) / 1000;
+      const dist = Math.hypot(mc.x - mc.ax, mc.y - mc.ay, mc.z || 0) / 1000;
       ctx.font = `600 11.5px ${C.font}`; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillStyle = C.warn;
       ctx.fillText(`Mic · ${dist.toFixed(2)} m from ${mc.auto ? `${mc.cab}'s ${mc.what}` : 'the reference'}`, mx + 13, my);
       ctx.restore(); ctx.textBaseline = 'alphabetic';
@@ -2893,7 +2893,7 @@
         <span id="tuneStatus" class="note">${T && R ? `Target miss now ${targetError(R.f, R.splRaw).toFixed(2)} dB RMS` : ''}</span></div>`);
     }
     el.innerHTML = parts.join('');
-    $('legend2').innerHTML = lower.join(''); $('legend2').hidden = !lower.length;
+    if (!roomHold) { $('legend2').innerHTML = lower.join(''); $('legend2').hidden = !lower.length; }   // a room slider in the hand: leave the bar as it is
     if ($('tgCur')) $('tgCur').onclick = () => { commit(); targetFromCurrent(); drawChart(); refreshLegend(); };
     if ($('tgFlat')) $('tgFlat').onclick = () => { commit(); targetFlat(); drawChart(); refreshLegend(); };
     if ($('tgClear')) $('tgClear').onclick = () => { commit(); design.target = null; drawChart(); refreshLegend(); };
@@ -3564,7 +3564,7 @@
 
   function loadDesign(d) {
     if (d && Array.isArray(d.cabs) && d.cabs.length && d.cabs.every((c) => c && Array.isArray(c.panels))) {   // a whole project
-      commit(); proj.cabs = d.cabs.map((c) => Object.assign(baseDesign('Cabinet'), c)); proj.hist = []; proj.stack = d.stack !== false; if (d.mic && typeof d.mic === 'object') proj.mic = Object.assign({ auto: true, on: true, floor: true, wall: true, gap: 0, ceil: true, ceilH: 3657.6, sides: true, roomW: 4876.8, off: 0 }, d.mic);
+      commit(); proj.cabs = d.cabs.map((c) => Object.assign(baseDesign('Cabinet'), c)); proj.hist = []; proj.stack = d.stack !== false; if (d.mic && typeof d.mic === 'object') proj.mic = Object.assign({ auto: true, on: true, floor: true, wall: true, gap: 0, ceil: true, ceilH: 3657.6, sides: true, roomW: 4876.8, off: 0, z: 0 }, d.mic);
       proj.active = Math.max(0, Math.min(proj.cabs.length - 1, d.active || 0)); design = proj.cabs[proj.active]; undo.length = 0; redo.length = 0; showCab(); return;
     }
     if (!d || !Array.isArray(d.panels)) throw new Error('bad');
@@ -4419,19 +4419,19 @@
   /** per radiator: every path to the mic as [distance m, amplitude], worked out once per mic / room / geometry change */
   const imgCache = new WeakMap();
   function micImgs(geo) {
-    const mc = proj.mic, rm = room, key = JSON.stringify([mc.x, mc.y, rm]);
+    const mc = proj.mic, rm = room, mz = mc.z || 0, key = JSON.stringify([mc.x, mc.y, mz, rm]);
     const c0 = imgCache.get(geo); if (c0 && c0.key === key) return c0.list;
     const list = geo.map((g) => {
       if (!g) return null;
       const out = [];
-      if (!rm) { out.push([Math.max(0.05, Math.hypot(mc.x - g.x, mc.y - g.y) / 1000), 1]); return out; }
+      if (!rm) { out.push([Math.max(0.05, Math.hypot(mc.x - g.x, mc.y - g.y, mz) / 1000), 1]); return out; }
       const xs = [[g.x, 1]]; if (rm.wall) xs.push([2 * rm.xw - g.x, 1]);
       const ys = chain(g.y - rm.yf, rm.H, rm.floor ? 1 : null, rm.ceil ? SOFT_R : null, 8).map(([y, a]) => [rm.yf + y, a]);
       const a0 = -rm.off - rm.Wr / 2;   // left side wall; the source and the mic are on the middle plane (z = 0)
       const zs = rm.sides ? chain(-a0, rm.Wr, SOFT_R, SOFT_R, 6).map(([z, a]) => [a0 + z, a]) : [[0, 1]];
       for (const [x, ax] of xs) for (const [y, ay] of ys) for (const [z, az] of zs) {
         const a = ax * ay * az; if (a < 0.02) continue;   // paths that have lost 98 % don't matter
-        out.push([Math.max(0.05, Math.sqrt((mc.x - x) ** 2 + (mc.y - y) ** 2 + z * z) / 1000), a]);
+        out.push([Math.max(0.05, Math.sqrt((mc.x - x) ** 2 + (mc.y - y) ** 2 + (z - mz) ** 2) / 1000), a]);
       }
       return out;
     });
@@ -4440,7 +4440,7 @@
   /** pressure at the mic from one solve of a cabinet: every radiator over every path, 1/r and r/c delay each */
   function micP(s, geo, f) {
     const mc = proj.mic, w = 2 * Math.PI * f, c = HC.AIR.c;
-    const r0 = Math.hypot(mc.x - mc.ax, mc.y - mc.ay) / 1000;   // time zero: sound leaving the anchor
+    const r0 = Math.hypot(mc.x - mc.ax, mc.y - mc.ay, mc.z || 0) / 1000;   // time zero: sound leaving the anchor
     const k = room ? geo.free : 1, imgs = micImgs(geo);
     let pr = 0, pi = 0;
     s.rad.forEach((r, i) => {
@@ -4454,34 +4454,37 @@
     return { r: pr, i: pi };
   }
   let curGeo = null;   // radiator positions of the cabinet on screen, for the transient solve
-  let micMoved = 0;
+  let micMoved = 0, roomHold = false;   // roomHold: a room slider is being dragged
+  document.addEventListener('pointerup', () => { if (roomHold) { roomHold = false; refreshLegend(); } });
   function micLive() { draw(); if (micMoved) return; micMoved = requestAnimationFrame(() => { micMoved = 0; simulate(); draw(); }); }
   function micBarHtml() {
-    const mc = proj.mic || {}, on = micOn(), dist = on ? Math.hypot(mc.x - mc.ax, mc.y - mc.ay) / 1000 : 0;
+    const mc = proj.mic || {}, on = micOn(), dist = on ? Math.hypot(mc.x - mc.ax, mc.y - mc.ay, mc.z || 0) / 1000 : 0;
     return `<div class="tunebar"><span class="tunettl">Mic</span>
       <label class="row" title="On: SPL is what one microphone hears, every mouth, port and open cone at its real distance and arrival time (shared by all cabinets). Off: Hornresp's 1 m power response, everything summed at one point."><input type="checkbox" id="micOn" ${on || mc.on !== false ? 'checked' : ''}> SPL at the mic</label>
-      ${on ? `<span class="note">${mc.auto ? `1 m out from <b>${esc(mc.cab || 'the sub')}</b>'s ${mc.what || 'port'} (follows it)` : `moved by hand · <b>${dist.toFixed(2)} m</b> from the reference point`}. Drag the orange mic in the drawing to move it.</span>
-      ${mc.auto ? '' : '<button id="micReset" title="Put it back 1 m out from the sub\'s front port, and keep it there as you edit">Back to 1 m from the sub</button>'}
+      ${on ? `<span class="note">${mc.auto && !mc.z ? `1 m out from <b>${esc(mc.cab || 'the sub')}</b>'s ${mc.what || 'port'} (follows it)` : `<b>${dist.toFixed(2)} m</b> from ${mc.auto ? `${esc(mc.cab || 'the sub')}'s ${mc.what || 'port'}` : 'the reference point'}`}. Drag the orange mic in the drawing to move it.</span>
+      ${mc.auto && !mc.z ? '' : '<button id="micReset" title="Put it back 1 m out from the sub\'s front port, and keep it there as you edit">Back to 1 m from the sub</button>'}
       <label class="row" title="A rigid floor under the lowest cabinet: every source gets a mirror image below it"><input type="checkbox" id="micFloor" ${mc.floor ? 'checked' : ''}> Floor</label>
       <label class="row" title="A rigid wall behind the cabinets (the side away from the mic), at this gap from the back of the furthest-back cabinet"><input type="checkbox" id="micWall" ${mc.wall ? 'checked' : ''}> Back wall, <input type="text" id="micGap" class="num" style="width:4.5em" value="${toU(room && room.wall ? room.gap : mc.gap || 0)}" ${mc.wall ? '' : 'disabled'}> ${USUF[unit()].trim()} behind ${esc(room && room.bottom ? room.bottom : 'the bottom cabinet')}</label>
       ${room && room.wall && room.held ? '<span class="note warn">A cabinet above sticks out further back, so the wall can\'t come closer.</span>' : ''}
       <label class="row" title="A ceiling this high above the floor, reflecting 85 % per bounce (drywall at bass). With the floor it makes a chain of reflections; the floor-to-ceiling mode is at 172 / height in m (Hz)."><input type="checkbox" id="micCeil" ${mc.ceil ? 'checked' : ''}> Ceiling <input type="text" id="micCeilH" class="num" style="width:4.5em" value="${toU(mc.ceilH || 3657.6)}" ${mc.ceil ? '' : 'disabled'}> ${USUF[unit()].trim()} up</label>
       ${mc.wall || mc.ceil ? '<span class="note">Drag the wall or ceiling in the drawing to move it.</span>' : ''}
+      <div class="roomsl">${(() => { const lo = room && room.sides ? -room.off - room.Wr / 2 + 50 : -5000, hi = room && room.sides ? -room.off + room.Wr / 2 - 50 : 5000, z = Math.max(lo, Math.min(hi, mc.z || 0)); return sliderRow('micZ', 'Mic off centre', z, Math.ceil(lo), Math.floor(hi), snapMode().step); })()}<div class="note">Sideways from the speakers' middle: + toward the right-hand wall as you face the speakers from the mic.</div></div>
       <label class="row" title="The room's two side walls, across the cabinets (into the screen), reflecting 85 % per bounce"><input type="checkbox" id="micSides" ${mc.sides ? 'checked' : ''}> Side walls</label>
       ${mc.sides && room ? `<div class="roomsl">${sliderRow('micRW', 'Room width', room.Wr, Math.ceil(room.cabW + 50), 15000, snapMode().step)}${sliderRow('micOff', 'Speakers off centre', room.off, -Math.floor(room.offMax), Math.floor(room.offMax), snapMode().step)}<div class="note">Off centre: + toward the right-hand wall as you face the speakers from the mic. ${Math.abs(room.off) < 1 ? 'Centred' : `${fmtL(room.Wr / 2 - room.off)} to the right wall, ${fmtL(room.Wr / 2 + room.off)} to the left`}.</div></div>` : ''}
       ${(() => { const want = mc.floor && mc.wall ? 2 : mc.floor || mc.wall ? 1 : 0.5, sp = design.space || 1; return sp !== want ? `<span class="note warn" title="Design → Radiation space sets how the room loads the driver (its radiation impedance); the mic adds the reflections themselves.">Radiation space is ${({ 0.5: '4π', 1: '2π', 2: '1π', 4: '½π' })[sp] || sp}: ${({ 0.5: '4π free space', 1: '2π on the floor', 2: '1π floor + wall' })[want]} matches this room's loading.</span>` : ''; })()}` : ''}</div>`;
   }
   function bindMicBar() {
     if ($('micOn')) $('micOn').onchange = (e) => { proj.mic.on = e.target.checked; if (proj.mic.on && !isFinite(proj.mic.x)) proj.mic.auto = true; simulate(); saveProject(); draw(); };
-    if ($('micReset')) $('micReset').onclick = () => { proj.mic.auto = true; simulate(); saveProject(); draw(); };
+    if ($('micReset')) $('micReset').onclick = () => { proj.mic.auto = true; proj.mic.z = 0; simulate(); saveProject(); draw(); };
     if ($('micFloor')) $('micFloor').onchange = (e) => { proj.mic.floor = e.target.checked; simulate(); saveProject(); draw(); };
     if ($('micWall')) $('micWall').onchange = (e) => { proj.mic.wall = e.target.checked; simulate(); saveProject(); draw(); };
     if ($('micSides')) $('micSides').onchange = (e) => { proj.mic.sides = e.target.checked; simulate(); saveProject(); draw(); };
-    for (const [id, key] of [['micRW', 'roomW'], ['micOff', 'off']]) {   // room sliders: re-solve the mic only (no cabinet edit, no undo step)
+    for (const [id, key] of [['micRW', 'roomW'], ['micOff', 'off'], ['micZ', 'z']]) {   // room sliders: re-solve the mic only (no cabinet edit, no undo step)
       const r = $(id), t = $(id + '_t'); if (!r) continue;
       const setv = (v) => { proj.mic[key] = v; roomUpdate(); if (key === 'roomW' && $('micOff')) { $('micOff').min = -Math.floor(room.offMax); $('micOff').max = Math.floor(room.offMax); } };
+      r.onpointerdown = () => { roomHold = true; };
       r.oninput = () => { setv(+r.value); if (t) t.value = toU(+r.value); micLive(); };
-      r.onchange = () => { simulate(); saveProject(); };
+      r.onchange = () => { roomHold = false; simulate(); saveProject(); };
       if (t) t.onchange = () => { const v = parseL(t.value); if (isFinite(v)) setv(v); simulate(); saveProject(); draw(); };
     }
     if ($('micCeil')) $('micCeil').onchange = (e) => { proj.mic.ceil = e.target.checked; simulate(); saveProject(); draw(); };
@@ -4610,7 +4613,7 @@
   if (!design) design = makePreset(DEF ? 'default' : 'th');
   try {   // the other cabinets of the project (the one on screen is shl.design)
     const pj = JSON.parse(LS.get('shl.project') || 'null');
-    if (pj && pj.mic && typeof pj.mic === 'object') proj.mic = Object.assign({ auto: true, on: true, floor: true, wall: true, gap: 0, ceil: true, ceilH: 3657.6, sides: true, roomW: 4876.8, off: 0 }, pj.mic);
+    if (pj && pj.mic && typeof pj.mic === 'object') proj.mic = Object.assign({ auto: true, on: true, floor: true, wall: true, gap: 0, ceil: true, ceilH: 3657.6, sides: true, roomW: 4876.8, off: 0, z: 0 }, pj.mic);
     if (pj && Array.isArray(pj.cabs) && pj.cabs.length > 1 && pj.cabs[pj.active] === null) { proj.cabs = pj.cabs.map((d, i) => (i === pj.active ? design : Object.assign(baseDesign('Cabinet'), d))); proj.active = pj.active; proj.stack = pj.stack !== false; }
   } catch (e) { /* one cabinet */ }
   if (!proj.cabs.length) proj.cabs = [design];
