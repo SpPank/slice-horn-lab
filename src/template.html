@@ -132,6 +132,21 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .wbar:empty { display: none; }
 .wbar .sl { grid-template-columns: max-content minmax(60px, 1fr) 5.2em 1.6em; }
 .wbar .sl label { color: var(--ink); font-weight: 600; white-space: nowrap; }
+.posbar .possec { flex-basis: 100%; display: flex; flex-direction: column; gap: 4px; }
+.posbar .possec + .possec { border-top: 1px dashed var(--line); padding-top: 6px; }
+.posbar .poshead { font: 600 11px var(--font-data, inherit); color: var(--muted); }
+.posbar .copyrow { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; font-size: 12px; }
+.posbar .copyrow > span:first-child { font-weight: 600; }
+.posbar .copyrow .num, .posbar .posrow .num { padding: 2px 4px; font-size: 12px; }
+.posbar .copyrow .u, .posbar .posrow .u { font: 11px var(--font-data); color: var(--muted); }
+.posbar .roomsl .sl { grid-template-columns: 7em minmax(80px, 1fr) 5.2em 1.6em; }
+.posbar .posrow { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; font-size: 12px; }
+.posbar .posrow.off { opacity: .55; }
+.posbar button.pan { border-color: #e0a85a; color: #e0a85a; padding: 2px 8px; }
+.posbar button.pan.shelf { border-color: #b08050; color: #c09060; }
+.cabtabs button.pan.on { background: #e0a85a; color: #1b1b1b; }
+.cabtabs button.pan.shelf.on { background: #b08050; color: #1b1b1b; }
+.posbar .wnote { font-size: 11px; color: var(--muted); }
 .wbar .copyrow { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin-bottom: 6px; font-size: 12px; color: var(--ink); }
 .wbar .copyrow > span:first-child { font-weight: 600; }
 .wbar .copyrow .num { padding: 2px 4px; font-size: 12px; }

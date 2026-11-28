@@ -137,6 +137,21 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .wbar:empty { display: none; }
 .wbar .sl { grid-template-columns: max-content minmax(60px, 1fr) 5.2em 1.6em; }
 .wbar .sl label { color: var(--ink); font-weight: 600; white-space: nowrap; }
+.posbar .possec { flex-basis: 100%; display: flex; flex-direction: column; gap: 4px; }
+.posbar .possec + .possec { border-top: 1px dashed var(--line); padding-top: 6px; }
+.posbar .poshead { font: 600 11px var(--font-data, inherit); color: var(--muted); }
+.posbar .copyrow { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; font-size: 12px; }
+.posbar .copyrow > span:first-child { font-weight: 600; }
+.posbar .copyrow .num, .posbar .posrow .num { padding: 2px 4px; font-size: 12px; }
+.posbar .copyrow .u, .posbar .posrow .u { font: 11px var(--font-data); color: var(--muted); }
+.posbar .roomsl .sl { grid-template-columns: 7em minmax(80px, 1fr) 5.2em 1.6em; }
+.posbar .posrow { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; font-size: 12px; }
+.posbar .posrow.off { opacity: .55; }
+.posbar button.pan { border-color: #e0a85a; color: #e0a85a; padding: 2px 8px; }
+.posbar button.pan.shelf { border-color: #b08050; color: #c09060; }
+.cabtabs button.pan.on { background: #e0a85a; color: #1b1b1b; }
+.cabtabs button.pan.shelf.on { background: #b08050; color: #1b1b1b; }
+.posbar .wnote { font-size: 11px; color: var(--muted); }
 .wbar .copyrow { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin-bottom: 6px; font-size: 12px; color: var(--ink); }
 .wbar .copyrow > span:first-child { font-weight: 600; }
 .wbar .copyrow .num { padding: 2px 4px; font-size: 12px; }
@@ -5198,6 +5213,7 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
       if (mic && dsp) { const bp = UI.bars || {}; lower.push(`<div class="barpair ${bp.dir === 'row' ? 'beside' : ''}">${(bp.first === 'dsp' ? [dsp, mic] : [mic, dsp]).join('')}</div>`); }
       else { if (mic) lower.push(mic); if (dsp) lower.push(dsp); }
     }
+    lower.push(posBarHtml());
     if (R && tab === 'vel' && R.ports.some(Boolean)) {
       const seen = new Set(), rows = [];
       R.ports.forEach((p) => {
@@ -5222,7 +5238,8 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
         <span id="tuneStatus" class="note">${T && R ? `Target miss now ${targetError(R.f, R.splRaw).toFixed(2)} dB RMS` : ''}</span></div>`);
     }
     el.innerHTML = parts.join('');
-    if (!roomHold) { $('legend2').innerHTML = lower.join(''); $('legend2').hidden = !lower.length; }   // a room slider in the hand: leave the bar as it is
+    const shown = panSel() ? [panelPropsHtml(), posBarHtml()] : lower;
+    if (!roomHold) { $('legend2').innerHTML = shown.join(''); $('legend2').hidden = !shown.length; }   // a room slider in the hand: leave the bar as it is
     if ($('tgCur')) $('tgCur').onclick = () => { commit(); targetFromCurrent(); drawChart(); refreshLegend(); };
     if ($('tgFlat')) $('tgFlat').onclick = () => { commit(); targetFlat(); drawChart(); refreshLegend(); };
     if ($('tgClear')) $('tgClear').onclick = () => { commit(); design.target = null; drawChart(); refreshLegend(); };
@@ -5231,6 +5248,8 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
     if ($('tgRun')) $('tgRun').onclick = () => autoTune();
     if ($('tgStop')) $('tgStop').onclick = () => { if (tuneJob) tuneJob.stop = true; };
     bindMicBar();
+    bindPosBar();
+    bindPanelProps();
     document.querySelectorAll('#legend2 select[data-edge]').forEach((s) => { s.onchange = () => {
       const p = design.paths.find((q) => q.id === +s.dataset.edge); if (!p) return;
       commit(); p.edge = s.value; changed();
@@ -5373,7 +5392,7 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
   }
   function bindCopyRow() {
     if ($('cabCopies')) $('cabCopies').onchange = (e) => { const v = Math.round(parseFloat(e.target.value)); if (!(v >= 1)) { e.target.value = copiesOf(design); return; } commit(); design.copies = Math.min(16, v); changed(); };
-    document.querySelectorAll('#widthBar [data-pan]').forEach((el) => { el.onchange = () => {   // each copy's own pan
+    document.querySelectorAll('#legend2 [data-pan]').forEach((el) => { el.onchange = () => {   // each copy's own pan
       const v = parseFloat(el.value), k = +el.dataset.pan; if (!isFinite(v) || Math.abs(v) > 180) { el.value = panOf(design, k); return; }
       commit(); const n = copiesOf(design); design.pans = Array.from({ length: n }, (_, j) => panOf(design, j)); design.pans[k] = +v.toFixed(2); delete design.turn; changed();
     }; });
@@ -5385,10 +5404,108 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
     const el = $('widthBar'); if (!el) return;
     const wr = widthRange();
     el.title = 'Inside width of the cabinet: how far the side view extends into the screen. Every air-path area (throat, mouth, ports) and every chamber volume is the side-view size × this width. The driver sets the limits: its frame + 1" up to 2 × its frame. A new design starts at frame + 3".';
-    el.innerHTML = copyRowHtml() + sliderRow('dsWs', cabName() ? `<span class="cabtag">${esc(cabName())}</span> width` : 'Cabinet width', design.W, wr.min, wr.max, snapMode().step) + '<div class="wnote" id="wNote"></div>';
+    el.hidden = true; el.innerHTML = ''; return;   // the width lives in the Position tab now
+    el.innerHTML = sliderRow('dsWs', cabName() ? `<span class="cabtag">${esc(cabName())}</span> width` : 'Cabinet width', design.W, wr.min, wr.max, snapMode().step) + '<div class="wnote" id="wNote"></div>';
     bindSlider('dsWs', (v) => { ghostSnap(); const r = widthRange(); design.W = Math.min(r.max, Math.max(r.min, v)); }, false, el);
-    bindCopyRow();
     widthNote();
+  }
+  /** the Position tab: for the cabinet on screen, its copies, tilt, pan, off centre and width; for a selected panel,
+   *  its surface, spot, width and copies */
+  function posBarHtml() {
+    const U = USUF[unit()].trim(), q = panSel(), cap = (t) => t[0].toUpperCase() + t.slice(1);
+    if (q) {
+      const S = SURF[q.surf] || SURF.back, sh = q.kind === 'shelf', n = Math.max(1, Math.round(q.copies || 1));
+      const f = (k, v, w = 4.6, len = true) => `<input class="num" type="text" inputmode="decimal" ${len ? 'data-len="1"' : ''} data-pp="${k}" value="${v}" style="width:${w}em">`;
+      return `<div class="tunebar posbar" data-bar="pos"><span class="tunettl">Position</span>
+        <div class="possec"><div class="poshead">${esc(q.name || (sh ? 'Shelf' : 'Panel'))}</div>
+        <div class="posrow"><span>Goes on</span><select data-pp="surf" aria-label="Surface">${Object.entries(SURF).filter(([k]) => !sh || /^(back|left|right)$/.test(k)).map(([k, v]) => `<option value="${k}" ${k === q.surf ? 'selected' : ''}>${v[0]}</option>`).join('')}</select>
+          <span>${cap(S[1])}</span>${f('u', toU(q.u))}<span class="u">${U}</span>
+          ${sh ? '<span class="note">standing on the floor</span>' : `<span>${S[2]}</span>${f('v', toU(q.v))}<span class="u">${U}</span>`}</div>
+        <div class="posrow"><span>Width</span>${f('w', toU(q.w))}<span class="u">${U}</span>
+          <span>Copies</span>${f('copies', n, 3.2, false)}<span>side by side, gap</span>${f('copyGap', toU(q.copyGap || 0))}<span class="u">${U}</span>
+          ${n > 1 ? `<span class="note">copies go ${q.surf === 'left' || q.surf === 'right' ? 'out from the back wall' : 'toward the right-hand wall'}</span>` : ''}</div></div></div>`;
+    }
+    const Wr = room ? room.Wr : (proj.mic && proj.mic.roomW) || 4876.8, [lo, hi] = cabZRange(design, Wr), wr = widthRange();
+    return `<div class="tunebar posbar" data-bar="pos"><span class="tunettl">Position</span>
+      <div class="possec"><div class="poshead">${cabName() ? `<span class="cabtag">${esc(cabName())}</span>` : 'This cabinet'}</div>${copyRowHtml()}
+      <div class="roomsl">${sliderRow('posOff', 'Off centre', cabZ(design), Math.ceil(lo), Math.floor(hi), snapMode().step)}</div><div class="note" id="posNote"></div>
+      <div class="roomsl" title="Inside width of the cabinet: how far the side view extends into the screen. Every air-path area and chamber volume is the side-view size × this width.">${sliderRow('dsWs', 'Width', design.W, wr.min, wr.max, snapMode().step)}</div><div class="note wnote" id="wNote"></div></div></div>`;
+  }
+  function bindPosBar() {
+    const q = panSel();
+    if (q) {
+      document.querySelectorAll('#legend2 [data-pp]').forEach((el) => { el.onchange = () => {
+        const k = el.dataset.pp;
+        if (k === 'surf') { q.surf = el.value; Object.assign(q, panelSpot(q.surf, q.w, q.h, q.kind === 'shelf')); if (q.kind === 'shelf') q.v = q.h / 2; }
+        else if (k === 'copies') { const v = Math.round(parseFloat(el.value)); if (!(v >= 1 && v <= 24)) { el.value = q.copies || 1; return; } q.copies = v; }
+        else {
+          const v = parseL(el.value); if (!isFinite(v)) { el.value = toU(q[k] || 0); return; }
+          if (k === 'w' && (q.kind === 'shelf' ? v < SHELF.w[0] * 25.4 - 0.5 || v > SHELF.w[1] * 25.4 + 0.5 : !(v > 0))) { flash(q.kind === 'shelf' ? `Shelf width: ${SHELF.w[0]}–${SHELF.w[1]}".` : 'Width needs a size above zero.'); el.value = toU(q.w); return; }
+          if (k === 'copyGap' && v < 0) { el.value = toU(q.copyGap || 0); return; }
+          q[k] = v;
+        }
+        panelsChanged(); refreshLegend();
+      }; });
+      return;
+    }
+    bindCopyRow(); bindPosOff();
+    const ws = $('dsWs'); if (ws) ws.addEventListener('pointerdown', () => { roomHold = true; });   // keep the slider in the hand while the graph re-solves
+    bindSlider('dsWs', (v) => { ghostSnap(); const r = widthRange(); design.W = Math.min(r.max, Math.max(r.min, v)); }, false, $('legend2'));
+    widthNote();
+  }
+  /** a selected panel's own properties (no DSP: a panel has no driver) */
+  function panelPropsHtml() {
+    const q = panSel(), sh = q.kind === 'shelf', U = USUF[unit()].trim(), dU = imperial() ? 'lb/ft³' : 'kg/m³', dv = (kg) => +(imperial() ? kg / LBFT3 : kg).toFixed(imperial() ? 2 : 1);
+    const f = (k, v, len = true) => `<input class="num" type="text" inputmode="decimal" ${len ? 'data-len="1"' : ''} data-pq="${k}" value="${v}" style="width:5em">`;
+    return `<div class="tunebar posbar panprops" data-bar="panel"><span class="tunettl">${sh ? 'Shelf' : 'Panel'}</span>
+      <div class="possec"><div class="posrow">
+        <span>Name</span><input type="text" data-pq="name" value="${esc(q.name || '')}" style="width:9em">
+        <span>Type</span><select data-pq="kind"><option value="fiber" ${sh ? '' : 'selected'}>Fiberglass panel (absorber)</option><option value="shelf" ${sh ? 'selected' : ''}>Bookshelf / record shelf (diffuser + absorber)</option></select>
+        <button data-pq="del">Remove</button></div>
+      <div class="posrow"><span>Height</span>${f('h', toU(q.h))}<span class="u">${U}</span>
+        <span>${sh ? 'Depth' : 'Thickness'}</span>${f('d', toU(q.d))}<span class="u">${U}</span>
+        ${sh ? `<span>Fullness</span>${f('full', Math.round((q.full != null ? q.full : 0.9) * 100), false)}<span class="u">%</span>` : `<span>Density</span>${f('dens', dv(q.dens || 48), false)}<span class="u">${dU}</span>`}</div>
+      <div class="note">${sh ? `A shelf of books or records on the floor against a wall: it scatters what reaches it and soaks up a modest part (about 30–40 % full). Height ${SHELF.h[0]}–${SHELF.h[1]}", depth ${SHELF.d[0]}–${SHELF.d[1]}".` : 'Fiberglass flat on a surface: it soaks the first reflection that lands on it, and the sound that passes through it.'}${room ? '' : ' Turn on the room surfaces in the Mic bar for it to count.'}</div></div></div>`;
+  }
+  function bindPanelProps() {
+    const q = panSel(); if (!q) return;
+    document.querySelectorAll('#legend2 [data-pq]').forEach((el) => {
+      const k = el.dataset.pq;
+      if (k === 'del') { el.onclick = () => { const i = activePan; if (!confirm(`Remove “${q.name || 'this panel'}”?`)) return; proj.mic.panels.splice(i, 1); activePan = null; panelsChanged(); refreshLegend(); }; return; }
+      el.onchange = () => {
+        const inR = (x, [a, b]) => x >= a * 25.4 - 0.5 && x <= b * 25.4 + 0.5;
+        if (k === 'name') q.name = el.value.trim() || undefined;
+        else if (k === 'kind') {
+          if (el.value === 'shelf') { Object.assign(q, { kind: 'shelf', w: SHELF.w[2] * 25.4, h: SHELF.h[2] * 25.4, d: SHELF.d[2] * 25.4, full: 0.9 }); if (!/^(back|left|right)$/.test(q.surf)) q.surf = 'back'; Object.assign(q, panelSpot(q.surf, q.w, q.h, true)); q.v = q.h / 2; delete q.dens; }
+          else { Object.assign(q, { w: 609.6, h: 1219.2, d: 101.6, dens: 48 }); delete q.kind; delete q.full; Object.assign(q, panelSpot(q.surf, q.w, q.h)); }
+          if (/^(Panel|Shelf) \d+$/.test(q.name || '')) q.name = (q.kind === 'shelf' ? 'Shelf ' : 'Panel ') + q.name.split(' ')[1];
+        } else if (k === 'full') { const v = parseFloat(el.value); if (!(v >= 0 && v <= 100)) { flash('Fullness: 0 to 100 %.'); return refreshLegend(); } q.full = v / 100; }
+        else if (k === 'dens') { let v = parseFloat(el.value); if (imperial()) v *= LBFT3; if (!(v >= 2 && v <= 300)) { flash(imperial() ? 'Density: between 0.12 and 18.7 lb/ft³.' : 'Density: between 2 and 300 kg/m³.'); return refreshLegend(); } q.dens = +v.toFixed(2); }
+        else {
+          const v = parseL(el.value);
+          const ok = q.kind === 'shelf' ? (k === 'h' ? inR(v, SHELF.h) : inR(v, SHELF.d)) : v > 0;
+          if (!ok) { flash(q.kind === 'shelf' ? `Shelf: height ${SHELF.h[0]}–${SHELF.h[1]}", depth ${SHELF.d[0]}–${SHELF.d[1]}".` : 'Sizes need to be above zero.'); return refreshLegend(); }
+          q[k] = v; if (q.kind === 'shelf' && k === 'h') q.v = v / 2;
+        }
+        panelsChanged(); refreshLegend();
+      };
+    });
+  }
+  /** off centre: this cabinet's own spot across the room. Re-solves the mic only (no undo step), like the room sliders */
+  function bindPosOff() {
+    const r = $('posOff'), t = $('posOff_t'); if (!r) return;
+    const setv = (v) => { design.off = v; roomUpdate(); posNote(); };
+    const keep = () => { LS.set('shl.design', JSON.stringify(design)); saveProject(); };
+    r.onpointerdown = () => { roomHold = true; };
+    r.oninput = () => { setv(+r.value); if (t) t.value = toU(+r.value); micLive(); };
+    r.onchange = () => { roomHold = false; simulate(); keep(); };
+    if (t) t.onchange = () => { const v = parseL(t.value); if (isFinite(v)) { setv(v); r.value = v; } simulate(); keep(); draw(); };
+    posNote();
+  }
+  function posNote() {
+    const el = $('posNote'); if (!el) return;
+    const z = cabZ(design), sides = room && room.sides;
+    el.innerHTML = `Across the room, from its centre line (each cabinet has its own): + toward the right-hand wall as you face the speakers from the mic. ${Math.abs(z) < 1 ? 'Centred' : sides ? `${fmtL(room.Wr / 2 - z)} to the right wall, ${fmtL(room.Wr / 2 + z)} to the left` : `${fmtL(Math.abs(z))} ${z > 0 ? 'right' : 'left'} of centre`}.`;
   }
   /** the line under the width slider: what the width is doing to the air path, and how far the response has moved */
   function widthNote() {
@@ -6808,19 +6925,19 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
   function renderCabTabs() {
     const el = $('cabTabs'); if (!el) return;
     proj.cabs[proj.active] = design;
-    el.innerHTML = proj.cabs.map((d, i) => `<button class="cab ${i === proj.active ? 'on' : ''}" role="tab" aria-selected="${i === proj.active}" data-i="${i}" title="${i === proj.active ? 'Double-click to rename' : 'Switch to this cabinet'}">${esc(d.name || 'Cabinet ' + (i + 1))}</button><button class="eye ${d.hidden ? 'off' : ''}" data-eye="${i}" title="${d.hidden ? 'Hidden: not heard and not drawn. Click to show it again' : 'Hide this cabinet: leave it out of the sound and the picture'}" aria-label="${d.hidden ? 'Show' : 'Hide'} ${esc(d.name || 'cabinet')}" aria-pressed="${!!d.hidden}"><svg viewBox="0 0 24 24" width="14" height="14"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="3" fill="currentColor"/>${d.hidden ? '<path d="M3 3l18 18" stroke="currentColor" stroke-width="2.4"/>' : ''}</svg></button>${proj.cabs.length > 1 ? `<button class="x" data-x="${i}" title="Remove this cabinet from the project" aria-label="Remove ${esc(d.name || 'cabinet')}">×</button>` : ''}`).join('') +
+    el.innerHTML = proj.cabs.map((d, i) => `<button class="cab ${i === proj.active && !panSel() ? 'on' : ''}" role="tab" aria-selected="${i === proj.active}" data-i="${i}" title="${i === proj.active ? 'Double-click to rename' : 'Switch to this cabinet'}">${esc(d.name || 'Cabinet ' + (i + 1))}</button><button class="eye ${d.hidden ? 'off' : ''}" data-eye="${i}" title="${d.hidden ? 'Hidden: not heard and not drawn. Click to show it again' : 'Hide this cabinet: leave it out of the sound and the picture'}" aria-label="${d.hidden ? 'Show' : 'Hide'} ${esc(d.name || 'cabinet')}" aria-pressed="${!!d.hidden}"><svg viewBox="0 0 24 24" width="14" height="14"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="3" fill="currentColor"/>${d.hidden ? '<path d="M3 3l18 18" stroke="currentColor" stroke-width="2.4"/>' : ''}</svg></button>${proj.cabs.length > 1 ? `<button class="x" data-x="${i}" title="Remove this cabinet from the project" aria-label="Remove ${esc(d.name || 'cabinet')}">×</button>` : ''}`).join('') +
       `<button id="cabAdd" title="Add a cabinet to this project">+ Cabinet</button>` +
-      ((proj.mic && proj.mic.panels) || []).map((q, i) => `<button class="pan ${q.kind === 'shelf' ? 'shelf' : ''}" data-pe="${i}" title="Edit this ${q.kind === 'shelf' ? 'shelf' : 'acoustic panel'}">${esc(q.name || (q.kind === 'shelf' ? 'Shelf ' : 'Panel ') + (i + 1))}</button><button class="eye ${q.hidden ? 'off' : ''}" data-peye="${i}" title="${q.hidden ? 'Hidden: not heard and not drawn. Click to show it again' : 'Hide this panel'}" aria-label="${q.hidden ? 'Show' : 'Hide'} ${esc(q.name || 'panel')}" aria-pressed="${!!q.hidden}"><svg viewBox="0 0 24 24" width="14" height="14"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="3" fill="currentColor"/>${q.hidden ? '<path d="M3 3l18 18" stroke="currentColor" stroke-width="2.4"/>' : ''}</svg></button><button class="x" data-px="${i}" title="Remove this panel" aria-label="Remove ${esc(q.name || 'panel')}">×</button>`).join('') +
+      ((proj.mic && proj.mic.panels) || []).map((q, i) => `<button class="pan ${q.kind === 'shelf' ? 'shelf' : ''} ${i === activePan ? 'on' : ''}" data-pe="${i}" title="Select this ${q.kind === 'shelf' ? 'shelf' : 'acoustic panel'}: its properties and position show under the graph">${esc(q.name || (q.kind === 'shelf' ? 'Shelf ' : 'Panel ') + (i + 1))}</button><button class="eye ${q.hidden ? 'off' : ''}" data-peye="${i}" title="${q.hidden ? 'Hidden: not heard and not drawn. Click to show it again' : 'Hide this panel'}" aria-label="${q.hidden ? 'Show' : 'Hide'} ${esc(q.name || 'panel')}" aria-pressed="${!!q.hidden}"><svg viewBox="0 0 24 24" width="14" height="14"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="3" fill="currentColor"/>${q.hidden ? '<path d="M3 3l18 18" stroke="currentColor" stroke-width="2.4"/>' : ''}</svg></button><button class="x" data-px="${i}" title="Remove this panel" aria-label="Remove ${esc(q.name || 'panel')}">×</button>`).join('') +
       `<button id="panAdd" title="Add an acoustic panel on a wall, the floor or the ceiling">+ Panel</button><span class="grow"></span>` +
       (proj.cabs.length > 1 ? `<label title="Draw every cabinet and their sum on the SPL graph"><input type="checkbox" id="cabStack" ${proj.stack ? 'checked' : ''}> Show the stack on SPL</label>` : '');
-    el.querySelectorAll('[data-i]').forEach((b) => { b.onclick = () => switchCab(+b.dataset.i); b.ondblclick = () => { if (+b.dataset.i !== proj.active) return; const n = prompt('Cabinet name', design.name || ''); if (n != null && n.trim()) { commit(); design.name = n.trim(); changed(); } }; });
+    el.querySelectorAll('[data-i]').forEach((b) => { b.onclick = () => { if (panSel()) { activePan = null; renderCabTabs(); refreshLegend(); } switchCab(+b.dataset.i); }; b.ondblclick = () => { if (+b.dataset.i !== proj.active) return; const n = prompt('Cabinet name', design.name || ''); if (n != null && n.trim()) { commit(); design.name = n.trim(); changed(); } }; });
     el.querySelectorAll('[data-x]').forEach((b) => b.onclick = () => delCab(+b.dataset.x));
     el.querySelectorAll('[data-eye]').forEach((b) => b.onclick = () => { const i = +b.dataset.eye, d = i === proj.active ? design : proj.cabs[i]; if (!d) return; d.hidden = !d.hidden || undefined; if (i !== proj.active) proj.cabs[i] = d; changed(); });
     $('cabAdd').onclick = addCab;
     $('panAdd').onclick = () => panelDialog(-1);
-    el.querySelectorAll('[data-pe]').forEach((b) => b.onclick = () => panelDialog(+b.dataset.pe));
+    el.querySelectorAll('[data-pe]').forEach((b) => b.onclick = () => selectPanel(+b.dataset.pe));
     el.querySelectorAll('[data-peye]').forEach((b) => b.onclick = () => { const q = proj.mic.panels[+b.dataset.peye]; if (!q) return; q.hidden = !q.hidden || undefined; panelsChanged(); });
-    el.querySelectorAll('[data-px]').forEach((b) => b.onclick = () => { const i = +b.dataset.px, q = proj.mic.panels[i]; if (!q || !confirm(`Remove “${q.name || 'Panel ' + (i + 1)}”?`)) return; proj.mic.panels.splice(i, 1); panelsChanged(); });
+    el.querySelectorAll('[data-px]').forEach((b) => b.onclick = () => { const i = +b.dataset.px, q = proj.mic.panels[i]; if (!q || !confirm(`Remove “${q.name || 'Panel ' + (i + 1)}”?`)) return; proj.mic.panels.splice(i, 1); if (activePan === i) activePan = null; else if (activePan > i) activePan--; panelsChanged(); refreshLegend(); });
     if ($('cabStack')) $('cabStack').onchange = (e) => { proj.stack = e.target.checked; saveProject(); drawChart(); refreshLegend(); };
   }
   function showCab() { sel = []; if (cmd) endCmd(); refit3d(); fit(); changed(); setPickerText(); renderSnap(); renderViewSide(); }
@@ -6849,6 +6966,9 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
   // proj.mic.panels: [{name, surf, u, v, w, h, d, dens (kg/m3), gap, hidden}] -- see SURF for what u and v measure
   const LBFT3 = 16.0185;   // kg/m3 per lb/ft3
   const imperial = () => unit() === 'in';
+  let activePan = null;   // the acoustic panel selected (its chip), else null: the cabinet on screen
+  const panSel = () => (activePan != null && proj.mic && proj.mic.panels && proj.mic.panels[activePan]) || null;
+  function selectPanel(i) { activePan = i; renderCabTabs(); refreshLegend(); }
   function panelsChanged() { roomUpdate(); simulate(); saveProject(); draw(); renderCabTabs(); }
   /** a sensible spot on a surface for a w x h panel: where the mic's first reflections land, roughly */
   function panelSpot(sf, w, h, shelf) {
@@ -7080,7 +7200,7 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
     const cabW = Math.max(...list.map((d) => (copiesOf(d) - 1) * copyPitch(d) + (d.W || 500) + 2 * (d.t || 18))), Wr = Math.max(cabW + 50, mc.roomW || 4876.8);
     const mat = Object.assign({ floor: 'hardwood', ceil: 'sheetrock', wall: 'sheetrock', sides: 'sheetrock' }, mc.mat || {});
     const absorb = absorberPanels(list, { xw, side, yf: y0, yc: y0 + H, Wr: Math.max(cabW + 50, mc.roomW || 4876.8) });
-    const own = (mc.panels || []).filter((q) => !q.hidden).map((q) => ({ ...q })), PR = { xw, side, yf: y0, yc: y0 + H, Wr };
+    const own = (mc.panels || []).filter((q) => !q.hidden).flatMap((q) => Array.from({ length: Math.max(1, Math.round(q.copies || 1)) }, (_, k) => ({ ...q, u: q.u + k * (q.w + (q.copyGap || 0)) }))), PR = { xw, side, yf: y0, yc: y0 + H, Wr };
     own.forEach((q) => { absorb.blocks.push(panelBox(q, PR)); q.blk = absorb.blocks.length - 1; });
     room = { absorbers: absorb.info, blocks: absorb.blocks, panels: own.concat(absorb.panels), mat, sides: !!mc.sides, Wr, cabW, floor: !!mc.floor, wall: !!mc.wall, ceil: !!mc.ceil, H, yc: y0 + H, yf: y0, xw, side, x0, x1, back, held, bottom: bot && (bot.name || 'the bottom cabinet'), gap: side * (xw - back) };
   }
@@ -7295,7 +7415,7 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
       ${mc.wall || mc.ceil ? '<span class="note">Drag the wall or ceiling in the drawing to move it.</span>' : ''}
       <div class="roomsl">${(() => { const sz = cabZ(subCab()), lo = room && room.sides ? -sz - room.Wr / 2 + 50 : -5000, hi = room && room.sides ? -sz + room.Wr / 2 - 50 : 5000, z = Math.max(lo, Math.min(hi, mc.z || 0)); return sliderRow('micZ', 'Mic off centre', z, Math.ceil(lo), Math.floor(hi), snapMode().step); })()}<div class="note">Sideways from ${esc(subCab().name || 'the sub')}'s middle (the cabinet the mic is in front of): + toward the right-hand wall as you face the speakers from the mic.</div></div>
       <span class="surf"><label class="row" title="The room's two side walls, across the cabinets (into the screen); the menu sets what they're made of"><input type="checkbox" id="micSides" ${mc.sides ? 'checked' : ''}> Side walls</label><select class="matsel" data-mat="sides" title="What this surface is made of: sets how much it absorbs at each frequency">${Object.entries(MATERIALS).map(([k, M]) => `<option value="${k}" ${((mc.mat || {}).sides || 'sheetrock') === k ? 'selected' : ''} title="${M.tip}">${M.name}</option>`).join('')}</select></span>
-      ${mc.sides && room ? `<div class="roomsl">${sliderRow('micRW', 'Room width', room.Wr, Math.ceil(room.cabW + 50), 15000, snapMode().step)}${(() => { const [lo, hi] = cabZRange(design, room.Wr), z = cabZ(design); return sliderRow('micOff', `${cabName() ? `<span class="cabtag">${esc(cabName())}</span>` : 'Speakers'} off centre`, z, Math.ceil(lo), Math.floor(hi), snapMode().step) + `<div class="note">${cabName() ? `This cabinet's own spot across the room (each cabinet has its own)` : 'Off centre'}: + toward the right-hand wall as you face the speakers from the mic. ${Math.abs(z) < 1 ? 'Centred' : `${fmtL(room.Wr / 2 - z)} to the right wall, ${fmtL(room.Wr / 2 + z)} to the left`}.</div>`; })()}</div>` : ''}
+      ${mc.sides && room ? `<div class="roomsl">${sliderRow('micRW', 'Room width', room.Wr, Math.ceil(room.cabW + 50), 15000, snapMode().step)}</div>` : ''}
       ${(() => { const want = mc.floor && mc.wall ? 2 : mc.floor || mc.wall ? 1 : 0.5, sp = design.space || 1; return sp !== want ? `<span class="note warn" title="Design → Radiation space sets how the room loads the driver (its radiation impedance); the mic adds the reflections themselves.">Radiation space is ${({ 0.5: '4π', 1: '2π', 2: '1π', 4: '½π' })[sp] || sp}: ${({ 0.5: '4π free space', 1: '2π on the floor', 2: '1π floor + wall' })[want]} matches this room's loading.</span>` : ''; })()}` : ''}</div>`;
   }
   const SURF = { back: ['Back wall', 'across', 'up'], left: ['Left wall', 'from back wall', 'up'], right: ['Right wall', 'from back wall', 'up'], ceil: ['Ceiling', 'across', 'from back wall'], floor: ['Floor', 'across', 'from back wall'] };
@@ -7306,12 +7426,12 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
     if ($('micWall')) $('micWall').onchange = (e) => { proj.mic.wall = e.target.checked; simulate(); saveProject(); draw(); };
     document.querySelectorAll('#legend2 select.matsel').forEach((el) => { el.onchange = () => { proj.mic.mat = Object.assign({ floor: 'hardwood', ceil: 'sheetrock', wall: 'sheetrock', sides: 'sheetrock' }, proj.mic.mat || {}, { [el.dataset.mat]: el.value }); simulate(); saveProject(); draw(); }; });
     if ($('micSides')) $('micSides').onchange = (e) => { proj.mic.sides = e.target.checked; simulate(); saveProject(); draw(); };
-    for (const [id, key] of [['micRW', 'roomW'], ['micOff', 'off'], ['micZ', 'z']]) {   // room sliders: re-solve the mic only (no cabinet edit, no undo step)
+    for (const [id, key] of [['micRW', 'roomW'], ['micZ', 'z']]) {   // room sliders: re-solve the mic only (no cabinet edit, no undo step)
       const r = $(id), t = $(id + '_t'); if (!r) continue;
       const setv = (v) => {
         if (key === 'off') design.off = v; else proj.mic[key] = v;   // the off-centre slider belongs to the cabinet on screen
         roomUpdate();
-        if (key === 'roomW' && $('micOff')) { const [lo, hi] = cabZRange(design, room.Wr); $('micOff').min = Math.ceil(lo); $('micOff').max = Math.floor(hi); }
+        if (key === 'roomW' && $('posOff')) { const [lo, hi] = cabZRange(design, room.Wr); $('posOff').min = Math.ceil(lo); $('posOff').max = Math.floor(hi); posNote(); }
       };
       r.onpointerdown = () => { roomHold = true; };
       r.oninput = () => { setv(+r.value); if (t) t.value = toU(+r.value); micLive(); };
