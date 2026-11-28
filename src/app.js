@@ -24,8 +24,10 @@
   /** a cabinet's rotation: pivot = its box centre in the side view; tilt + raises the front (the side facing the mic),
    *  turn + swings the front toward the right-hand wall (as you face the speakers from the mic). th: in-plane angle
    *  (CCW in the side view), ph: angle in the plan (x, z) plane. */
-  function cabRot(d) {
-    const tilt = +((d && d.tilt) || 0), turn = +((d && d.turn) || 0); if (!tilt && !turn) return null;
+  /** a copy's pan (degrees): its own entry, else the old single turn */
+  function panOf(d, k) { const p = d && d.pans && d.pans[k]; return p != null && isFinite(p) ? +p : +((d && d.turn) || 0); }
+  function cabRot(d, k = 0) {
+    const tilt = +((d && d.tilt) || 0), turn = panOf(d, k); if (!tilt && !turn) return null;
     let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
     for (const p of (d && d.panels) || []) { x0 = Math.min(x0, p.x1, p.x2); x1 = Math.max(x1, p.x1, p.x2); y0 = Math.min(y0, p.y1, p.y2); y1 = Math.max(y1, p.y1, p.y2); }
     if (!isFinite(x0)) return null;
@@ -3197,12 +3199,16 @@
       <span>side by side, gap</span><input class="num" id="cabGap" data-len="1" type="text" inputmode="decimal" value="${toU(design.copyGap || 0)}" style="width:4.5em" ${n > 1 ? '' : 'disabled'}><span class="u">${USUF[unit()].trim()}</span>
       ${n > 1 ? `<span class="note">row ${fmtL(rowW)} wide, ${fmtL(copyPitch(design))} centre to centre</span>` : ''}
       <span title="Tilt about the across-width axis, through the cabinet's centre: + raises the front (the side facing the mic). Applied first.">Tilt</span><input class="num" id="cabTilt" data-deg="1" type="text" inputmode="decimal" value="${+(design.tilt || 0)}" style="width:3.6em"><span class="u">°</span>
-      <span title="Turn about the vertical axis, through the cabinet's centre (each copy turns in place): + swings the front toward the right-hand wall as you face the speakers from the mic. Applied after the tilt.">turn</span><input class="num" id="cabTurn" data-deg="1" type="text" inputmode="decimal" value="${+(design.turn || 0)}" style="width:3.6em"><span class="u">°</span>
-      ${design.tilt || design.turn ? '<span class="note">shown in 3-D and in the sound; the side view stays upright for editing</span>' : ''}</div>`;
+      ${Array.from({ length: n }, (_, k) => `<span title="Pan${n > 1 ? ' of copy ' + (k + 1) : ''}: turn about the vertical axis, through its own centre, after the tilt: + swings its front toward the right-hand wall as you face the speakers from the mic">${k ? '' : 'Pan'}${n > 1 ? ' ' + (k + 1) : ''}</span><input class="num" data-pan="${k}" data-deg="1" type="text" inputmode="decimal" value="${panOf(design, k)}" style="width:3.6em"><span class="u">°</span>`).join('')}
+      ${design.tilt || [...Array(n).keys()].some((k) => panOf(design, k)) ? '<span class="note">shown in 3-D and in the sound; the side view stays upright for editing</span>' : ''}</div>`;
   }
   function bindCopyRow() {
     if ($('cabCopies')) $('cabCopies').onchange = (e) => { const v = Math.round(parseFloat(e.target.value)); if (!(v >= 1)) { e.target.value = copiesOf(design); return; } commit(); design.copies = Math.min(16, v); changed(); };
-    for (const [id, k] of [['cabTilt', 'tilt'], ['cabTurn', 'turn']]) if ($(id)) $(id).onchange = (e) => { const v = parseFloat(e.target.value); if (!isFinite(v) || Math.abs(v) > 180) { e.target.value = +(design[k] || 0); return; } commit(); design[k] = +v.toFixed(2); changed(); };
+    document.querySelectorAll('#widthBar [data-pan]').forEach((el) => { el.onchange = () => {   // each copy's own pan
+      const v = parseFloat(el.value), k = +el.dataset.pan; if (!isFinite(v) || Math.abs(v) > 180) { el.value = panOf(design, k); return; }
+      commit(); const n = copiesOf(design); design.pans = Array.from({ length: n }, (_, j) => panOf(design, j)); design.pans[k] = +v.toFixed(2); delete design.turn; changed();
+    }; });
+    for (const [id, k] of [['cabTilt', 'tilt']]) if ($(id)) $(id).onchange = (e) => { const v = parseFloat(e.target.value); if (!isFinite(v) || Math.abs(v) > 180) { e.target.value = +(design[k] || 0); return; } commit(); design[k] = +v.toFixed(2); changed(); };
     if ($('cabGap')) $('cabGap').onchange = (e) => { const v = parseL(e.target.value); if (!(v >= 0)) { e.target.value = toU(design.copyGap || 0); return; } commit(); design.copyGap = v; changed(); };
   }
   /** Cabinet width (the dimension into the screen) lives in the pinned top of the side panel, so it is always in reach. */
@@ -4105,10 +4111,11 @@
     // rotation (tilt, then turn) of each cabinet's meshes, every copy about its own centre
     {
       const sd3 = (room && room.side) || 1;
-      const rot3 = (mesh, R, centres) => {
+      const rot3 = (mesh, Rs, centres) => {   // Rs[k]: copy k's rotation (null: leave it)
         const f = (arr, stride, withN) => {
           for (let i = 0; i < arr.length; i += stride) {
-            const X = arr[i], k = centres.reduce((b, c, j) => (Math.abs(X - c) < Math.abs(X - centres[b]) ? j : b), 0), Xc = centres[k];
+            const X = arr[i], k = centres.reduce((b, c, j) => (Math.abs(X - c) < Math.abs(X - centres[b]) ? j : b), 0), Xc = centres[k], R = Rs[k];
+            if (!R) continue;
             const p = rotPt(R, arr[i + 1], arr[i + 2], (X - Xc) / sd3);
             arr[i] = Xc + sd3 * p.z; arr[i + 1] = p.x; arr[i + 2] = p.y;
             if (withN) { const n = rotPt({ px: 0, py: 0, ct: R.ct, st: R.st, cp: R.cp, sp: R.sp }, arr[i + 4], arr[i + 5], arr[i + 3] / sd3); arr[i + 3] = sd3 * n.z; arr[i + 4] = n.x; arr[i + 5] = n.y; }
@@ -4116,13 +4123,13 @@
         };
         f(mesh.t, 6, true); f(mesh.l, 3, false);
       };
-      const Ra = cabRot(design), ca = copyOffsets3(design).map((o) => o + W / 2);
-      if (Ra) for (const ob of objs) if (/^(panel|arc|side|driver):/.test(ob.key)) rot3(ob.mesh, Ra, ca);
+      const Ra = copyOffsets(design).map((_, k) => cabRot(design, k)), ca = copyOffsets3(design).map((o) => o + W / 2);
+      if (Ra.some(Boolean)) for (const ob of objs) if (/^(panel|arc|side|driver):/.test(ob.key)) rot3(ob.mesh, Ra, ca);
       proj.cabs.forEach((d, i) => {
         if (i === proj.active || !d) return;
-        const R = cabRot(d); if (!R) return;
+        const Rs = copyOffsets(d).map((_, k) => cabRot(d, k)); if (!Rs.some(Boolean)) return;
         const w2 = d.W || W, off = (W - w2) / 2 + sd3 * (cabZ(d) - cabZ(design)), cs = copyOffsets3(d).map((oc) => off + oc + w2 / 2);
-        for (const ob of objs) if (ob.key === 'other:' + i) rot3(ob.mesh, R, cs);
+        for (const ob of objs) if (ob.key === 'other:' + i) rot3(ob.mesh, Rs, cs);
       });
     }
     // the room the mic hears: floor, ceiling, back wall and side walls as faint slabs (open at the front, 1.5 m past
@@ -4168,7 +4175,7 @@
   }
   function sync3dNow() {
     const shown = shownVps().filter((id) => id !== '2d'); if (!design || !shown.length) return;
-    const sig = JSON.stringify([micOn() ? [proj.mic, room] : 0, proj.cabs.map((d, i) => (i === proj.active ? 0 : [d.panels, d.W, d.t, d.drivers, d.copies, d.copyGap, d.off, d.tilt, d.turn])), design.panels, design.drivers, design.copies, design.copyGap, design.off, design.tilt, design.turn, design.drivers.map((d) => { const m = driverDims(d.key); return [m.outer, m.depth, m.cutout]; }), design.W, design.t, design.material, sel, UI.mode3d, UI.sides, C.bg, C.accent, unit()]);
+    const sig = JSON.stringify([micOn() ? [proj.mic, room] : 0, proj.cabs.map((d, i) => (i === proj.active ? 0 : [d.panels, d.W, d.t, d.drivers, d.copies, d.copyGap, d.off, d.tilt, d.turn, d.pans])), design.panels, design.drivers, design.copies, design.copyGap, design.off, design.tilt, design.turn, design.pans, design.drivers.map((d) => { const m = driverDims(d.key); return [m.outer, m.depth, m.cutout]; }), design.W, design.t, design.material, sel, UI.mode3d, UI.sides, C.bg, C.accent, unit()]);
     const dirty = sig !== sig3; sig3 = sig;
     if (dirty) VPS.forEach((v) => { v.stale = true; });
     let objs = null;
@@ -4723,8 +4730,10 @@
       }
       return null;
     });
-    const R = raw ? null : cabRot(d);
-    if (R) out.forEach((g) => { if (!g) return; const p = rotPt(R, g.x, g.y), n = rotPt({ px: 0, py: 0, ct: R.ct, st: R.st, cp: R.cp, sp: R.sp }, g.nx, g.ny); g.x = p.x; g.y = p.y; g.z = p.z; g.nx = n.x; g.ny = n.y; });
+    if (!raw) {   // each copy tilted and panned about its own centre: its own source position (g.cp[k])
+      const Rs = copyOffsets(d).map((_, k) => cabRot(d, k));
+      if (Rs.some(Boolean)) out.forEach((g) => { if (!g) return; g.cp = Rs.map((R) => (R ? rotPt(R, g.x, g.y) : { x: g.x, y: g.y, z: 0 })); });
+    }
     out.free = 1 / (2 * (d.space || 1));
     out.copies = copyOffsets(d);   // sideways offsets of the copies (mm)
     out.zc = cabZ(d);              // the cabinet's own sideways spot in the room   // its pressure in free space (4pi): the floor and wall come back as image sources
@@ -4863,13 +4872,15 @@
     const list = geo.map((g) => {
       if (!g) return null;
       const cps = (geo.copies || [0]).map((c) => c + (geo.zc || 0));   // every copy, at its spot in the room
-      if (!rm) return cps.map((zc) => ({ d: Math.max(0.05, Math.hypot(mc.x - g.x, mc.y - g.y, zc + (g.z || 0) - mz) / 1000), n: [0, 0, 0, 0, 0] }));
+      const at = (k) => (g.cp ? g.cp[k] : { x: g.x, y: g.y, z: 0 });   // this copy's (rotated) position of the radiator
+      if (!rm) return cps.map((zc, k) => { const q = at(k); return { d: Math.max(0.05, Math.hypot(mc.x - q.x, mc.y - q.y, zc + q.z - mz) / 1000), n: [0, 0, 0, 0, 0] }; });
       const out = [];
-      const xs = [[g.x, 0]]; if (rm.wall) xs.push([2 * rm.xw - g.x, 1]);
-      const ys = chain(g.y - rm.yf, rm.H, rm.floor, rm.ceil, 8);
       const a0 = -rm.Wr / 2;   // left side wall (the room's centre is z = 0)
-      for (const zc of cps) {   // every copy of the cabinet, at its own sideways position
-      const zs = rm.sides ? chain(zc + (g.z || 0) - a0, rm.Wr, true, true, 6) : [[zc + (g.z || 0) - a0, 0, 0]];
+      for (let k = 0; k < cps.length; k++) {   // every copy of the cabinet, at its own sideways position and pan
+      const zc = cps[k], q = at(k);
+      const xs = [[q.x, 0]]; if (rm.wall) xs.push([2 * rm.xw - q.x, 1]);
+      const ys = chain(q.y - rm.yf, rm.H, rm.floor, rm.ceil, 8);
+      const zs = rm.sides ? chain(zc + q.z - a0, rm.Wr, true, true, 6) : [[zc + q.z - a0, 0, 0]];
       for (const [x, nw] of xs) for (const [y, nf, nc] of ys) for (const [z, nl, nr] of zs) {
         const amax = Math.pow(rmax.wall || 1, nw) * Math.pow(rmax.floor || 1, nf) * Math.pow(rmax.ceil || 1, nc) * Math.pow(rmax.sides || 1, nl + nr);
         if (amax < 0.02) continue;
