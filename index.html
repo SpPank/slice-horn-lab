@@ -2645,6 +2645,15 @@ details.adv summary { cursor: pointer; font-size: 12px; color: var(--muted); tex
     R.gd = groupDelay(R.f, R.H);
     gen++; T = null; if (['step', 'decay'].includes(tab)) scheduleTransient();   // cancel any time-response job using the old filters
   }
+  /** nominal impedance the amp sees for a cabinet's first driver group: the datasheet's, else the standard value that fits Re
+   *  (Re ≈ 0.6–0.95 × nominal), times the wiring */
+  function nominalZ(d, drv0) {
+    const dd = (drv0 && d.drivers.find((q) => q.id === drv0.id)) || d.drivers[0]; if (!dd) return 0;
+    const s0 = specOf(dd.key); if (!s0 || !(s0.Re > 0)) return 0;
+    const z1 = s0.Z > 0 ? s0.Z : [2, 4, 8, 16].reduce((b, N) => (Math.abs(Math.log(s0.Re / N / 0.75)) < Math.abs(Math.log(s0.Re / b / 0.75)) ? N : b), 4);
+    const nn = Math.max(1, (drv0 ? drv0.n : dd.n) | 0), ser = (drv0 ? drv0.wiring : dd.wiring) === 'series';
+    return +(ser ? z1 * nn : z1 / nn).toPrecision(3);
+  }
   function simulate() {
     gen++; T = null;
     if (!A || !A.net || !A.net.drivers.length) { R = null; refreshSide(); return; }
@@ -2683,8 +2692,9 @@ details.adv summary { cursor: pointer; font-size: 12px; color: var(--muted); tex
     const Rec = hr0.Re;
     out.maxTh = []; out.maxX = []; out.maxPort = []; out.maxSpl = [];
     const hasPort = out.ports.some(Boolean);
+    const zTh = pwrRef === 're' ? Rec : (nominalZ(design, drv0) || Rec);
     for (let i = 0; i < FREQS.length; i++) {
-      const vTh = Pe > 0 ? Math.sqrt(Pe * Rec) : Infinity;
+      const vTh = Pe > 0 ? Math.sqrt(Pe * zTh) : Infinity;   // the rating in the same watts as the Power slider
       const vX = Xmax > 0 ? eg * Xmax / Math.max(1e-9, out.xRaw[i]) : Infinity;
       let vP = Infinity;   // drive voltage at which the first port reaches its noise limit
       out.ports.forEach((p, k) => { if (p) vP = Math.min(vP, eg * portLimit(p, FREQS[i]) / Math.max(1e-9, out.velRaw[i][k])); });
@@ -2697,10 +2707,7 @@ details.adv summary { cursor: pointer; font-size: 12px; color: var(--muted); tex
     out.Pe = Pe; out.Xmax = Xmax; out.n = n; out.Re = Rec; out.eg = eg;
     out.Xlim = spec.Xlim > Xmax ? spec.Xlim : 0; out.XlimK = spec.XlimK || 'Xlim';
     // nominal impedance of what the amp sees: the datasheet's, else the standard value that fits Re (Re ≈ 0.6–0.95 × nominal)
-    const s0 = specOf(drv0.id != null && design.drivers.find((q) => q.id === drv0.id) ? design.drivers.find((q) => q.id === drv0.id).key : design.drivers[0].key) || spec;
-    const z1 = s0.Z > 0 ? s0.Z : [2, 4, 8, 16].reduce((b, N) => (Math.abs(Math.log(s0.Re / N / 0.75)) < Math.abs(Math.log(s0.Re / b / 0.75)) ? N : b), 4);
-    const nn = Math.max(1, drv0.n | 0);
-    out.Znom = +(drv0.wiring === 'series' ? z1 * nn : z1 / nn).toPrecision(3);
+    out.Znom = nominalZ(design, drv0) || Rec;
     R = out;
     const e1 = +Math.sqrt(Rec).toFixed(4);   // reference drive: 1 W into Re
     if (!design.ref1W) { shiftTarget(20 * Math.log10(e1 / eg)); design.ref1W = true; }   // older designs kept the target at their own voltage
@@ -2710,7 +2717,8 @@ details.adv summary { cursor: pointer; font-size: 12px; color: var(--muted); tex
   }
   // ---- drive level: the model is linear, so a new power just rescales every response (no re-solve)
   const fmtW = (w) => w >= 1000 ? (+(w / 1000).toPrecision(w >= 10000 ? 3 : 2)) + ' kW' : w >= 10 ? Math.round(w) + ' W' : (+w.toPrecision(2)) + ' W';
-  let pwrW = 1;   // SPL-tab power, view only: every stored result is at 1 W into Re
+  // Power is per cabinet (design.power, W): each cabinet in a project has its own amp. Every stored result is at 1 W into Re.
+  const pw = () => (design && design.power > 0 ? design.power : 1);
   // Watts on the Power slider mean V² / Z. Amplifiers are rated into the nominal load (4 or 8 Ω), so that is the
   // default; 'Re' is Hornresp's convention (more watts for the same volts, since Re is below nominal).
   let pwrRef = LS.get('shl.pwrRef') === 're' ? 're' : 'nom';
@@ -2718,7 +2726,7 @@ details.adv summary { cursor: pointer; font-size: 12px; color: var(--muted); tex
   const zLabel = () => (R && R.Re ? (pwrRef === 're' ? `${R.Re.toFixed(2)} Ω (Re)` : `${R.Znom} Ω nominal`) : '');
   const egAt = (W) => Math.sqrt(W * zPwr());
   /** voltage factor from the stored results (1 W into Re) to the slider's power */
-  const kAmp = () => (R && R.Re ? Math.sqrt(pwrW * zPwr() / R.Re) : Math.sqrt(pwrW));
+  const kAmp = () => (R && R.Re ? Math.sqrt(pw() * zPwr() / R.Re) : Math.sqrt(pw()));
   const driveLabel = (W) => (R && R.Re ? `${fmtW(W)} (${egAt(W).toFixed(2)} V)` : `${design.eg} V`);
   const pdB = () => (tab === 'spl' ? 20 * Math.log10(kAmp()) : 0);
   function shiftTarget(dB) { if (design.target && dB) design.target.pts = design.target.pts.map((q) => [q[0], +(q[1] + dB).toFixed(2)]); }
@@ -2776,7 +2784,7 @@ details.adv summary { cursor: pointer; font-size: 12px; color: var(--muted); tex
   }
   function powerStatus() {
     if (!R) return '';
-    const W = pwrW, bits = [`${egAt(W).toFixed(1)} V into ${zLabel()}`];
+    const W = pw(), bits = [`${egAt(W).toFixed(1)} V into ${zLabel()}`];
     const r = overRatio(kAmp());
     if (!r) bits.push(`<span style="color:${C.warn}">set the driver's Xmax to see over-excursion</span>`);
     else {
@@ -2793,9 +2801,9 @@ details.adv summary { cursor: pointer; font-size: 12px; color: var(--muted); tex
   }
   /** Air velocity tab: each port's peak speed against its own limit at the current power */
   function portStatus() {
-    if (!R || !R.ports || !R.ports.some(Boolean)) return `${egAt(pwrW).toFixed(1)} V into ${zLabel()} · no ports or mouths to check`;
+    if (!R || !R.ports || !R.ports.some(Boolean)) return `${egAt(pw()).toFixed(1)} V into ${zLabel()} · no ports or mouths to check`;
     const kv = kAmp(), [f0, f1] = fRange(), hz = (v) => (v < 100 ? v.toFixed(0) : (+v.toPrecision(2)).toFixed(0));
-    const bits = [`${egAt(pwrW).toFixed(1)} V into ${zLabel()}`];
+    const bits = [`${egAt(pw()).toFixed(1)} V into ${zLabel()}`];
     R.ports.forEach((p, k) => {
       if (!p) return;
       const ov = portRatio(k, kv), name = `Path ${esc(nameOf(p.pid))} ${p.port ? 'port' : 'mouth'}`;
@@ -4488,10 +4496,10 @@ details.adv summary { cursor: pointer; font-size: 12px; color: var(--muted); tex
     const base = { xlog: true, xmin: f0, xmax: f1, series: [] };
     if (tab === 'spl') {
       const dB = pdB(), ov = overRatio(kAmp()), up = (a) => a.map((v) => v + dB);
-      base.yLabel = `dB SPL @ 1 m, ${driveLabel(pwrW)}`; base.series.push({ x: f, y: up(R.spl), color: C.accent, width: 2.2, label: 'This design', over: ov });
+      base.yLabel = `dB SPL @ 1 m, ${driveLabel(pw())}`; base.series.push({ x: f, y: up(R.spl), color: C.accent, width: 2.2, label: 'This design', over: ov });
       if (ov) base.bands = overBands(f, ov);
       if (dspActive()) base.series.push({ x: f, y: up(R.splRaw), color: C.accent, width: 1, dash: [4, 3], label: 'Unfiltered' });
-      const stk = stackSeries(up); if (stk.length) { base.series[0].label = design.name || 'This cabinet'; base.series.push(...stk); }
+      const stk = stackSeries(); if (stk.length) { base.series[0].label = `${design.name || 'This cabinet'} (${fmtW(pw())})`; base.series.push(...stk); }
       overlays().forEach((p) => base.series.unshift({ x: p.f, y: up(p.spl), color: p.col, dash: p.dash, width: 1.4, label: p.name }));
       if (design.target && design.target.pts.length >= 2) {
         const [tl, th] = targetBand(), tf = HC.logFreqs(tl, th, 60);
@@ -4512,7 +4520,7 @@ details.adv summary { cursor: pointer; font-size: 12px; color: var(--muted); tex
       base.ymin = 0;
     } else if (tab === 'exc') {
       const kx = kAmp(), ov = overRatio(kx);
-      base.yLabel = `mm peak @ ${driveLabel(pwrW)}`; base.series.push({ x: f, y: R.x.map((v) => v * kx), color: C.accent, width: 2, label: 'Cone excursion', over: ov });
+      base.yLabel = `mm peak @ ${driveLabel(pw())}`; base.series.push({ x: f, y: R.x.map((v) => v * kx), color: C.accent, width: 2, label: 'Cone excursion', over: ov });
       if (ov) base.bands = overBands(f, ov);
       if (R.Xmax) base.hlines = [{ y: R.Xmax, color: C.bad, label: `Xmax ${R.Xmax} mm (end of the linear range)` }];
       if (R.Xlim) base.hlines.push({ y: R.Xlim, color: C.ink, label: `${R.XlimK} ${R.Xlim} mm (${R.XlimK === 'Xdamage' ? 'damage' : 'mechanical limit'})` });
@@ -4525,7 +4533,7 @@ details.adv summary { cursor: pointer; font-size: 12px; color: var(--muted); tex
       overlays().forEach((p) => p.gd && base.series.unshift({ x: p.f, y: p.gd, color: p.col, dash: p.dash, width: 1.2, label: p.name }));
       const vals = R.gd.filter((_, i) => f[i] >= Math.max(f0, 15) && f[i] <= f1); base.ymin = Math.min(0, Math.floor(Math.min(...vals) / 5) * 5); base.ymax = Math.max(10, Math.ceil(Math.max(...vals) / 5) * 5);
     } else if (tab === 'vel') {
-      base.yLabel = `m/s peak @ ${driveLabel(pwrW)}`;
+      base.yLabel = `m/s peak @ ${driveLabel(pw())}`;
       const kv = kAmp(); let anyOver = [];
       R.radLabels.forEach((lb, k) => {
         const p = R.ports[k], pi = p ? (A.paths || []).findIndex((q) => q.src.id === p.pid) : -1;
@@ -4796,9 +4804,9 @@ details.adv summary { cursor: pointer; font-size: 12px; color: var(--muted); tex
           <div class="pticks"><span>10k</span><span>1k</span><span>100</span><span>10</span><span>1</span></div></div>
         <select id="pwrRef" class="pref" aria-label="What the watts are measured into" title="Watts into the driver's nominal impedance, as amplifiers are rated (so the slider matches your amp's spec), or into Re, the voice coil's DC resistance (Hornresp's convention: the same watts mean fewer volts)."><option value="nom"></option><option value="re">into Re</option></select>`;
       const zo = $('pwrRef').options[0]; zo.textContent = `into ${R.Znom} Ω`; $('pwrRef').value = pwrRef;
-      $('pwrRange').value = Math.log10(pwrW).toFixed(3); $('pwrNum').value = +pwrW.toPrecision(3);
+      $('pwrRange').value = Math.log10(pw()).toFixed(3); $('pwrNum').value = +pw().toPrecision(3);
       pc.classList.toggle('idle', !pwrTab); pc.title = pwrTab ? '' : 'Power has no effect on this tab (the model is linear); it applies to SPL, Excursion and Air velocity.';
-      if (pwrTab) parts.push(`<div class="pwrstat"><b>Power ${fmtW(pwrW)}</b> · <span id="pwrStat">${tab === 'vel' ? portStatus() : powerStatus()}</span></div>`);
+      if (pwrTab) parts.push(`<div class="pwrstat"><b>Power ${fmtW(pw())}</b> · <span id="pwrStat">${tab === 'vel' ? portStatus() : powerStatus()}</span></div>`);
     }
     parts.push(`<span style="flex:1"></span><button id="pinBtn" title="Keep this curve as a grey overlay to compare against">Pin curve</button>${pins.length || ghostOn() ? `<button id="clrPins">${pins.length ? 'Clear pins' : 'Clear before'}</button>` : ''}`);
     const dspTabs = ['spl', 'exc', 'gd', 'step', 'decay', 'vel'];
@@ -4844,12 +4852,14 @@ details.adv summary { cursor: pointer; font-size: 12px; color: var(--muted); tex
     const pr = $('pwrRange');
     if (pr) {
       const setW = (W, fromSlider) => {
-        pwrW = clamp(W, 1, 10000);
-        $('pwrNum').value = +pwrW.toPrecision(3); if (!fromSlider) pr.value = Math.log10(pwrW).toFixed(3);
-        if ($('pwrStat')) $('pwrStat').innerHTML = tab === 'vel' ? portStatus() : powerStatus(); const b = document.querySelector('.pwrstat b'); if (b) b.textContent = 'Power ' + fmtW(pwrW); drawChart();
+        design.power = +clamp(W, 1, 10000).toPrecision(3); clearTimeout(saveTimer); saveTimer = setTimeout(() => { LS.set('shl.design', JSON.stringify(design)); saveProject(); }, 400);
+        $('pwrNum').value = +pw().toPrecision(3); if (!fromSlider) pr.value = Math.log10(pw()).toFixed(3);
+        if ($('pwrStat')) $('pwrStat').innerHTML = tab === 'vel' ? portStatus() : powerStatus(); const b = document.querySelector('.pwrstat b'); if (b) b.textContent = 'Power ' + fmtW(pw()); drawChart();
+        if (!fromSlider && proj.cabs.length > 1 && proj.stack) refreshLegend();   // the stack's legend names each cabinet's power
       };
+      pr.onchange = () => { if (proj.cabs.length > 1 && proj.stack) refreshLegend(); };
       pr.oninput = () => setW(+Math.pow(10, +pr.value).toPrecision(2), true);
-      $('pwrRef').onchange = (e) => { pwrRef = e.target.value === 're' ? 're' : 'nom'; LS.set('shl.pwrRef', pwrRef); drawChart(); refreshLegend(); };
+      $('pwrRef').onchange = (e) => { pwrRef = e.target.value === 're' ? 're' : 'nom'; LS.set('shl.pwrRef', pwrRef); simulate(); };   // re-solve: the thermal limit uses the same watts
       $('pwrNum').onchange = (e) => { const v = parseFloat(String(e.target.value).replace(/k/i, 'e3')); if (v > 0) setW(v, false); };
     }
     bindDspBar();
@@ -6238,26 +6248,32 @@ details.adv summary { cursor: pointer; font-size: 12px; color: var(--muted); tex
   /** another cabinet's pressure response (with its own DSP and drive), on the same frequencies as R. Cached. */
   const cabResp = new Map();
   function respOf(d) {
-    const key = JSON.stringify(d); if (cabResp.has(key)) return cabResp.get(key);
+    const key = JSON.stringify(d) + pwrRef; if (cabResp.has(key)) return cabResp.get(key);
     const keep = design; let out = null;
     try {
       design = d;   // driver lookups (custom drivers) read the design on screen
       const A2 = HG.analyse(d, libFn);
-      if (A2.net && A2.net.drivers.length) { const P2 = HC.prepare(A2.net), dsp = dspOf(d); out = { H: FREQS.map((f) => HC.mul(HC.solveAt(P2, f).pff, HC.dspH(dsp, f))) }; }
+      if (A2.net && A2.net.drivers.length) {
+        const P2 = HC.prepare(A2.net), dsp = dspOf(d), d0 = A2.net.drivers[0];
+        const Re2 = HC.compositeDriver(d0.d, d0.n || 1, d0.wiring).Re, Z2 = pwrRef === 're' ? Re2 : (nominalZ(d, d0) || Re2);
+        const P = d.power > 0 ? d.power : 1, k = Math.sqrt(P * Z2) / (A2.net.eg || 2.83);   // its own amp: P watts into Z2
+        out = { H: FREQS.map((f) => HC.scl(HC.mul(HC.solveAt(P2, f).pff, HC.dspH(dsp, f)), k)), P };
+      }
     } catch (e) { console.warn('cabinet', d.name, e); out = null; } finally { design = keep; }
     if (cabResp.size > 20) cabResp.clear();
     cabResp.set(key, out); return out;
   }
   const STACK_COL = ['#c2620a', '#1f8a4c', '#8a72b5', '#b56f80', '#5f9e8a'];
   /** series for the SPL graph: every other cabinet, and the sum of all of them (pressures added: same spot, no delay) */
-  function stackSeries(up) {
+  function stackSeries() {
     if (proj.cabs.length < 2 || !proj.stack || !R || !R.H) return [];
-    const out = [], sum = R.H.slice(); let k = 0;
+    const ka = kAmp(), out = [], sum = R.H.map((h) => HC.scl(h, ka)); let k = 0;   // every cabinet at its own power
+    const up = (a) => a;
     proj.cabs.forEach((d, i) => {
       if (i === proj.active) return;
       const r = respOf(d); if (!r) return;
       r.H.forEach((h, j) => { sum[j] = HC.add(sum[j], h); });
-      out.push({ x: R.f, y: up(r.H.map((h) => 20 * Math.log10(HC.abs(h) / 2e-5 + 1e-20))), color: STACK_COL[k++ % STACK_COL.length], width: 1.6, label: d.name || 'Cabinet ' + (i + 1) });
+      out.push({ x: R.f, y: up(r.H.map((h) => 20 * Math.log10(HC.abs(h) / 2e-5 + 1e-20))), color: STACK_COL[k++ % STACK_COL.length], width: 1.6, label: `${d.name || 'Cabinet ' + (i + 1)} (${fmtW(r.P)})` });
     });
     if (out.length) out.push({ x: R.f, y: up(sum.map((h) => 20 * Math.log10(HC.abs(h) / 2e-5 + 1e-20))), color: C.ink || C.text || '#888', width: 2.6, label: 'Stack: all cabinets together' });
     return out;
