@@ -2038,6 +2038,16 @@
     if (micOn() && room) {
       const [vl, vt] = s2w(0, 0), [vr, vb] = s2w(cv.clientWidth || 2000, cv.clientHeight || 2000);
       const X0 = Math.min(vl, vr), X1 = Math.max(vl, vr), Y0 = Math.min(vt, vb), Y1 = Math.max(vt, vb);
+      // standing ear height: a very faint band 4.5 to 7 ft above the floor, behind everything
+      {
+        const lo = room.yf + 1371.6, hi = room.yf + 2133.6;
+        const xa = room.wall ? (room.side > 0 ? X0 : room.xw) : X0, xb = room.wall ? (room.side > 0 ? room.xw : X1) : X1;
+        const [ax, ay] = w2s(xa, hi), [bx, by] = w2s(xb, lo);
+        ctx.save(); ctx.fillStyle = rgba(C.accent, 0.045); ctx.fillRect(Math.min(ax, bx), Math.min(ay, by), Math.abs(bx - ax), Math.abs(by - ay));
+        ctx.fillStyle = rgba(C.muted, 0.6); ctx.font = `10.5px ${C.font}`; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+        ctx.fillText(`Standing height (ears) · ${unit() === 'in' ? '4.5–7 ft' : '1.37–2.13 m'}`, Math.min(ax, bx) + 6, Math.min(ay, by) + 4);
+        ctx.restore();
+      }
       ctx.save(); ctx.strokeStyle = rgba(C.muted, 0.9); ctx.lineWidth = 1.5; ctx.fillStyle = C.muted; ctx.font = `11px ${C.font}`;
       const hatch = (ax, ay, bx, by, dx, dy) => { const n = Math.ceil(Math.hypot(bx - ax, by - ay) / 14); ctx.beginPath(); for (let i = 0; i <= n; i++) { const x = ax + (bx - ax) * i / n, y = ay + (by - ay) * i / n; ctx.moveTo(x, y); ctx.lineTo(x + dx, y + dy); } ctx.globalAlpha = 0.45; ctx.lineWidth = 1; ctx.stroke(); ctx.globalAlpha = 1; ctx.lineWidth = 1.5; };
       if (room.floor) {
