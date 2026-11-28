@@ -76,6 +76,11 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .vps[data-layout="split"][data-stack] { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 3fr) minmax(0, 2fr); }
 .vps[data-layout="four"] { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(0, 1fr)); }
 .vptitle { position: absolute; left: 6px; top: 6px; z-index: 3; padding: 2px 8px; font-size: 11.5px; font-weight: 600; border-radius: 4px; background: color-mix(in srgb, var(--panel) 90%, transparent); }
+.vps[data-layout="split"] #vp2d .vptitle, .vps[data-layout="split"] #vpPersp .vptitle { cursor: grab; }
+.vpdrop { position: absolute; inset: 0; z-index: 5; pointer-events: none; display: flex; align-items: center; justify-content: center; font: 600 12px var(--font-ui); color: var(--accent-ink); }
+.vpdrop[data-zone=""] { display: none; }
+.vpdrop[data-zone="left"] { right: 50%; } .vpdrop[data-zone="right"] { left: 50%; } .vpdrop[data-zone="top"] { bottom: 50%; } .vpdrop[data-zone="bottom"] { top: 50%; }
+.vpdrop[data-zone]:not([data-zone=""]) { background: color-mix(in srgb, var(--accent) 35%, transparent); outline: 2px solid var(--accent); outline-offset: -2px; }
 .vp.on .vptitle { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
 .vpmsg { position: absolute; inset: 0; display: grid; place-items: center; padding: 24px; text-align: center; color: var(--muted); }
 #cv { cursor: crosshair; }

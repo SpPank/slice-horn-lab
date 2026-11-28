@@ -3712,13 +3712,50 @@
   function applyLayout() {
     const l = layoutNow(), shown = shownVps(), vps = $('vps');
     vps.dataset.layout = l;
-    if (l === 'split' && $('board').clientWidth < 640) vps.dataset.stack = '1'; else delete vps.dataset.stack;
+    // split: side by side or stacked, either view first (dragged into place by its name tab; else stacked when narrow)
+    const sp = UI.split || {}, col = l === 'split' && (sp.dir ? sp.dir === 'col' : $('board').clientWidth < 640), pFirst = l === 'split' && sp.first === 'persp';
+    if (col) vps.dataset.stack = '1'; else delete vps.dataset.stack;
+    $('vp2d').style.order = l === 'split' ? (pFirst ? 2 : 1) : ''; $('vpPersp').style.order = l === 'split' ? (pFirst ? 1 : 2) : '';
+    const sizes = pFirst ? 'minmax(0, 2fr) minmax(0, 3fr)' : 'minmax(0, 3fr) minmax(0, 2fr)';   // the drawing stays the bigger one
+    vps.style.gridTemplateColumns = l === 'split' && !col ? sizes : ''; vps.style.gridTemplateRows = l === 'split' && col ? sizes : '';
     $('vp2d').classList.toggle('show', shown.includes('2d'));
     for (const v of VPS) v.el.classList.toggle('show', shown.includes(v.id));
     if (!shown.includes(activeVp)) activeVp = shown[0];
     refit3d();   // the viewports change shape, so each 3-D view re-frames the model (keeping its direction)
     markVps(); renderTools();
     requestAnimationFrame(() => { resize(); if (shown.includes('2d') && fitOk()) { fit(); fitted = true; draw(); } sync3d(true); });
+  }
+  /** Side view and Perspective (split layout): drag one by its name tab onto the other and drop it on that view's
+   *  left / right / top / bottom half to put it on that side. A click without a drag still opens the view menu. */
+  let vpDock = null, vpDockClickBlock = false;
+  function vpDockStart(e, id) {
+    if (e.button !== 0 || layoutNow() !== 'split') return;
+    vpDock = { id, x: e.clientX, y: e.clientY, on: false, zone: null };
+    const move = (ev) => {
+      const d = vpDock; if (!d) return;
+      if (!d.on && Math.hypot(ev.clientX - d.x, ev.clientY - d.y) < 6) return;
+      d.on = true; ev.preventDefault();
+      const other = d.id === '2d' ? $('vpPersp') : $('vp2d'), r = other.getBoundingClientRect();
+      const inside = ev.clientX >= r.left && ev.clientX <= r.right && ev.clientY >= r.top && ev.clientY <= r.bottom;
+      let ov = other.querySelector('.vpdrop'); if (!ov) { ov = document.createElement('div'); ov.className = 'vpdrop'; other.appendChild(ov); }
+      if (!inside) { d.zone = null; ov.dataset.zone = ''; return; }
+      const fx = (ev.clientX - r.left) / r.width, fy = (ev.clientY - r.top) / r.height;
+      const dist = { left: fx, right: 1 - fx, top: fy, bottom: 1 - fy };   // the nearest edge decides
+      d.zone = Object.keys(dist).reduce((a, k) => (dist[k] < dist[a] ? k : a), 'left');
+      ov.dataset.zone = d.zone; ov.textContent = { left: 'Put it on the left', right: 'Put it on the right', top: 'Put it on top', bottom: 'Put it underneath' }[d.zone];
+      document.body.style.cursor = 'grabbing';
+    };
+    const up = () => {
+      document.removeEventListener('pointermove', move, true); document.removeEventListener('pointerup', up, true);
+      document.querySelectorAll('.vpdrop').forEach((n) => n.remove()); document.body.style.cursor = '';
+      const d = vpDock; vpDock = null; if (!d || !d.on) return;
+      vpDockClickBlock = true; setTimeout(() => { vpDockClickBlock = false; }, 0);   // the drag's click doesn't open the menu
+      if (!d.zone) return;
+      const first = d.zone === 'left' || d.zone === 'top' ? d.id : d.id === '2d' ? 'persp' : '2d';
+      UI.split = { dir: d.zone === 'left' || d.zone === 'right' ? 'row' : 'col', first };
+      saveUI(); applyLayout();
+    };
+    document.addEventListener('pointermove', move, true); document.addEventListener('pointerup', up, true);
   }
   /** Rhino: double-click a viewport title to maximise it, again to go back */
   function toggleMax(id) {
@@ -3931,9 +3968,10 @@
       { head: 'View' }, ...['Perspective', 'Top', 'Front', 'Right', 'Left', 'Back'].map((n) => ({ label: n, on: name === n, run: () => { setActiveVp(id); setViewCmd(n); } })), ...lay]);
   }
   function initVps() {
-    $('vpTitle2d').onclick = () => vpMenu('2d'); $('vpTitle2d').ondblclick = () => { closeCtx(); toggleMax('2d'); };
+    for (const [id, tEl] of [['2d', $('vpTitle2d')], ['persp', VPS.find((v) => v.id === 'persp').title]]) tEl.addEventListener('pointerdown', (e) => vpDockStart(e, id));
+    $('vpTitle2d').onclick = () => { if (vpDockClickBlock) { vpDockClickBlock = false; return; } vpMenu('2d'); }; $('vpTitle2d').ondblclick = () => { closeCtx(); toggleMax('2d'); };
     for (const v of VPS) {
-      v.title.onclick = () => vpMenu(v.id); v.title.ondblclick = () => { closeCtx(); toggleMax(v.id); };
+      v.title.onclick = () => { if (vpDockClickBlock) { vpDockClickBlock = false; return; } vpMenu(v.id); }; v.title.ondblclick = () => { closeCtx(); toggleMax(v.id); };
       new ResizeObserver(() => { if (!v.v3 || !v.el.classList.contains('show')) return; if (v.v3.cam.auto) v.v3.fit(); v.v3.render(); }).observe(v.el);   // still framed as fitted: keep it framed
     }
     new ResizeObserver(() => { const vps = $('vps'), want = layoutNow() === 'split' && $('board').clientWidth < 640; if (want !== !!vps.dataset.stack) { if (want) vps.dataset.stack = '1'; else delete vps.dataset.stack; } }).observe($('board'));
