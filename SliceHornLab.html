@@ -6583,7 +6583,7 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
   /** another cabinet's pressure response (with its own DSP and drive), on the same frequencies as R. Cached. */
   const cabResp = new Map();
   function respOf(d) {
-    const key = JSON.stringify(d) + pwrRef + (micOn() ? JSON.stringify([proj.mic.x, proj.mic.y, proj.mic.ax, proj.mic.ay, room]) : ''); if (cabResp.has(key)) return cabResp.get(key);
+    const key = JSON.stringify(d) + pwrRef + (micOn() ? JSON.stringify([proj.mic, room]) : '')   /* every mic and room setting: a change to any of them re-solves the other cabinets */; if (cabResp.has(key)) return cabResp.get(key);
     const keep = design; let out = null;
     try {
       design = d;   // driver lookups (custom drivers) read the design on screen
@@ -6728,7 +6728,7 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
   new ResizeObserver(() => { const cr = chartCv.getBoundingClientRect(); chartCv.width = Math.round(cr.width * view.dpr); chartCv.height = Math.round(cr.height * view.dpr); drawChart(); }).observe(chartCv);
   regenAutoPaths();   // a design saved or shipped without its paths (the default project) gets them before the first solve
   analyse(); resize(); renderCabTabs();
-  window.SHL = { quantizeBuild, quantizeIn, get design() { return design; }, get A() { return A; }, get R() { return R; }, changed, w2s, s2w, hit: (x, y) => hit(...s2w(x, y)), moveDriverTo, driverHits, get drag() { return drag; },
+  window.SHL = { stack: () => stackSeries(), quantizeBuild, quantizeIn, get design() { return design; }, get A() { return A; }, get R() { return R; }, changed, w2s, s2w, hit: (x, y) => hit(...s2w(x, y)), moveDriverTo, driverHits, get drag() { return drag; },
     makePreset,   // the built-in designs, for other local tools (the 3D Modeler lists and opens them)
     UI, runCmd, setControls, setLayout, get sel() { return sel; }, set sel(v) { sel = v; refreshSide(); draw(); }, get cmd() { return cmd; }, get view3d() { return VPS.map((v) => ({ id: v.id, v3: v.v3 })); } };
 })();
