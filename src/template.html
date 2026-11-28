@@ -67,6 +67,13 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .board { position: relative; min-width: 0; min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
 /* viewports: the side-view drawing (Right) plus WebGL views (Top, Perspective, Front), laid out like Rhino's 4View */
 .vps { flex: 1 1 auto; min-height: 0; display: grid; gap: 2px; background: var(--line); grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+.vps { position: relative; }
+#vpSplit { position: absolute; z-index: 6; cursor: col-resize; touch-action: none; }
+#vpSplit.col { cursor: row-resize; }
+#vpSplit::after { content: ""; position: absolute; inset: 0; margin: auto; background: transparent; }
+#vpSplit:not(.col)::after { width: 2px; }
+#vpSplit.col::after { height: 2px; }
+#vpSplit:hover::after, #vpSplit.drag::after { background: var(--accent); }
 .vp { position: relative; min-width: 0; min-height: 0; overflow: hidden; background: var(--bg); display: none; }
 .vp.show { display: block; }
 .vp canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }

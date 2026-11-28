@@ -53,7 +53,7 @@ The **cube button** in the toolbar shows a 3-D view beside the drawing: the boar
 
 - **Drag** rotates it, **Shift** + drag pans, **Ctrl** + drag zooms, and the wheel zooms.
 - **Click a board** in it to select that board in the drawing as well.
-- **Drag a view's name tab** (Side view or Perspective) onto the other view and drop it on that view's left, right, top or bottom half to put it there: side by side or stacked, either one first. The side view stays the bigger of the two, and the arrangement is remembered.
+- **Drag a view's name tab** (Side view or Perspective) onto the other view and drop it on that view's left, right, top or bottom half to put it there: side by side or stacked, either one first. Drag the **line between the two views** to resize them (double-click it to go back to 60 / 40); the arrangement and the size are remembered.
 - **Click a viewport's name** (top-left of each view) for Wireframe / Shaded / Ghosted display, solid or hidden side panels, Top / Front / Right / Left / Back views, and a 4-viewport layout (Top, Perspective, Front, drawing). **Double-click** the name to maximise that viewport, and again to restore.
 
 With the mic on, the 3-D view also shows the room the mic hears: the floor, ceiling, back wall and side walls as faint see-through slabs (open at the front, running 1.5 m past the mic), and the mic as a small orange block on a stand, at its real height and sideways position. They follow every room and mic setting. The camera still frames the cabinets; zoom out to see the whole room.

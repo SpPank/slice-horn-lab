@@ -3719,14 +3719,50 @@
     const sp = UI.split || {}, col = l === 'split' && (sp.dir ? sp.dir === 'col' : $('board').clientWidth < 640), pFirst = l === 'split' && sp.first === 'persp';
     if (col) vps.dataset.stack = '1'; else delete vps.dataset.stack;
     $('vp2d').style.order = l === 'split' ? (pFirst ? 2 : 1) : ''; $('vpPersp').style.order = l === 'split' ? (pFirst ? 1 : 2) : '';
-    const sizes = pFirst ? 'minmax(0, 2fr) minmax(0, 3fr)' : 'minmax(0, 3fr) minmax(0, 2fr)';   // the drawing stays the bigger one
+    const sizes = vpSizes();   // the drawing's share: dragged with the handle between the views (default 60 %)
     vps.style.gridTemplateColumns = l === 'split' && !col ? sizes : ''; vps.style.gridTemplateRows = l === 'split' && col ? sizes : '';
     $('vp2d').classList.toggle('show', shown.includes('2d'));
     for (const v of VPS) v.el.classList.toggle('show', shown.includes(v.id));
     if (!shown.includes(activeVp)) activeVp = shown[0];
     refit3d();   // the viewports change shape, so each 3-D view re-frames the model (keeping its direction)
     markVps(); renderTools();
-    requestAnimationFrame(() => { resize(); if (shown.includes('2d') && fitOk()) { fit(); fitted = true; draw(); } sync3d(true); });
+    requestAnimationFrame(() => { resize(); if (shown.includes('2d') && fitOk()) { fit(); fitted = true; draw(); } sync3d(true); placeVpSplit(); });
+  }
+  /** grid sizes for the split layout from the drawing's share of the space */
+  function vpSizes() {
+    const f = Math.min(0.85, Math.max(0.15, UI.split2d || 0.6)), pFirst = (UI.split || {}).first === 'persp';
+    const a = pFirst ? 1 - f : f;   // share of the first pane
+    return `minmax(0, ${a.toFixed(4)}fr) minmax(0, ${(1 - a).toFixed(4)}fr)`;
+  }
+  /** the handle between the drawing and the 3-D view: drag it to give one more room */
+  let vpSplitEl = null;
+  function placeVpSplit() {
+    const vps = $('vps'); if (!vps) return;
+    if (!vpSplitEl) {
+      vpSplitEl = document.createElement('div'); vpSplitEl.id = 'vpSplit'; vpSplitEl.title = 'Drag to resize the drawing and the 3-D view (double-click: back to 60 / 40)'; vps.appendChild(vpSplitEl);
+      vpSplitEl.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0) return; e.preventDefault(); try { vpSplitEl.setPointerCapture(e.pointerId); } catch (err) { }
+        vpSplitEl.classList.add('drag'); let raf = 0;
+        const move = (ev) => {
+          const r = vps.getBoundingClientRect(), col = !!vps.dataset.stack, pFirst = (UI.split || {}).first === 'persp';
+          const a = col ? (ev.clientY - r.top) / r.height : (ev.clientX - r.left) / r.width;   // first pane's share
+          UI.split2d = Math.min(0.85, Math.max(0.15, pFirst ? 1 - a : a));
+          if (col) vps.style.gridTemplateRows = vpSizes(); else vps.style.gridTemplateColumns = vpSizes();
+          placeVpSplit();
+          if (!raf) raf = requestAnimationFrame(() => { raf = 0; resize(); draw(); sync3d(true); });
+        };
+        const up = () => { vpSplitEl.removeEventListener('pointermove', move); vpSplitEl.removeEventListener('pointerup', up); vpSplitEl.classList.remove('drag'); saveUI(); resize(); draw(); sync3d(true); };
+        vpSplitEl.addEventListener('pointermove', move); vpSplitEl.addEventListener('pointerup', up);
+      });
+      vpSplitEl.addEventListener('dblclick', () => { UI.split2d = 0.6; saveUI(); applyLayout(); });
+      if (window.ResizeObserver) new ResizeObserver(() => placeVpSplit()).observe(vps);
+    }
+    const on = layoutNow() === 'split';
+    vpSplitEl.style.display = on ? '' : 'none'; if (!on) return;
+    const first = (UI.split || {}).first === 'persp' ? $('vpPersp') : $('vp2d'), r = vps.getBoundingClientRect(), f = first.getBoundingClientRect(), col = !!vps.dataset.stack;
+    vpSplitEl.classList.toggle('col', col);
+    if (col) Object.assign(vpSplitEl.style, { left: '0', right: '0', width: '', top: (f.bottom - r.top - 4) + 'px', height: '10px', bottom: '' });
+    else Object.assign(vpSplitEl.style, { top: '0', bottom: '0', height: '', left: (f.right - r.left - 4) + 'px', width: '10px', right: '' });
   }
   /** Side view and Perspective (split layout): drag one by its name tab onto the other and drop it on that view's
    *  left / right / top / bottom half to put it on that side. A click without a drag still opens the view menu. */
