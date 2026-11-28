@@ -2144,6 +2144,23 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
     const [lo, hi] = cabZRange(d, room.Wr); return Math.max(lo, Math.min(hi, o));
   }
   /** the original stays where it is; the other copies follow it toward + (the right-hand wall as you face the speakers from the mic) */
+  /** a cabinet's rotation: pivot = its box centre in the side view; tilt + raises the front (the side facing the mic),
+   *  turn + swings the front toward the right-hand wall (as you face the speakers from the mic). th: in-plane angle
+   *  (CCW in the side view), ph: angle in the plan (x, z) plane. */
+  function cabRot(d) {
+    const tilt = +((d && d.tilt) || 0), turn = +((d && d.turn) || 0); if (!tilt && !turn) return null;
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (const p of (d && d.panels) || []) { x0 = Math.min(x0, p.x1, p.x2); x1 = Math.max(x1, p.x1, p.x2); y0 = Math.min(y0, p.y1, p.y2); y1 = Math.max(y1, p.y1, p.y2); }
+    if (!isFinite(x0)) return null;
+    const px = (x0 + x1) / 2, py = (y0 + y1) / 2, mc = typeof proj !== 'undefined' && proj.mic, fdir = mc && isFinite(mc.x) ? (mc.x < px ? -1 : 1) : -1;
+    const th = tilt * Math.PI / 180 * (fdir > 0 ? 1 : -1), ph = fdir * turn * Math.PI / 180;
+    return { px, py, ct: Math.cos(th), st: Math.sin(th), cp: Math.cos(ph), sp: Math.sin(ph) };
+  }
+  /** rotate a side-view point (and its sideways offset z) of a cabinet: {x, y, z} */
+  function rotPt(R, x, y, z = 0) {
+    const dx = x - R.px, dy = y - R.py, x1 = dx * R.ct - dy * R.st, y1 = dx * R.st + dy * R.ct;
+    return { x: R.px + x1 * R.cp - z * R.sp, y: R.py + y1, z: x1 * R.sp + z * R.cp };
+  }
   function copyOffsets(d) { const n = copiesOf(d), p = copyPitch(d); return Array.from({ length: n }, (_, k) => k * p); }
   /** copy offsets in 3-D across-width terms (the room's + side maps to +X or -X depending on which side the mic is) */
   function copyOffsets3(d) { const sd = (typeof room !== 'undefined' && room && room.side) || 1; return copyOffsets(d).map((o) => o * sd); }
@@ -5281,10 +5298,14 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
     return `<div class="copyrow" title="Identical copies of this cabinet side by side across its width (the 3-D view's X axis): this one stays where it is and the others are added toward the right-hand wall (as you face the speakers from the mic). Each copy is driven like this one and is heard by the mic from its own position; with the mic off they add up in phase.">
       <span>Copies</span><input class="num" id="cabCopies" type="text" inputmode="numeric" value="${n}" style="width:3.2em">
       <span>side by side, gap</span><input class="num" id="cabGap" data-len="1" type="text" inputmode="decimal" value="${toU(design.copyGap || 0)}" style="width:4.5em" ${n > 1 ? '' : 'disabled'}><span class="u">${USUF[unit()].trim()}</span>
-      ${n > 1 ? `<span class="note">row ${fmtL(rowW)} wide, ${fmtL(copyPitch(design))} centre to centre</span>` : ''}</div>`;
+      ${n > 1 ? `<span class="note">row ${fmtL(rowW)} wide, ${fmtL(copyPitch(design))} centre to centre</span>` : ''}
+      <span title="Tilt about the across-width axis, through the cabinet's centre: + raises the front (the side facing the mic). Applied first.">Tilt</span><input class="num" id="cabTilt" type="text" inputmode="decimal" value="${+(design.tilt || 0)}" style="width:3.6em"><span class="u">°</span>
+      <span title="Turn about the vertical axis, through the cabinet's centre (each copy turns in place): + swings the front toward the right-hand wall as you face the speakers from the mic. Applied after the tilt.">turn</span><input class="num" id="cabTurn" type="text" inputmode="decimal" value="${+(design.turn || 0)}" style="width:3.6em"><span class="u">°</span>
+      ${design.tilt || design.turn ? '<span class="note">shown in 3-D and in the sound; the side view stays upright for editing</span>' : ''}</div>`;
   }
   function bindCopyRow() {
     if ($('cabCopies')) $('cabCopies').onchange = (e) => { const v = Math.round(parseFloat(e.target.value)); if (!(v >= 1)) { e.target.value = copiesOf(design); return; } commit(); design.copies = Math.min(16, v); changed(); };
+    for (const [id, k] of [['cabTilt', 'tilt'], ['cabTurn', 'turn']]) if ($(id)) $(id).onchange = (e) => { const v = parseFloat(e.target.value); if (!isFinite(v) || Math.abs(v) > 180) { e.target.value = +(design[k] || 0); return; } commit(); design[k] = +v.toFixed(2); changed(); };
     if ($('cabGap')) $('cabGap').onchange = (e) => { const v = parseL(e.target.value); if (!(v >= 0)) { e.target.value = toU(design.copyGap || 0); return; } commit(); design.copyGap = v; changed(); };
   }
   /** Cabinet width (the dimension into the screen) lives in the pinned top of the side panel, so it is always in reach. */
@@ -6182,6 +6203,29 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
       objs.push({ key: 'driver:' + d.id, mesh: body, color: drvBody, edge: drvEdge, sel: s });
       objs.push({ key: 'driver:' + d.id, mesh: cone, color: drvCone, edge: drvEdge, sel: s });
     }
+    // rotation (tilt, then turn) of each cabinet's meshes, every copy about its own centre
+    {
+      const sd3 = (room && room.side) || 1;
+      const rot3 = (mesh, R, centres) => {
+        const f = (arr, stride, withN) => {
+          for (let i = 0; i < arr.length; i += stride) {
+            const X = arr[i], k = centres.reduce((b, c, j) => (Math.abs(X - c) < Math.abs(X - centres[b]) ? j : b), 0), Xc = centres[k];
+            const p = rotPt(R, arr[i + 1], arr[i + 2], (X - Xc) / sd3);
+            arr[i] = Xc + sd3 * p.z; arr[i + 1] = p.x; arr[i + 2] = p.y;
+            if (withN) { const n = rotPt({ px: 0, py: 0, ct: R.ct, st: R.st, cp: R.cp, sp: R.sp }, arr[i + 4], arr[i + 5], arr[i + 3] / sd3); arr[i + 3] = sd3 * n.z; arr[i + 4] = n.x; arr[i + 5] = n.y; }
+          }
+        };
+        f(mesh.t, 6, true); f(mesh.l, 3, false);
+      };
+      const Ra = cabRot(design), ca = copyOffsets3(design).map((o) => o + W / 2);
+      if (Ra) for (const ob of objs) if (/^(panel|arc|side|driver):/.test(ob.key)) rot3(ob.mesh, Ra, ca);
+      proj.cabs.forEach((d, i) => {
+        if (i === proj.active || !d) return;
+        const R = cabRot(d); if (!R) return;
+        const w2 = d.W || W, off = (W - w2) / 2 + sd3 * (cabZ(d) - cabZ(design)), cs = copyOffsets3(d).map((oc) => off + oc + w2 / 2);
+        for (const ob of objs) if (ob.key === 'other:' + i) rot3(ob.mesh, R, cs);
+      });
+    }
     // the room the mic hears: floor, ceiling, back wall and side walls as faint slabs (open at the front, 1.5 m past
     // the mic), and the mic itself. Across the width, the cabinets' middle plane is W / 2; + is toward the right-hand
     // wall as you face the speakers from the mic. Left out of the camera's framing so the cabinets stay in view.
@@ -6224,7 +6268,7 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
   }
   function sync3dNow() {
     const shown = shownVps().filter((id) => id !== '2d'); if (!design || !shown.length) return;
-    const sig = JSON.stringify([micOn() ? [proj.mic, room] : 0, proj.cabs.map((d, i) => (i === proj.active ? 0 : [d.panels, d.W, d.t, d.drivers, d.copies, d.copyGap, d.off])), design.panels, design.drivers, design.copies, design.copyGap, design.off, design.drivers.map((d) => { const m = driverDims(d.key); return [m.outer, m.depth, m.cutout]; }), design.W, design.t, design.material, sel, UI.mode3d, UI.sides, C.bg, C.accent, unit()]);
+    const sig = JSON.stringify([micOn() ? [proj.mic, room] : 0, proj.cabs.map((d, i) => (i === proj.active ? 0 : [d.panels, d.W, d.t, d.drivers, d.copies, d.copyGap, d.off, d.tilt, d.turn])), design.panels, design.drivers, design.copies, design.copyGap, design.off, design.tilt, design.turn, design.drivers.map((d) => { const m = driverDims(d.key); return [m.outer, m.depth, m.cutout]; }), design.W, design.t, design.material, sel, UI.mode3d, UI.sides, C.bg, C.accent, unit()]);
     const dirty = sig !== sig3; sig3 = sig;
     if (dirty) VPS.forEach((v) => { v.stale = true; });
     let objs = null;
@@ -6761,7 +6805,7 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
   // from it reads like the usual 1 m response. Directivity and the floor are not modelled beyond the radiation space.
   const micOn = () => !!(proj.mic && proj.mic.on !== false && isFinite(proj.mic.x));
   /** where each radiator of a cabinet sits: {x, y, nx, ny} (mm, outward normal), in the solver's radiator order */
-  function radGeo(d, A2, Pp) {
+  function radGeo(d, A2, Pp, raw) {   // raw: without the cabinet's rotation (where the mic's default spot is measured from)
     const out = Pp.radiators.map((r) => {
       const m = /path (\d+) (start|end)/.exec(r.label || '');
       if (m) {
@@ -6779,6 +6823,8 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
       }
       return null;
     });
+    const R = raw ? null : cabRot(d);
+    if (R) out.forEach((g) => { if (!g) return; const p = rotPt(R, g.x, g.y), n = rotPt({ px: 0, py: 0, ct: R.ct, st: R.st, cp: R.cp, sp: R.sp }, g.nx, g.ny); g.x = p.x; g.y = p.y; g.z = p.z; g.nx = n.x; g.ny = n.y; });
     out.free = 1 / (2 * (d.space || 1));
     out.copies = copyOffsets(d);   // sideways offsets of the copies (mm)
     out.zc = cabZ(d);              // the cabinet's own sideways spot in the room   // its pressure in free space (4pi): the floor and wall come back as image sources
@@ -6788,11 +6834,11 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
   const geoCache = new Map();
   /** a cabinet's analysis, solver network and radiator positions (the one on screen uses the live analysis) */
   function cabGeo(d) {
-    if (d === design) { if (!A || !A.net || !A.net.drivers.length) return null; try { const Pp = HC.prepare(A.net); return { A, Pp, geo: radGeo(d, A, Pp) }; } catch (e) { return null; } }
+    if (d === design) { if (!A || !A.net || !A.net.drivers.length) return null; try { const Pp = HC.prepare(A.net); return { A, Pp, geo: radGeo(d, A, Pp, true) }; } catch (e) { return null; } }
     const key = JSON.stringify([d.panels, d.paths, d.drivers, d.W, d.t, d.boundaries, d.arcs]);
     const c = geoCache.get(d); if (c && c.key === key) return c.v;
     const keep = design; let v = null;
-    try { designLive = keep; design = d; const A2 = HG.analyse(d, libFn); if (A2.net && A2.net.drivers.length) { const Pp = HC.prepare(A2.net); v = { A: A2, Pp, geo: radGeo(d, A2, Pp) }; } }
+    try { designLive = keep; design = d; const A2 = HG.analyse(d, libFn); if (A2.net && A2.net.drivers.length) { const Pp = HC.prepare(A2.net); v = { A: A2, Pp, geo: radGeo(d, A2, Pp, true) }; } }
     catch (e) { v = null; } finally { design = keep; designLive = null; try { HG.computeJoints(design); } catch (e) { } }
     geoCache.set(d, { key, v }); return v;
   }
@@ -6888,13 +6934,13 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
     const list = geo.map((g) => {
       if (!g) return null;
       const cps = (geo.copies || [0]).map((c) => c + (geo.zc || 0));   // every copy, at its spot in the room
-      if (!rm) return cps.map((zc) => ({ d: Math.max(0.05, Math.hypot(mc.x - g.x, mc.y - g.y, zc - mz) / 1000), n: [0, 0, 0, 0, 0] }));
+      if (!rm) return cps.map((zc) => ({ d: Math.max(0.05, Math.hypot(mc.x - g.x, mc.y - g.y, zc + (g.z || 0) - mz) / 1000), n: [0, 0, 0, 0, 0] }));
       const out = [];
       const xs = [[g.x, 0]]; if (rm.wall) xs.push([2 * rm.xw - g.x, 1]);
       const ys = chain(g.y - rm.yf, rm.H, rm.floor, rm.ceil, 8);
       const a0 = -rm.Wr / 2;   // left side wall (the room's centre is z = 0)
       for (const zc of cps) {   // every copy of the cabinet, at its own sideways position
-      const zs = rm.sides ? chain(zc - a0, rm.Wr, true, true, 6) : [[zc - a0, 0, 0]];
+      const zs = rm.sides ? chain(zc + (g.z || 0) - a0, rm.Wr, true, true, 6) : [[zc + (g.z || 0) - a0, 0, 0]];
       for (const [x, nw] of xs) for (const [y, nf, nc] of ys) for (const [z, nl, nr] of zs) {
         const amax = Math.pow(rmax.wall || 1, nw) * Math.pow(rmax.floor || 1, nf) * Math.pow(rmax.ceil || 1, nc) * Math.pow(rmax.sides || 1, nl + nr);
         if (amax < 0.02) continue;
