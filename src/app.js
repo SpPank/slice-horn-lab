@@ -74,7 +74,7 @@
   function snapshot() { return JSON.stringify(design); }
   // ---- a project holds several cabinets (a sub and a top, say), each a full design with its own width, drivers and DSP.
   // `design` is always the one on screen; the others wait in proj.cabs. Each keeps its own undo history.
-  const proj = { cabs: [], active: 0, hist: [], stack: true, mic: { auto: true, on: true, floor: true, wall: true, gap: 0 } };
+  const proj = { cabs: [], active: 0, hist: [], stack: true, mic: { auto: true, on: true, floor: true, wall: true, gap: 0, ceil: true, ceilH: 3657.6 } };
   let scrub = null;   // a number being dragged (TouchDesigner style); commit() keeps a whole drag as one undo step
   function commit() { if (scrub) { if (scrub.committed) return; scrub.committed = true; } undo.push(snapshot()); if (undo.length > 120) undo.shift(); redo.length = 0; }
   function doUndo() { if (!undo.length) return; if (cmd) endCmd(); redo.push(snapshot()); design = JSON.parse(undo.pop()); sel = []; changed(); renderSnap(); }
@@ -1414,6 +1414,7 @@
     if (e.button === 1 || e.button === 2 || spaceDown) { drag = { kind: 'pan', sx, sy, tx: view.tx, ty: view.ty, click: true, button: e.button }; return; }
     if (RH() && cmdWantsPoint()) { cmdGotPoint(cmdPoint(wx, wy)); return; }   // a running command is asking for a point
     if (micOn() && e.button === 0) { const [mx, my] = w2s(proj.mic.x, proj.mic.y); if (Math.hypot(sx - mx, sy - (my + 6)) < 15) { drag = { kind: 'mic', moved: false }; draw(); return; } }
+    if (micOn() && e.button === 0 && room && room.ceil) { const [, cys] = w2s(0, room.yc); if (Math.abs(sy - cys) < 7) { drag = { kind: 'ceil' }; cv.style.cursor = 'ns-resize'; draw(); return; } }
     if (micOn() && e.button === 0 && room && room.wall) { const [wxs, wys] = w2s(room.xw, room.yf); if (Math.abs(sx - wxs) < 7 && (!room.floor || sy <= wys + 4)) { drag = { kind: 'wall' }; cv.style.cursor = 'ew-resize'; draw(); return; } }
     if (tool === 'select') {
       const h = hit(wx, wy), picking = RH() && !!(cmd && cmd.step && cmd.step.select);
@@ -1503,6 +1504,7 @@
       if (drag.kind === 'pan') { view.tx = drag.tx + sx - drag.sx; view.ty = drag.ty + sy - drag.sy; if (hyp(sx - drag.sx, sy - drag.sy) > 3) { drag.click = false; view.auto = false; } draw(); return; }
       if (drag.kind === 'marquee') { drag.x2 = wx; drag.y2 = wy; draw(); return; }
       if (drag.kind === 'mic') { proj.mic.x = wx; proj.mic.y = wy; proj.mic.auto = false; drag.moved = true; micLive(); return; }
+      if (drag.kind === 'ceil' && room) { let H = wy - room.yf; if (snapMode().step) H = Math.round(H / snapMode().step) * snapMode().step; proj.mic.ceilH = Math.max(300, H); roomUpdate(); micLive(); return; }
       if (drag.kind === 'wall' && room) { let g = room.side * (wx - room.back); if (snapMode && snapMode().step) g = Math.round(g / snapMode().step) * snapMode().step; proj.mic.gap = Math.max(0, g); roomUpdate(); micLive(); return; }
       if (drag.kind === 'pend' || drag.kind === 'bend') {
         const arr = drag.kind === 'pend' ? design.panels : design.boundaries;
@@ -1585,6 +1587,7 @@
   });
   cv.addEventListener('pointerup', (e) => {
     if (e.button === 0 && !(cmd && cmd.step)) rh.dist = rh.ang = null;   // a typed distance / angle lasts for one point
+    if (drag && drag.kind === 'ceil') { drag = null; cv.style.cursor = ''; simulate(); saveProject(); draw(); return; }
     if (drag && drag.kind === 'wall') { drag = null; cv.style.cursor = ''; simulate(); saveProject(); draw(); return; }
     if (drag && drag.kind === 'mic') { drag = null; if (micMoved) { cancelAnimationFrame(micMoved); micMoved = 0; } simulate(); saveProject(); draw(); return; }
     if (drag) {
@@ -2044,8 +2047,14 @@
         ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke(); hatch(Math.min(ax, bx), ay, Math.max(ax, bx), by, -8, 8);
         ctx.textAlign = 'left'; ctx.textBaseline = 'top'; ctx.fillText('Floor', Math.min(ax, bx) + 6, ay + 10);
       }
+      if (room.ceil) {
+        const xa = room.wall ? (room.side > 0 ? X0 : room.xw) : X0, xb = room.wall ? (room.side > 0 ? room.xw : X1) : X1;
+        const [ax, ay] = w2s(xa, room.yc), [bx, by] = w2s(xb, room.yc);
+        ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke(); hatch(Math.min(ax, bx), ay, Math.max(ax, bx), by, -8, -8);
+        ctx.textAlign = 'left'; ctx.textBaseline = 'bottom'; ctx.fillText(`Ceiling · ${fmtL(room.H)} up`, Math.min(ax, bx) + 6, ay - 10);
+      }
       if (room.wall) {
-        const [ax, ay] = w2s(room.xw, room.floor ? room.yf : Y0), [bx, by] = w2s(room.xw, Y1);
+        const [ax, ay] = w2s(room.xw, room.floor ? room.yf : Y0), [bx, by] = w2s(room.xw, room.ceil ? room.yc : Y1);
         const out = (w2s(room.xw + room.side * 10, 0)[0] - ax) > 0 ? 8 : -8;   // hatch on the far side
         ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke(); hatch(ax, Math.min(ay, by), bx, Math.max(ay, by), out, 8);
         ctx.save(); ctx.translate(ax + out * 1.6, (ay + by) / 2); ctx.rotate(-Math.PI / 2); ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('Back wall', 0, 0); ctx.restore();
@@ -3555,7 +3564,7 @@
 
   function loadDesign(d) {
     if (d && Array.isArray(d.cabs) && d.cabs.length && d.cabs.every((c) => c && Array.isArray(c.panels))) {   // a whole project
-      commit(); proj.cabs = d.cabs.map((c) => Object.assign(baseDesign('Cabinet'), c)); proj.hist = []; proj.stack = d.stack !== false; if (d.mic && typeof d.mic === 'object') proj.mic = Object.assign({ auto: true, on: true, floor: true, wall: true, gap: 0 }, d.mic);
+      commit(); proj.cabs = d.cabs.map((c) => Object.assign(baseDesign('Cabinet'), c)); proj.hist = []; proj.stack = d.stack !== false; if (d.mic && typeof d.mic === 'object') proj.mic = Object.assign({ auto: true, on: true, floor: true, wall: true, gap: 0, ceil: true, ceilH: 3657.6 }, d.mic);
       proj.active = Math.max(0, Math.min(proj.cabs.length - 1, d.active || 0)); design = proj.cabs[proj.active]; undo.length = 0; redo.length = 0; showCab(); return;
     }
     if (!d || !Array.isArray(d.panels)) throw new Error('bad');
@@ -4376,7 +4385,7 @@
   /** the floor (the bottom of the lowest cabinet) and the back wall (behind the cabinets, on the side away from the mic) */
   let room = null;
   function roomUpdate() {
-    const mc = proj.mic; room = null; if (!mc || !(mc.floor || mc.wall)) return;
+    const mc = proj.mic; room = null; if (!mc || !(mc.floor || mc.wall || mc.ceil)) return;
     const list = proj.cabs.length ? proj.cabs.map((d, i) => (i === proj.active ? design : d)) : [design];
     let y0 = Infinity, x0 = Infinity, x1 = -Infinity, bot = null, botB = null;
     for (const d of list) { const b = boxOf(d); if (b) { if (b.y0 < y0) { y0 = b.y0; bot = d; botB = b; } x0 = Math.min(x0, b.x0); x1 = Math.max(x1, b.x1); } }
@@ -4385,27 +4394,35 @@
     // the gap is from the back of the bottom cabinet (the one on the floor); a cabinet sticking out further back holds the wall off
     const back = side > 0 ? botB.x1 : botB.x0, far = side > 0 ? x1 : x0;
     let xw = back + side * gap; const held = side * (far - xw) > 0; if (held) xw = far;
-    room = { floor: !!mc.floor, wall: !!mc.wall, yf: y0, xw, side, x0, x1, back, held, bottom: bot && (bot.name || 'the bottom cabinet'), gap: side * (xw - back) };
+    const H = Math.max(300, mc.ceilH || 3657.6);   // ceiling height above the floor
+    room = { floor: !!mc.floor, wall: !!mc.wall, ceil: !!mc.ceil, H, yc: y0 + H, yf: y0, xw, side, x0, x1, back, held, bottom: bot && (bot.name || 'the bottom cabinet'), gap: side * (xw - back) };
   }
   /** pressure at the mic from one solve of a cabinet, given its radiator positions */
   function micP(s, geo, f) {
     const mc = proj.mic, w = 2 * Math.PI * f, c = HC.AIR.c;
     const r0 = Math.hypot(mc.x - mc.ax, mc.y - mc.ay) / 1000;   // time zero: sound leaving the anchor
-    const rm = room, imgs = !!(rm && (rm.floor || rm.wall)), k = imgs ? geo.free : 1;
+    const rm = room, imgs = !!(rm && (rm.floor || rm.wall || rm.ceil)), k = imgs ? geo.free : 1, CEIL_R = 0.85, NCH = 8;   // ceiling reflects 85 % per bounce (drywall at bass); 8 round trips
     let p = { r: 0, i: 0 };
     s.rad.forEach((r, i) => {
       const g = geo && geo[i];
       if (!g || !r.p1) { if (r.p1) p = HC.add(p, r.p1); return; }
-      // the source and its mirror images in the floor and the back wall (rigid, perfectly reflecting)
-      const pts = [[g.x, g.y]];
+      // the source and its mirror images. Floor and back wall are rigid. Floor and ceiling face each other, so their images
+      // form a chain at heights 2nH ± h (n round trips, n ceiling bounces): each ceiling bounce keeps CEIL_R of the pressure,
+      // which is what makes the chain settle (two perfectly hard parallel surfaces would ring forever at the room modes)
+      const pts = [[g.x, g.y, 1]];
       if (imgs) {
-        if (rm.floor) pts.push([g.x, 2 * rm.yf - g.y]);
-        if (rm.wall) pts.push([2 * rm.xw - g.x, g.y]);
-        if (rm.floor && rm.wall) pts.push([2 * rm.xw - g.x, 2 * rm.yf - g.y]);
+        const h = g.y - rm.yf, ys = [[h, 1]];
+        if (rm.floor && rm.ceil) {
+          for (let n = -NCH; n <= NCH; n++) { const a = Math.pow(CEIL_R, Math.abs(n)); if (n) ys.push([2 * n * rm.H + h, a]); ys.push([2 * n * rm.H - h, a]); }
+        } else if (rm.floor) ys.push([-h, 1]);
+        else if (rm.ceil) ys.push([2 * rm.H - h, CEIL_R]);
+        const xs = [g.x]; if (rm.wall) xs.push(2 * rm.xw - g.x);
+        pts.length = 0;
+        for (const x of xs) for (const [y, a] of ys) pts.push([x, rm.yf + y, a]);
       }
-      for (const [x, y] of pts) {
+      for (const [x, y, a] of pts) {
         const dist = Math.max(0.05, Math.hypot(mc.x - x, mc.y - y) / 1000);
-        p = HC.add(p, HC.mul(HC.scl(r.p1, k / dist), HC.cexp({ r: 0, i: -w * (dist - r0) / c })));
+        p = HC.add(p, HC.mul(HC.scl(r.p1, a * k / dist), HC.cexp({ r: 0, i: -w * (dist - r0) / c })));
       }
     });
     return p;
@@ -4422,7 +4439,8 @@
       <label class="row" title="A rigid floor under the lowest cabinet: every source gets a mirror image below it"><input type="checkbox" id="micFloor" ${mc.floor ? 'checked' : ''}> Floor</label>
       <label class="row" title="A rigid wall behind the cabinets (the side away from the mic), at this gap from the back of the furthest-back cabinet"><input type="checkbox" id="micWall" ${mc.wall ? 'checked' : ''}> Back wall, <input type="text" id="micGap" class="num" style="width:4.5em" value="${toU(room && room.wall ? room.gap : mc.gap || 0)}" ${mc.wall ? '' : 'disabled'}> ${USUF[unit()].trim()} behind ${esc(room && room.bottom ? room.bottom : 'the bottom cabinet')}</label>
       ${room && room.wall && room.held ? '<span class="note warn">A cabinet above sticks out further back, so the wall can\'t come closer.</span>' : ''}
-      ${mc.wall ? '<span class="note">Drag the wall in the drawing to move it.</span>' : ''}
+      <label class="row" title="A ceiling this high above the floor, reflecting 85 % per bounce (drywall at bass). With the floor it makes a chain of reflections; the floor-to-ceiling mode is at 172 / height in m (Hz)."><input type="checkbox" id="micCeil" ${mc.ceil ? 'checked' : ''}> Ceiling <input type="text" id="micCeilH" class="num" style="width:4.5em" value="${toU(mc.ceilH || 3657.6)}" ${mc.ceil ? '' : 'disabled'}> ${USUF[unit()].trim()} up</label>
+      ${mc.wall || mc.ceil ? '<span class="note">Drag the wall or ceiling in the drawing to move it.</span>' : ''}
       ${(() => { const want = mc.floor && mc.wall ? 2 : mc.floor || mc.wall ? 1 : 0.5, sp = design.space || 1; return sp !== want ? `<span class="note warn" title="Design → Radiation space sets how the room loads the driver (its radiation impedance); the mic adds the reflections themselves.">Radiation space is ${({ 0.5: '4π', 1: '2π', 2: '1π', 4: '½π' })[sp] || sp}: ${({ 0.5: '4π free space', 1: '2π on the floor', 2: '1π floor + wall' })[want]} matches this room's loading.</span>` : ''; })()}` : ''}</div>`;
   }
   function bindMicBar() {
@@ -4430,6 +4448,8 @@
     if ($('micReset')) $('micReset').onclick = () => { proj.mic.auto = true; simulate(); saveProject(); draw(); };
     if ($('micFloor')) $('micFloor').onchange = (e) => { proj.mic.floor = e.target.checked; simulate(); saveProject(); draw(); };
     if ($('micWall')) $('micWall').onchange = (e) => { proj.mic.wall = e.target.checked; simulate(); saveProject(); draw(); };
+    if ($('micCeil')) $('micCeil').onchange = (e) => { proj.mic.ceil = e.target.checked; simulate(); saveProject(); draw(); };
+    if ($('micCeilH')) $('micCeilH').onchange = (e) => { const v = parseL(e.target.value); if (isFinite(v) && v >= 300) proj.mic.ceilH = v; simulate(); saveProject(); draw(); };
     if ($('micGap')) $('micGap').onchange = (e) => { const v = parseL(e.target.value); if (isFinite(v) && v >= 0) proj.mic.gap = v; simulate(); saveProject(); draw(); };
   }
   /** another cabinet's pressure response (with its own DSP and drive), on the same frequencies as R. Cached. */
@@ -4554,7 +4574,7 @@
   if (!design) design = makePreset(DEF ? 'default' : 'th');
   try {   // the other cabinets of the project (the one on screen is shl.design)
     const pj = JSON.parse(LS.get('shl.project') || 'null');
-    if (pj && pj.mic && typeof pj.mic === 'object') proj.mic = Object.assign({ auto: true, on: true, floor: true, wall: true, gap: 0 }, pj.mic);
+    if (pj && pj.mic && typeof pj.mic === 'object') proj.mic = Object.assign({ auto: true, on: true, floor: true, wall: true, gap: 0, ceil: true, ceilH: 3657.6 }, pj.mic);
     if (pj && Array.isArray(pj.cabs) && pj.cabs.length > 1 && pj.cabs[pj.active] === null) { proj.cabs = pj.cabs.map((d, i) => (i === pj.active ? design : Object.assign(baseDesign('Cabinet'), d))); proj.active = pj.active; proj.stack = pj.stack !== false; }
   } catch (e) { /* one cabinet */ }
   if (!proj.cabs.length) proj.cabs = [design];
