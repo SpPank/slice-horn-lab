@@ -6832,26 +6832,6 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
       m.querySelector('#aPre').onchange = (e) => { if (e.target.value) add(makePreset(e.target.value)); };
     });
   }
-  /** an acoustic panel as a cabinet: 2 x 4 ft, 4" deep, a fabric face toward the mic, filled with 48 kg/m3 board, standing
-   *  on the floor against the back wall beside the sub. It copies, moves, tilts, pans and hides like any cabinet. */
-  function addPanelCab() {
-    const sub = subCab(), sb = boxOf(sub); if (!sb) { flash('Draw a cabinet first.'); return; }
-    roomUpdate();
-    const rm = room, side = rm ? rm.side : ((proj.mic && proj.mic.side) || 1), dep = 101.6, hgt = 1219.2, t = 18;
-    const xb = rm && rm.wall ? rm.xw : side > 0 ? sb.x1 : sb.x0, yb = rm ? rm.yf : sb.y0;   // the back wall (else the sub's back) and the floor
-    const xa = xb - side * dep, x0 = Math.min(xa, xb), x1 = Math.max(xa, xb), y1 = yb + hgt;
-    const n = proj.cabs.filter((c) => c && /^Acoustic panel/.test(c.name || '')).length + 1;
-    const d = Object.assign(baseDesign('Acoustic panel' + (n > 1 ? ' ' + n : '')), { W: 609.6 - 2 * t, t, snap: design.snap, autoPaths: false, xover: { on: false, lp: 100, hp: 0 } });
-    const fx = side > 0 ? x0 : x1, bx = side > 0 ? x1 : x0;   // the face toward the mic is fabric; the back, top and bottom are boards
-    P(d, x0 + t / 2, yb + t / 2, x1 - t / 2, yb + t / 2); P(d, x0 + t / 2, y1 - t / 2, x1 - t / 2, y1 - t / 2);   // (board ends grow t/2 at the joints)
-    P(d, bx - side * t / 2, yb + t, bx - side * t / 2, y1 - t);
-    P(d, fx + side * t / 2, yb + t, fx + side * t / 2, y1 - t); d.panels[3].fabric = true;
-    d.fills = [{ id: ++d.seq, x: (x0 + x1) / 2, y: (yb + y1) / 2, amt: 1, dens: 48 }]; d.linings = [];
-    const sw = (sub.W || 500) + 2 * (sub.t || 18), row = (copiesOf(sub) - 1) * copyPitch(sub);
-    d.off = Math.round(cabZ(sub) + row + sw / 2 + 152.4 + 304.8);   // 6" to the side of the sub (and its copies)
-    proj.cabs[proj.active] = design; parkHist(); proj.cabs.push(d); proj.active = proj.cabs.length - 1; design = d;
-    showCab(); flash('Added an acoustic panel (a cabinet): 2 × 4 ft, 4" of 48 kg/m³ behind a fabric face, on the floor against the back wall. Copy, move, tilt, pan or hide it like any cabinet.');
-  }
   function delCab(i) {
     if (proj.cabs.length < 2) return;
     if (!confirm(`Remove “${proj.cabs[i].name}” from this project? Download the project first if you want to keep it.`)) return;
@@ -7205,16 +7185,14 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
   /** the room's acoustic panels: surface, position, size, thickness and density */
   function panelsHtml() {
     const ps = proj.mic.panels || [], U = USUF[unit()].trim(), n = (id, i, k, v, wd) => `<input class="num" type="text" data-pn="${i}" data-k="${k}" ${k === 'dens' ? '' : 'data-len="1"'} value="${v}" style="width:${wd || 4.2}em" title="${k}">`;
-    const ab = (room && room.absorbers) || [], SN = { back: 'the back wall', floor: 'the floor', ceil: 'the ceiling', left: 'the left wall', right: 'the right wall' };
-    const abHtml = ab.length ? `<div class="note">${ab.map((a) => a.ok ? `<b>${esc(a.name)}</b> absorbs on ${SN[a.sf]}: ${fmtL(a.d)} of ${a.dens} kg/m³${a.ag > 1 ? ` over a ${fmtL(a.ag)} air gap` : ''}` : `<b>${esc(a.name)}</b> stands free (${fmtL(a.gap)} off ${SN[a.sf]}): it soaks the sound that passes through it, ${fmtL(a.thick)} of ${a.dens} kg/m³ at its thinnest`).join(' · ')}</div>` : '';
-    return `<div class="roomsl panels"><div class="row"><b>Acoustic panels</b> <span class="note">each panel is a cabinet (a fabric-faced box filled with fiberglass): copy, move, tilt, pan or hide it like any other. Against a wall, the floor or the ceiling it soaks the reflection that lands on it; standing free, the sound that passes through it</span> <button id="panAdd" title="Add an acoustic panel cabinet">+ Add panel</button></div>${ps.length ? '<div class="note">Panels from an older project (flat on a surface, not cabinets):</div>' : ''}${abHtml}
+    if (!ps.length) return '';   // panels are cabinets now; only an older project's flat panels are listed, to edit or remove
+    return `<div class="roomsl panels"><div class="row"><b>Flat panels</b> <span class="note">from an older project: fiberglass straight on a surface. Acoustic panels are cabinets now</span></div>
       ${ps.map((q, i) => { const S = SURF[q.surf] || SURF.back; return `<div class="panrow">
         <select data-pn="${i}" data-k="surf">${Object.entries(SURF).map(([k, v]) => `<option value="${k}" ${k === q.surf ? 'selected' : ''}>${v[0]}</option>`).join('')}</select>
         <span>${S[1]}</span>${n('', i, 'u', toU(q.u))}<span>${S[2]}</span>${n('', i, 'v', toU(q.v))}<span>size</span>${n('', i, 'w', toU(q.w))}<span>×</span>${n('', i, 'h', toU(q.h))}<span>${U}, thick</span>${n('', i, 'd', toU(q.d), 3.6)}<span>${U},</span>${n('', i, 'dens', q.dens, 3.2)}<span>kg/m³</span>
         <button data-pdel="${i}" title="Remove this panel">×</button></div>`; }).join('')}</div>`;
   }
   function bindMicBar() {
-    if ($('panAdd')) $('panAdd').onclick = addPanelCab;
     document.querySelectorAll('#legend2 [data-pn]').forEach((el) => { el.onchange = () => {
       const q = proj.mic.panels[+el.dataset.pn], k = el.dataset.k; if (!q) return;
       if (k === 'surf') q.surf = el.value;
@@ -7411,7 +7389,7 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
   new ResizeObserver(() => { const cr = chartCv.getBoundingClientRect(); chartCv.width = Math.round(cr.width * view.dpr); chartCv.height = Math.round(cr.height * view.dpr); drawChart(); }).observe(chartCv);
   regenAutoPaths();   // a design saved or shipped without its paths (the default project) gets them before the first solve
   analyse(); resize(); renderCabTabs();
-  window.SHL = { stack: () => stackSeries(), quantizeBuild, quantizeIn, get design() { return design; }, get A() { return A; }, get R() { return R; }, get proj() { return proj; }, get room() { return room; }, roomUpdate, switchCab, addCab, addPanelCab, changed, w2s, s2w, hit: (x, y) => hit(...s2w(x, y)), moveDriverTo, driverHits, get drag() { return drag; },
+  window.SHL = { stack: () => stackSeries(), quantizeBuild, quantizeIn, get design() { return design; }, get A() { return A; }, get R() { return R; }, get proj() { return proj; }, get room() { return room; }, roomUpdate, switchCab, addCab, changed, w2s, s2w, hit: (x, y) => hit(...s2w(x, y)), moveDriverTo, driverHits, get drag() { return drag; },
     makePreset,   // the built-in designs, for other local tools (the 3D Modeler lists and opens them)
     UI, runCmd, setControls, setLayout, get sel() { return sel; }, set sel(v) { sel = v; refreshSide(); draw(); }, get cmd() { return cmd; }, get view3d() { return VPS.map((v) => ({ id: v.id, v3: v.v3 })); } };
 })();
