@@ -151,6 +151,8 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .posbar button.pan.shelf { border-color: #b08050; color: #c09060; }
 .cabtabs button.pan.on { background: #e0a85a; color: #1b1b1b; }
 .cabtabs button.pan.shelf.on { background: #b08050; color: #1b1b1b; }
+.cabtabs button.pan.couch { border-color: #7d90a8; color: #9fb2c8; }
+.cabtabs button.pan.couch.on { background: #7d90a8; color: #1b1b1b; }
 .posbar .wnote { font-size: 11px; color: var(--muted); }
 .wbar .copyrow { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin-bottom: 6px; font-size: 12px; color: var(--ink); }
 .wbar .copyrow > span:first-child { font-weight: 600; }
@@ -4381,7 +4383,7 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
         if (q._box) { const b = q._box; r[0] = b.x0; r[1] = b.x1; r[2] = b.y0; r[3] = b.y1; }
         if (q._rot) { const b = q._box, R = q._rot, xs = [[b.x0, b.z0], [b.x1, b.z0], [b.x0, b.z1], [b.x1, b.z1]].map(([x, z]) => R.px + (x - R.px) * R.cp - (z - b.zc) * R.sp); r[0] = Math.min(...xs); r[1] = Math.max(...xs); r[2] = b.y0; r[3] = b.y1; }
         const [a1, b1] = w2s(r[0], r[2]), [a2, b2] = w2s(r[1], r[3]);
-        const pc2 = q.kind === 'shelf' ? '#9a6a3c' : '#e0a85a';
+        const pc2 = KIND(q).col;
         ctx.fillStyle = rgba(pc2, q.surf === 'left' || q.surf === 'right' ? 0.12 : 0.45); ctx.fillRect(Math.min(a1, a2), Math.min(b1, b2), Math.abs(a2 - a1), Math.abs(b2 - b1));
         ctx.strokeStyle = pc2; ctx.setLineDash(q.surf === 'left' || q.surf === 'right' ? [4, 3] : []); ctx.strokeRect(Math.min(a1, a2), Math.min(b1, b2), Math.abs(a2 - a1), Math.abs(b2 - b1)); ctx.setLineDash([]);
       }
@@ -5416,20 +5418,21 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
   function posBarHtml() {
     const U = USUF[unit()].trim(), q = panSel(), cap = (t) => t[0].toUpperCase() + t.slice(1);
     if (q) {
-      const S = SURF[q.surf] || SURF.back, sh = q.kind === 'shelf', n = Math.max(1, Math.round(q.copies || 1));
+      const S = SURF[q.surf] || SURF.back, K = KIND(q), fl = !!K.floor, n = Math.max(1, Math.round(q.copies || 1));
       const f = (k, v, w = 4.6, len = true) => `<input class="num" type="text" inputmode="decimal" ${len ? 'data-len="1"' : ''} data-pp="${k}" value="${v}" style="width:${w}em">`;
+      const what = K.label.toLowerCase(), off = q.surf === 'floor' ? 'floor' : q.surf === 'ceil' ? 'ceiling' : 'wall';
       return `<div class="tunebar posbar" data-bar="pos"><span class="tunettl">Position</span>
-        <div class="possec"><div class="poshead">${esc(q.name || (sh ? 'Shelf' : 'Panel'))}</div>
-        <div class="posrow"><span>Goes on</span><select data-pp="surf" aria-label="Surface">${Object.entries(SURF).filter(([k]) => !sh || /^(back|left|right)$/.test(k)).map(([k, v]) => `<option value="${k}" ${k === q.surf ? 'selected' : ''}>${v[0]}</option>`).join('')}</select>
+        <div class="possec"><div class="poshead">${esc(q.name || K.label)}</div>
+        <div class="posrow"><span>Goes on</span><select data-pp="surf" aria-label="Surface">${Object.entries(SURF).filter(([k]) => !fl || /^(back|left|right)$/.test(k)).map(([k, v]) => `<option value="${k}" ${k === q.surf ? 'selected' : ''}>${v[0]}</option>`).join('')}</select>
           <span>${cap(S[1])}</span>${f('u', toU(q.u))}<span class="u">${U}</span>
-          ${sh ? '<span class="note">standing on the floor</span>' : `<span>${S[2]}</span>${f('v', toU(q.v))}<span class="u">${U}</span>`}</div>
-        <div class="posrow" title="How far it stands off ${q.surf === 'floor' ? 'the floor' : q.surf === 'ceil' ? 'the ceiling' : 'the wall'}: an air space behind ${sh ? 'the shelf' : 'the fiberglass, which makes it absorb lower'}"><span>Air gap (off the ${q.surf === 'floor' ? 'floor' : q.surf === 'ceil' ? 'ceiling' : 'wall'})</span>${f('gap', toU(q.gap || 0))}<span class="u">${U}</span></div>
+          ${fl ? '<span class="note">standing on the floor</span>' : `<span>${S[2]}</span>${f('v', toU(q.v))}<span class="u">${U}</span>`}</div>
+        <div class="posrow" title="How far it stands off the ${off}${kindOf(q) === 'fiber' ? ': an air space behind the fiberglass, which makes it absorb lower' : ''}${fl ? '. More than 3" and it stands free: it only blocks what passes through it' : ''}"><span>Air gap (off the ${off})</span>${f('gap', toU(q.gap || 0))}<span class="u">${U}</span></div>
         <div class="posrow"><span>Width</span>${f('w', toU(q.w))}<span class="u">${U}</span>
           <span>Copies</span>${f('copies', n, 3.2, false)}<span>side by side, gap</span>${f('copyGap', toU(q.copyGap || 0))}<span class="u">${U}</span>
           ${n > 1 ? `<span class="note">copies go ${q.surf === 'left' || q.surf === 'right' ? 'out from the back wall' : 'toward the right-hand wall'}</span>` : ''}</div>
-        <div class="posrow" title="Turn about the vertical axis through each copy's own centre: + swings its face toward the right-hand wall as you face the speakers from the mic. A turned copy stands off the surface at an angle: it soaks what passes through it (on the way to the wall and back) instead of lying flat as a layer.">
+        ${kindOf(q) === 'couch' ? '' : `<div class="posrow" title="Turn about the vertical axis through each copy's own centre: + swings its face toward the right-hand wall as you face the speakers from the mic. A turned copy stands off the surface at an angle: it soaks what passes through it (on the way to the wall and back) instead of lying flat as a layer.">
           ${Array.from({ length: n }, (_, k) => `<span>${k ? '' : 'Pan'}${n > 1 ? ' ' + (k + 1) : ''}</span><input class="num" type="text" inputmode="decimal" data-deg="1" data-ppan="${k}" value="${+(((q.pans || [])[k]) || 0)}" style="width:3.6em"><span class="u">°</span>`).join('')}
-          ${(q.pans || []).some((p) => p) ? '<span class="note">a turned copy counts as an absorber in the way, not a layer on the surface</span>' : ''}</div></div></div>`;
+          ${(q.pans || []).some((p) => p) ? `<span class="note">a turned copy counts as an absorber in the way, not a layer on the ${off}</span>` : ''}</div>`}</div></div>`;
     }
     const Wr = room ? room.Wr : (proj.mic && proj.mic.roomW) || 4876.8, [lo, hi] = cabZRange(design, Wr), wr = widthRange();
     return `<div class="tunebar posbar" data-bar="pos"><span class="tunettl">Position</span>
@@ -5447,11 +5450,11 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
       }; });
       document.querySelectorAll('#legend2 [data-pp]').forEach((el) => { el.onchange = () => {
         const k = el.dataset.pp;
-        if (k === 'surf') { q.surf = el.value; Object.assign(q, panelSpot(q.surf, q.w, q.h, q.kind === 'shelf')); if (q.kind === 'shelf') q.v = q.h / 2; }
+        if (k === 'surf') { q.surf = el.value; Object.assign(q, panelSpot(q.surf, q.w, q.h, !!KIND(q).floor)); if (KIND(q).floor) q.v = q.h / 2; }
         else if (k === 'copies') { const v = Math.round(parseFloat(el.value)); if (!(v >= 1 && v <= 24)) { el.value = q.copies || 1; return; } q.copies = v; }
         else {
           const v = parseL(el.value); if (!isFinite(v)) { el.value = toU(q[k] || 0); return; }
-          if (k === 'w' && (q.kind === 'shelf' ? v < SHELF.w[0] * 25.4 - 0.5 || v > SHELF.w[1] * 25.4 + 0.5 : !(v > 0))) { flash(q.kind === 'shelf' ? `Shelf width: ${SHELF.w[0]}–${SHELF.w[1]}".` : 'Width needs a size above zero.'); el.value = toU(q.w); return; }
+          if (k === 'w') { const err = kindErr({ ...q, w: v }); if (err) { flash(err); el.value = toU(q.w); return; } }
           if ((k === 'copyGap' || k === 'gap') && v < 0) { el.value = toU(q[k] || 0); return; }
           q[k] = v;
         }
@@ -5464,39 +5467,35 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
     bindSlider('dsWs', (v) => { ghostSnap(); const r = widthRange(); design.W = Math.min(r.max, Math.max(r.min, v)); }, false, $('legend2'));
     widthNote();
   }
-  /** a selected panel's own properties (no DSP: a panel has no driver) */
+  /** a selected treatment's own properties (no DSP: it has no driver) */
   function panelPropsHtml() {
-    const q = panSel(), sh = q.kind === 'shelf', U = USUF[unit()].trim(), dU = imperial() ? 'lb/ft³' : 'kg/m³', dv = (kg) => +(imperial() ? kg / LBFT3 : kg).toFixed(imperial() ? 2 : 1);
-    const f = (k, v, len = true) => `<input class="num" type="text" inputmode="decimal" ${len ? 'data-len="1"' : ''} data-pq="${k}" value="${v}" style="width:5em">`;
-    return `<div class="tunebar posbar panprops" data-bar="panel"><span class="tunettl">${sh ? 'Shelf' : 'Panel'}</span>
+    const q = panSel(), k = kindOf(q), K = KINDS[k], U = USUF[unit()].trim(), dU = imperial() ? 'lb/ft³' : 'kg/m³', dv = (kg) => +(imperial() ? kg / LBFT3 : kg).toFixed(imperial() ? 2 : 1);
+    const f = (key, v, len = true) => `<input class="num" type="text" inputmode="decimal" ${len ? 'data-len="1"' : ''} data-pq="${key}" value="${v}" style="width:5em">`;
+    return `<div class="tunebar posbar panprops" data-bar="panel"><span class="tunettl">${K.label}</span>
       <div class="possec"><div class="posrow">
         <span>Name</span><input type="text" data-pq="name" value="${esc(q.name || '')}" style="width:9em">
-        <span>Type</span><select data-pq="kind"><option value="fiber" ${sh ? '' : 'selected'}>Fiberglass panel (absorber)</option><option value="shelf" ${sh ? 'selected' : ''}>Bookshelf / record shelf (diffuser + absorber)</option></select>
+        <span>Type</span><select data-pq="kind">${kindOpts(k)}</select>
         <button data-pq="del">Remove</button></div>
-      <div class="posrow"><span>Height</span>${f('h', toU(q.h))}<span class="u">${U}</span>
-        <span>${sh ? 'Depth' : 'Thickness'}</span>${f('d', toU(q.d))}<span class="u">${U}</span>
-        ${sh ? `<span>Fullness</span>${f('full', Math.round((q.full != null ? q.full : 0.9) * 100), false)}<span class="u">%</span>` : `<span>Density</span>${f('dens', dv(q.dens || 48), false)}<span class="u">${dU}</span>`}</div>
-      <div class="note">${sh ? `A shelf of books or records on the floor against a wall: it scatters what reaches it and soaks up a modest part (about 30–40 % full). Height ${SHELF.h[0]}–${SHELF.h[1]}", depth ${SHELF.d[0]}–${SHELF.d[1]}".` : 'Fiberglass flat on a surface: it soaks the first reflection that lands on it, and the sound that passes through it.'}${room ? '' : ' Turn on the room surfaces in the Mic bar for it to count.'}</div></div></div>`;
+      <div class="posrow"><span>${K.hLabel || 'Height'}</span>${f('h', toU(q.h))}<span class="u">${U}</span>
+        <span>${K.dLabel || 'Thickness'}</span>${f('d', toU(q.d))}<span class="u">${U}</span>
+        ${k === 'shelf' ? `<span>Fullness</span>${f('full', Math.round((q.full != null ? q.full : 0.9) * 100), false)}<span class="u">%</span>` : k === 'fiber' ? `<span>Density</span>${f('dens', dv(q.dens || 48), false)}<span class="u">${dU}</span>` : ''}</div>
+      <div class="note">${KIND_TXT[k]}${K.floor ? ` ${K.hLabel || 'Height'} ${K.lim.h[0]}–${K.lim.h[1]}", depth ${K.lim.d[0]}–${K.lim.d[1]}".` : ''}${room ? '' : ' Turn on the room surfaces in the Mic bar for it to count.'}</div></div></div>`;
   }
   function bindPanelProps() {
     const q = panSel(); if (!q) return;
     document.querySelectorAll('#legend2 [data-pq]').forEach((el) => {
-      const k = el.dataset.pq;
-      if (k === 'del') { el.onclick = () => { const i = activePan; if (!confirm(`Remove “${q.name || 'this panel'}”?`)) return; proj.mic.panels.splice(i, 1); activePan = null; panelsChanged(); refreshLegend(); }; return; }
+      const key = el.dataset.pq;
+      if (key === 'del') { el.onclick = () => { const i = activePan; if (!confirm(`Remove “${q.name || 'this one'}”?`)) return; proj.mic.panels.splice(i, 1); activePan = null; panelsChanged(); refreshLegend(); }; return; }
       el.onchange = () => {
-        const inR = (x, [a, b]) => x >= a * 25.4 - 0.5 && x <= b * 25.4 + 0.5;
-        if (k === 'name') q.name = el.value.trim() || undefined;
-        else if (k === 'kind') {
-          if (el.value === 'shelf') { Object.assign(q, { kind: 'shelf', w: SHELF.w[2] * 25.4, h: SHELF.h[2] * 25.4, d: SHELF.d[2] * 25.4, full: 0.9 }); if (!/^(back|left|right)$/.test(q.surf)) q.surf = 'back'; Object.assign(q, panelSpot(q.surf, q.w, q.h, true)); q.v = q.h / 2; delete q.dens; }
-          else { Object.assign(q, { w: 609.6, h: 1219.2, d: 101.6, dens: 48 }); delete q.kind; delete q.full; Object.assign(q, panelSpot(q.surf, q.w, q.h)); }
-          if (/^(Panel|Shelf) \d+$/.test(q.name || '')) q.name = (q.kind === 'shelf' ? 'Shelf ' : 'Panel ') + q.name.split(' ')[1];
-        } else if (k === 'full') { const v = parseFloat(el.value); if (!(v >= 0 && v <= 100)) { flash('Fullness: 0 to 100 %.'); return refreshLegend(); } q.full = v / 100; }
-        else if (k === 'dens') { let v = parseFloat(el.value); if (imperial()) v *= LBFT3; if (!(v >= 2 && v <= 300)) { flash(imperial() ? 'Density: between 0.12 and 18.7 lb/ft³.' : 'Density: between 2 and 300 kg/m³.'); return refreshLegend(); } q.dens = +v.toFixed(2); }
+        if (key === 'name') q.name = el.value.trim() || undefined;
+        else if (key === 'kind') applyKind(q, el.value);
         else {
-          const v = parseL(el.value);
-          const ok = q.kind === 'shelf' ? (k === 'h' ? inR(v, SHELF.h) : inR(v, SHELF.d)) : v > 0;
-          if (!ok) { flash(q.kind === 'shelf' ? `Shelf: height ${SHELF.h[0]}–${SHELF.h[1]}", depth ${SHELF.d[0]}–${SHELF.d[1]}".` : 'Sizes need to be above zero.'); return refreshLegend(); }
-          q[k] = v; if (q.kind === 'shelf' && k === 'h') q.v = v / 2;
+          const n = { ...q };
+          if (key === 'full') n.full = parseFloat(el.value) / 100;
+          else if (key === 'dens') { let v = parseFloat(el.value); if (imperial()) v *= LBFT3; n.dens = +v.toFixed(2); }
+          else { n[key] = parseL(el.value); if (KIND(q).floor && key === 'h') n.v = n[key] / 2; }
+          const err = kindErr(n); if (err) { flash(err); return refreshLegend(); }
+          Object.assign(q, n);
         }
         panelsChanged(); refreshLegend();
       };
@@ -6449,7 +6448,7 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
       if (rm.sides) { slab(rect(xf, xb, rm.yf, yTop), za - T, za, 0.06); slab(rect(xf, xb, rm.yf, yTop), zb, zb + T, 0.06); }
       for (const q of rm.panels || []) {   // acoustic panels
         if (q.derived) continue;
-        const ox = (o) => xb - sd * o, pc = col01(q.kind === 'shelf' ? '#9a6a3c' : '#e0a85a'), slab3 = (poly, a0, a1) => {
+        const ox = (o) => xb - sd * o, pc = col01(KIND(q).col), slab3 = (poly, a0, a1) => {
           const mesh = H3.prism(poly, a0, a1);
           if (q._rot) {   // turned copy: rotate in the plan (room x, z) about its centre
             const R = q._rot, A0 = zx(0), kz = zx(1) - zx(0), zc = q._box.zc;
@@ -6951,7 +6950,7 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
     proj.cabs[proj.active] = design;
     el.innerHTML = proj.cabs.map((d, i) => `<button class="cab ${i === proj.active && !panSel() ? 'on' : ''}" role="tab" aria-selected="${i === proj.active}" data-i="${i}" title="${i === proj.active ? 'Double-click to rename' : 'Switch to this cabinet'}">${esc(d.name || 'Cabinet ' + (i + 1))}</button><button class="eye ${d.hidden ? 'off' : ''}" data-eye="${i}" title="${d.hidden ? 'Hidden: not heard and not drawn. Click to show it again' : 'Hide this cabinet: leave it out of the sound and the picture'}" aria-label="${d.hidden ? 'Show' : 'Hide'} ${esc(d.name || 'cabinet')}" aria-pressed="${!!d.hidden}"><svg viewBox="0 0 24 24" width="14" height="14"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="3" fill="currentColor"/>${d.hidden ? '<path d="M3 3l18 18" stroke="currentColor" stroke-width="2.4"/>' : ''}</svg></button>${proj.cabs.length > 1 ? `<button class="x" data-x="${i}" title="Remove this cabinet from the project" aria-label="Remove ${esc(d.name || 'cabinet')}">×</button>` : ''}`).join('') +
       `<button id="cabAdd" title="Add a cabinet to this project">+ Cabinet</button>` +
-      ((proj.mic && proj.mic.panels) || []).map((q, i) => `<button class="pan ${q.kind === 'shelf' ? 'shelf' : ''} ${i === activePan ? 'on' : ''}" data-pe="${i}" title="Select this ${q.kind === 'shelf' ? 'shelf' : 'acoustic panel'}: its properties and position show under the graph">${esc(q.name || (q.kind === 'shelf' ? 'Shelf ' : 'Panel ') + (i + 1))}</button><button class="eye ${q.hidden ? 'off' : ''}" data-peye="${i}" title="${q.hidden ? 'Hidden: not heard and not drawn. Click to show it again' : 'Hide this panel'}" aria-label="${q.hidden ? 'Show' : 'Hide'} ${esc(q.name || 'panel')}" aria-pressed="${!!q.hidden}"><svg viewBox="0 0 24 24" width="14" height="14"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="3" fill="currentColor"/>${q.hidden ? '<path d="M3 3l18 18" stroke="currentColor" stroke-width="2.4"/>' : ''}</svg></button><button class="x" data-px="${i}" title="Remove this panel" aria-label="Remove ${esc(q.name || 'panel')}">×</button>`).join('') +
+      ((proj.mic && proj.mic.panels) || []).map((q, i) => `<button class="pan ${kindOf(q)} ${i === activePan ? 'on' : ''}" data-pe="${i}" title="Select this ${KIND(q).label.toLowerCase()}: its properties and position show under the graph">${esc(q.name || KIND(q).label + ' ' + (i + 1))}</button><button class="eye ${q.hidden ? 'off' : ''}" data-peye="${i}" title="${q.hidden ? 'Hidden: not heard and not drawn. Click to show it again' : 'Hide this panel'}" aria-label="${q.hidden ? 'Show' : 'Hide'} ${esc(q.name || 'panel')}" aria-pressed="${!!q.hidden}"><svg viewBox="0 0 24 24" width="14" height="14"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="3" fill="currentColor"/>${q.hidden ? '<path d="M3 3l18 18" stroke="currentColor" stroke-width="2.4"/>' : ''}</svg></button><button class="x" data-px="${i}" title="Remove this panel" aria-label="Remove ${esc(q.name || 'panel')}">×</button>`).join('') +
       `<button id="panAdd" title="Add an acoustic panel on a wall, the floor or the ceiling">+ Panel</button><span class="grow"></span>` +
       (proj.cabs.length > 1 ? `<label title="Draw every cabinet and their sum on the SPL graph"><input type="checkbox" id="cabStack" ${proj.stack ? 'checked' : ''}> Show the stack on SPL</label>` : '');
     el.querySelectorAll('[data-i]').forEach((b) => { b.onclick = () => { if (panSel()) { activePan = null; renderCabTabs(); refreshLegend(); } switchCab(+b.dataset.i); }; b.ondblclick = () => { if (+b.dataset.i !== proj.active) return; const n = prompt('Cabinet name', design.name || ''); if (n != null && n.trim()) { commit(); design.name = n.trim(); changed(); } }; });
@@ -7002,78 +7001,109 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
     if (sf === 'left' || sf === 'right') return { u: Math.round(Math.max(w / 2, out)), v: Math.round(Math.max(h / 2, my)) };
     return { u: Math.round(z), v: Math.round(Math.max(h / 2, out)) };
   }
-  // a bookshelf / record shelf (kind 'shelf'): floor-standing against a wall, depth d, fullness full (0..1). Limits in inches.
+  // room treatments: fiberglass panels, bookshelves / record shelves, couches. Floor-bound kinds stand on the floor
+  // against a wall (limits in inches: [min, max, default]).
   const SHELF = { w: [9, 96, 24], h: [36, 144, 96], d: [9, 18, 12] };
+  const COUCH = { w: [48, 120, 84], h: [24, 48, 34], d: [28, 48, 38] };
+  const COUCH_BACK = 254, COUCH_SEAT = 457.2;   // a couch is two thick slabs in an L: a 10" back against the wall, an 18" seat on the floor
+  const KINDS = {
+    fiber: { name: 'Fiberglass panel (absorber)', label: 'Panel', col: '#e0a85a', dims: { w: 609.6, h: 1219.2, d: 101.6 } },
+    shelf: { name: 'Bookshelf / record shelf (diffuser + absorber)', label: 'Shelf', col: '#9a6a3c', floor: true, lim: SHELF, dLabel: 'Depth' },
+    couch: { name: 'Couch (absorber)', label: 'Couch', col: '#7d90a8', floor: true, lim: COUCH, dLabel: 'Depth', hLabel: 'Back height' },
+  };
+  const kindOf = (q) => (q && KINDS[q.kind] ? q.kind : 'fiber');
+  const KIND = (q) => KINDS[kindOf(q)];
+  const KIND_TXT = {
+    fiber: 'A slab of fiberglass flat on a wall, the floor or the ceiling. It soaks the first reflection that lands on it, and the sound that passes through it.',
+    shelf: 'A shelf of books or records standing on the floor against a wall: the uneven spines scatter (diffuse) what reaches them and soak up a modest part (about 30–40 % full, from 125 Hz up; RoomTreat). Fuller shelves do more.',
+    couch: 'A couch on the floor against a wall, modelled as two thick upholstered slabs in an L: a 10" back up to its back height, and an 18" high seat out to its depth. Each soaks what lands on it (upholstered seating: about 20 % at 125 Hz to 65 % at 1 kHz) and blocks what passes through. Pull it off the wall with the air gap.',
+  };
+  /** set a treatment to a kind: its default size, a surface it can go on, a spot, and the fields it uses */
+  function applyKind(q, k) {
+    const K = KINDS[k], fl = !!K.floor;
+    const [w, h, d] = fl ? [K.lim.w[2], K.lim.h[2], K.lim.d[2]].map((v) => v * 25.4) : [K.dims.w, K.dims.h, K.dims.d];
+    Object.assign(q, { w, h, d });
+    if (k === 'fiber') { delete q.kind; q.dens = q.dens || 48; } else { q.kind = k; delete q.dens; }
+    if (k === 'shelf') q.full = q.full != null ? q.full : 0.9; else delete q.full;
+    if (k === 'couch') delete q.pans;
+    if (fl && !/^(back|left|right)$/.test(q.surf)) q.surf = 'back';
+    Object.assign(q, panelSpot(q.surf, q.w, q.h, fl)); if (fl) q.v = q.h / 2;
+    if (/^(Panel|Shelf|Couch) \d+$/.test(q.name || '')) q.name = K.label + ' ' + q.name.split(' ')[1];
+    return q;
+  }
+  /** what's wrong with a treatment's sizes, or null */
+  function kindErr(q) {
+    const K = KIND(q), inR = (x, [a, b]) => x >= a * 25.4 - 0.5 && x <= b * 25.4 + 0.5;
+    if (K.floor) {
+      const L = K.lim; if (!inR(q.w, L.w) || !inR(q.h, L.h) || !inR(q.d, L.d)) return `${K.label}: width ${L.w[0]}–${L.w[1]}", ${(K.hLabel || 'height').toLowerCase()} ${L.h[0]}–${L.h[1]}", depth ${L.d[0]}–${L.d[1]}".`;
+      if (q.full != null && !(q.full >= 0 && q.full <= 1)) return 'Fullness: 0 to 100 %.';
+    } else {
+      if (!(q.w > 0 && q.h > 0 && q.d > 0)) return 'Width, height and thickness need sizes above zero.';
+      if (!(q.dens >= 2 && q.dens <= 300)) return imperial() ? 'Density: between 0.12 and 18.7 lb/ft³.' : 'Density: between 2 and 300 kg/m³.';
+    }
+    if (!isFinite(q.u) || !isFinite(q.v)) return 'Set where it goes.';
+    return null;
+  }
+  const kindOpts = (k) => Object.entries(KINDS).map(([key, K]) => `<option value="${key}" ${key === k ? 'selected' : ''}>${K.name}</option>`).join('');
   function panelDialog(i) {
     const ps = proj.mic.panels = proj.mic.panels || [], old = ps[i], isNew = !old;
-    const q = old ? { ...old } : { surf: 'back', w: 609.6, h: 1219.2, d: 101.6, dens: 48 };
-    if (isNew) Object.assign(q, panelSpot(q.surf, q.w, q.h));
+    let q = old ? { ...old } : applyKind({ surf: 'back', name: 'Panel ' + (ps.length + 1) }, 'fiber');
     const U = USUF[unit()].trim(), dU = imperial() ? 'lb/ft³' : 'kg/m³', dv = (kg) => +(imperial() ? kg / LBFT3 : kg).toFixed(imperial() ? 2 : 1);
+    const cap = (t) => t[0].toUpperCase() + t.slice(1);
     const f = (id, v, len = true) => `<input class="num" id="${id}" type="text" inputmode="decimal" ${len ? 'data-len="1"' : ''} value="${v}" style="width:6em">`;
-    const S = SURF[q.surf] || SURF.back, cap = (t) => t[0].toUpperCase() + t.slice(1), shelf = q.kind === 'shelf';
-    modal(`<h3 style="margin:0">${isNew ? 'Add an acoustic panel' : 'Acoustic panel'}</h3>
+    modal(`<h3 style="margin:0" id="pnTitle"></h3>
       <div class="note" id="pnWhat"></div>
       <div class="grid2">
-        <label>Name <input type="text" id="pnName" value="${esc(q.name || (shelf ? 'Shelf ' : 'Panel ') + (isNew ? ps.length + 1 : i + 1))}"></label>
-        <label>Type <select id="pnKind"><option value="fiber" ${shelf ? '' : 'selected'}>Fiberglass panel (absorber)</option><option value="shelf" ${shelf ? 'selected' : ''}>Bookshelf / record shelf (diffuser + absorber)</option></select></label>
+        <label>Name <input type="text" id="pnName" value="${esc(q.name || '')}"></label>
+        <label>Type <select id="pnKind">${kindOpts(kindOf(q))}</select></label>
         <label>Goes on <select id="pnSurf">${Object.entries(SURF).map(([k, v]) => `<option value="${k}" ${k === q.surf ? 'selected' : ''}>${v[0]}</option>`).join('')}</select></label>
         <label>Width (${U}) ${f('pnW', toU(q.w))}</label>
-        <label>Height (${U}) ${f('pnH', toU(q.h))}</label>
+        <label><span id="pnHl">Height</span> (${U}) ${f('pnH', toU(q.h))}</label>
         <label><span id="pnDl">Thickness</span> (${U}) ${f('pnD', toU(q.d))}</label>
         <label id="pnKrow">Density (${dU}) ${f('pnK', dv(q.dens || 48), false)}</label>
         <label id="pnFrow">Fullness (%) ${f('pnF', Math.round((q.full != null ? q.full : 0.9) * 100), false)}</label>
-        <label><span id="pnUl">${cap(S[1])}</span> (${U}) ${f('pnU', toU(q.u))}</label>
-        <label id="pnVrow"><span id="pnVl">${cap(S[2])}</span> (${U}) ${f('pnV', toU(q.v))}</label>
+        <label><span id="pnUl"></span> (${U}) ${f('pnU', toU(q.u))}</label>
+        <label id="pnVrow"><span id="pnVl"></span> (${U}) ${f('pnV', toU(q.v))}</label>
       </div>
       <div class="note" id="pnNote"></div>
       <div class="row">${isNew ? '' : '<button id="pnDel">Remove</button><span class="grow" style="flex:1"></span>'}<button id="pnOk" class="primary">${isNew ? 'Add' : 'Save'}</button></div>`, (m, close) => {
-      const g = (id) => m.querySelector('#' + id), isShelf = () => g('pnKind').value === 'shelf';
-      const where = () => {
-        const sh = isShelf(); if (sh && !/^(back|left|right)$/.test(g('pnSurf').value)) g('pnSurf').value = 'back';
-        [...g('pnSurf').options].forEach((o) => { o.disabled = sh && !/^(back|left|right)$/.test(o.value); });
-        const sf = g('pnSurf').value, T = SURF[sf]; g('pnUl').textContent = cap(T[1]); g('pnVl').textContent = cap(T[2]);
-        g('pnKrow').style.display = sh ? 'none' : ''; g('pnFrow').style.display = sh ? '' : 'none'; g('pnVrow').style.display = sh ? 'none' : ''; g('pnDl').textContent = sh ? 'Depth' : 'Thickness';
-        g('pnWhat').textContent = sh ? 'A shelf of books or records standing on the floor against a wall: the uneven spines scatter (diffuse) what reaches them and soak up a modest part (about 30–40 % full, from 125 Hz up; RoomTreat). Fuller shelves do more.'
-          : 'A slab of fiberglass flat on a wall, the floor or the ceiling. It soaks the first reflection that lands on it, and the sound that passes through it.';
-        g('pnNote').textContent = (sh ? (sf === 'back' ? 'Across: from the room’s centre line to the shelf’s middle (+ toward the right-hand wall as you face the speakers from the mic).' : 'From back wall: to the shelf’s middle.') + ` Width ${SHELF.w[0]}–${SHELF.w[1]}", height ${SHELF.h[0]}–${SHELF.h[1]}", depth ${SHELF.d[0]}–${SHELF.d[1]}".`
+      const g = (id) => m.querySelector('#' + id);
+      const show = () => {   // the fields this kind uses
+        const k = g('pnKind').value, K = KINDS[k], fl = !!K.floor;
+        [...g('pnSurf').options].forEach((o) => { o.disabled = fl && !/^(back|left|right)$/.test(o.value); });
+        const T = SURF[g('pnSurf').value]; g('pnUl').textContent = cap(T[1]); g('pnVl').textContent = cap(T[2]);
+        g('pnKrow').style.display = k === 'fiber' ? '' : 'none'; g('pnFrow').style.display = k === 'shelf' ? '' : 'none'; g('pnVrow').style.display = fl ? 'none' : '';
+        g('pnDl').textContent = K.dLabel || 'Thickness'; g('pnHl').textContent = K.hLabel || 'Height';
+        g('pnTitle').textContent = (isNew ? 'Add ' : '') + (k === 'fiber' ? (isNew ? 'an acoustic panel' : 'Acoustic panel') : (isNew ? 'a ' + K.label.toLowerCase() : K.label));
+        g('pnWhat').textContent = KIND_TXT[k];
+        const sf = g('pnSurf').value;
+        g('pnNote').textContent = (fl ? (sf === 'back' ? `Across: from the room’s centre line to its middle (+ toward the right-hand wall as you face the speakers from the mic).` : 'From back wall: to its middle.') + ` Width ${K.lim.w[0]}–${K.lim.w[1]}", ${(K.hLabel || 'height').toLowerCase()} ${K.lim.h[0]}–${K.lim.h[1]}", depth ${K.lim.d[0]}–${K.lim.d[1]}".`
           : sf === 'back' ? 'Across: from the room’s centre line (+ toward the right-hand wall as you face the speakers from the mic). Up: to the panel’s middle, from the floor.'
           : sf === 'left' || sf === 'right' ? 'From back wall: to the panel’s middle. Up: to its middle, from the floor.'
-          : 'Across: from the room’s centre line. From back wall: to the panel’s middle.') + (room ? '' : ' Turn on the room surfaces in the Mic bar for panels to count.');
+          : 'Across: from the room’s centre line. From back wall: to the panel’s middle.') + (room ? '' : ' Turn on the room surfaces in the Mic bar for it to count.');
       };
-      where();
-      const respot = () => { const w = parseL(g('pnW').value) || q.w, h = parseL(g('pnH').value) || q.h, p = panelSpot(g('pnSurf').value, w, h, isShelf()); g('pnU').value = toU(p.u); g('pnV').value = toU(p.v); };
-      g('pnSurf').onchange = () => { respot(); where(); };
-      g('pnKind').onchange = () => {   // a shelf starts 24 x 96 x 12", 90 % full; a panel 24 x 48 x 4"
-        const sh = isShelf(), [w, h, d] = sh ? [SHELF.w[2], SHELF.h[2], SHELF.d[2]].map((v) => v * 25.4) : [609.6, 1219.2, 101.6];
-        g('pnW').value = toU(w); g('pnH').value = toU(h); g('pnD').value = toU(d);
-        const nm = g('pnName').value; if (/^(Panel|Shelf) \d+$/.test(nm)) g('pnName').value = (sh ? 'Shelf ' : 'Panel ') + nm.split(' ')[1];
-        where(); respot();
-      };
+      const fill = () => { g('pnName').value = q.name || ''; g('pnSurf').value = q.surf; g('pnW').value = toU(q.w); g('pnH').value = toU(q.h); g('pnD').value = toU(q.d); g('pnU').value = toU(q.u); g('pnV').value = toU(q.v); };
+      show();
+      g('pnKind').onchange = () => { q.name = g('pnName').value.trim(); q.surf = g('pnSurf').value; applyKind(q, g('pnKind').value); fill(); show(); };
+      g('pnSurf').onchange = () => { const w = parseL(g('pnW').value) || q.w, h = parseL(g('pnH').value) || q.h, p = panelSpot(g('pnSurf').value, w, h, !!KINDS[g('pnKind').value].floor); g('pnU').value = toU(p.u); g('pnV').value = toU(p.v); show(); };
       g('pnOk').onclick = () => {
-        const sh = isShelf(), w = parseL(g('pnW').value), h = parseL(g('pnH').value), d = parseL(g('pnD').value), u = parseL(g('pnU').value);
-        let v = parseL(g('pnV').value);
-        if (sh) {
-          const inR = (x, [a, b]) => x >= a * 25.4 - 0.5 && x <= b * 25.4 + 0.5, full = parseFloat(g('pnF').value);
-          if (!inR(w, SHELF.w) || !inR(h, SHELF.h) || !inR(d, SHELF.d) || !isFinite(u)) { flash(`Shelf: width ${SHELF.w[0]}–${SHELF.w[1]}", height ${SHELF.h[0]}–${SHELF.h[1]}", depth ${SHELF.d[0]}–${SHELF.d[1]}".`); return; }
-          if (!(full >= 0 && full <= 100)) { flash('Fullness: 0 to 100 %.'); return; }
-          v = h / 2;   // stands on the floor
-          Object.assign(q, { kind: 'shelf', name: g('pnName').value.trim() || undefined, surf: g('pnSurf').value, w, h, d, u, v, full: full / 100 }); delete q.dens;
-        } else {
-          let k = parseFloat(g('pnK').value); if (imperial()) k *= LBFT3;
-          if (!(w > 0 && h > 0 && d > 0 && isFinite(u) && isFinite(v))) { flash('Width, height and thickness need sizes above zero.'); return; }
-          if (!(k >= 2 && k <= 300)) { flash(imperial() ? 'Density: between 0.12 and 18.7 lb/ft³.' : 'Density: between 2 and 300 kg/m³.'); return; }
-          Object.assign(q, { name: g('pnName').value.trim() || undefined, surf: g('pnSurf').value, w, h, d, u, v, dens: +k.toFixed(2) }); delete q.kind; delete q.full;
-        }
-        if (isNew) ps.push(q); else ps[i] = q;
+        const k = g('pnKind').value, K = KINDS[k], n = { ...q, name: g('pnName').value.trim() || undefined, surf: g('pnSurf').value, w: parseL(g('pnW').value), h: parseL(g('pnH').value), d: parseL(g('pnD').value), u: parseL(g('pnU').value), v: parseL(g('pnV').value) };
+        if (k === 'fiber') { delete n.kind; delete n.full; let dk = parseFloat(g('pnK').value); if (imperial()) dk *= LBFT3; n.dens = +dk.toFixed(2); }
+        else { n.kind = k; delete n.dens; if (k === 'shelf') n.full = parseFloat(g('pnF').value) / 100; else delete n.full; }
+        if (K.floor) n.v = n.h / 2;   // stands on the floor
+        const err = kindErr(n); if (err) { flash(err); return; }
+        if (isNew) ps.push(n); else ps[i] = n;
         close(); panelsChanged();
       };
-      if (g('pnDel')) g('pnDel').onclick = () => { ps.splice(i, 1); close(); panelsChanged(); };
+      if (g('pnDel')) g('pnDel').onclick = () => { ps.splice(i, 1); if (activePan === i) activePan = null; close(); panelsChanged(); refreshLegend(); };
     });
   }
   /** a shelf of books / records: octave absorption (125 Hz - 2 kHz) full (RoomTreat ~0.30-0.40) vs an empty wooden shelf,
    *  and how much of what it doesn't absorb is scattered off the mirror direction (assumed: rises as the wavelength
    *  nears the spines' unevenness). The mirror (specular) reflection keeps (1 - a)(1 - s) of the energy. */
   const SHELF_A = { full: [0.30, 0.40, 0.40, 0.30, 0.30], empty: [0.15, 0.11, 0.10, 0.07, 0.06], scat: [0.10, 0.25, 0.45, 0.60, 0.70] };
+  /** a couch: upholstered seating (unoccupied, typical published values 125 Hz - 2 kHz) and a little scattering */
+  const COUCH_A = { a: [0.19, 0.37, 0.56, 0.67, 0.61], scat: [0.05, 0.10, 0.15, 0.20, 0.25] };
   function bandAt(a, f) {
     if (f <= BANDS[0]) return a[0]; if (f >= BANDS[4]) return a[4];
     let i = 0; while (f > BANDS[i + 1]) i++; const t = Math.log(f / BANDS[i]) / Math.log(BANDS[i + 1] / BANDS[i]); return a[i] + (a[i + 1] - a[i]) * t;
@@ -7082,6 +7112,15 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
     const fu = Math.max(0, Math.min(1, q.full != null ? q.full : 0.9));
     const al = bandAt(SHELF_A.empty, f) + (bandAt(SHELF_A.full, f) - bandAt(SHELF_A.empty, f)) * fu, sc = bandAt(SHELF_A.scat, f) * (0.3 + 0.7 * fu);
     return { r: Math.sqrt(Math.max(0, (1 - al) * (1 - sc))), i: 0 };
+  }
+  function couchR(q, f) { const al = bandAt(COUCH_A.a, f), sc = bandAt(COUCH_A.scat, f); return { r: Math.sqrt(Math.max(0, (1 - al) * (1 - sc))), i: 0 }; }
+  /** a couch is two slabs: its back on the wall it stands against, its seat on the floor in front of that */
+  function couchParts(q, Wr) {
+    const gp = q.gap || 0, sd = Math.max(50, q.d - COUCH_BACK);
+    const back = { ...q, v: q.h / 2, d: COUCH_BACK, part: 'back', pan: 0, nolayer: gp > 76.2 };
+    const seat = q.surf === 'back' ? { ...q, surf: 'floor', u: q.u, v: gp + COUCH_BACK + sd / 2, w: q.w, h: sd, d: COUCH_SEAT, gap: 0, part: 'seat', pan: 0 }
+      : { ...q, surf: 'floor', u: q.surf === 'left' ? -Wr / 2 + gp + COUCH_BACK + sd / 2 : Wr / 2 - gp - COUCH_BACK - sd / 2, v: q.u, w: sd, h: q.w, d: COUCH_SEAT, gap: 0, part: 'seat', pan: 0 };
+    return [back, seat];
   }
   /** a panel's box in the room (x as in the side view, y up, z across from the room's centre) */
   function panelBox(q, R) {
@@ -7224,7 +7263,7 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
     const cabW = Math.max(...list.map((d) => (copiesOf(d) - 1) * copyPitch(d) + (d.W || 500) + 2 * (d.t || 18))), Wr = Math.max(cabW + 50, mc.roomW || 4876.8);
     const mat = Object.assign({ floor: 'hardwood', ceil: 'sheetrock', wall: 'sheetrock', sides: 'sheetrock' }, mc.mat || {});
     const absorb = absorberPanels(list, { xw, side, yf: y0, yc: y0 + H, Wr: Math.max(cabW + 50, mc.roomW || 4876.8) });
-    const own = (mc.panels || []).filter((q) => !q.hidden).flatMap((q) => Array.from({ length: Math.max(1, Math.round(q.copies || 1)) }, (_, k) => ({ ...q, u: q.u + k * (q.w + (q.copyGap || 0)), pan: +(((q.pans || [])[k]) || 0) }))), PR = { xw, side, yf: y0, yc: y0 + H, Wr };
+    const own = (mc.panels || []).filter((q) => !q.hidden).flatMap((q) => Array.from({ length: Math.max(1, Math.round(q.copies || 1)) }, (_, k) => ({ ...q, u: q.u + k * (q.w + (q.copyGap || 0)), pan: q.kind === 'couch' ? 0 : +(((q.pans || [])[k]) || 0) }))).flatMap((q) => (q.kind === 'couch' ? couchParts(q, Wr) : [q])), PR = { xw, side, yf: y0, yc: y0 + H, Wr };
     own.forEach((q) => {
       const b = panelBox(q, PR);
       if (q.pan) {   // turned about the vertical through its centre (same sense as a cabinet's pan)
@@ -7395,7 +7434,7 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
     const t = (plane - M[ax]) / den, P = [0, 1, 2].map((k) => M[k] + t * (I[k] - M[k]));
     const out = Math.abs(P[0] - rm.xw), up = P[1] - rm.yf;
     const u = sf === 'back' || sf === 'floor' || sf === 'ceil' ? P[2] : out, v = sf === 'floor' || sf === 'ceil' ? out : up;
-    const i = rm.panels.findIndex((q) => !q.pan && q.surf === sf && Math.abs(u - q.u) <= q.w / 2 && Math.abs(v - q.v) <= q.h / 2);
+    const i = rm.panels.findIndex((q) => !q.pan && !q.nolayer && q.surf === sf && Math.abs(u - q.u) <= q.w / 2 && Math.abs(v - q.v) <= q.h / 2);
     return i >= 0 ? i : null;
   }
   /** a panel's pressure reflection at normal incidence: a fibrous layer d thick on the hard surface, (1 - beta) / (1 + beta) */
@@ -7411,8 +7450,8 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
     const k = rm ? geo.free : 1, imgs = micImgs(geo);
     // powers of each surface's reflection at this frequency, by bounce count
     const pw = rm ? ['floor', 'ceil', 'wall', 'sides', 'sides'].map((sf) => { const R = reflOf(rm.mat[sf], f), t = [1]; for (let i = 1; i <= 20; i++) t.push(t[i - 1] * R); return t; }) : null;
-    const pR = rm && rm.panels.length ? rm.panels.map((q) => (q.kind === 'shelf' ? shelfR(q, f) : panelR(q, w))) : null;   // each panel's reflection at this frequency
-    const tC = new Map(), tOf = (b) => { const bx = rm.blocks[b.j], key = b.j + ':' + Math.round(b.L / 5); let T = tC.get(key); if (!T) { T = bx.kind === 'shelf' ? { r: 1 - 0.9 * Math.max(0, Math.min(1, bx.full != null ? bx.full : 0.9)), i: 0 } : HC.layerT(w, Math.round(b.L / 5) * 0.005, HG.fiberProps(bx.dens || 48).sigma, HC.AIR, bx.dens || 48);
+    const pR = rm && rm.panels.length ? rm.panels.map((q) => (q.kind === 'shelf' ? shelfR(q, f) : q.kind === 'couch' ? couchR(q, f) : panelR(q, w))) : null;   // each panel's reflection at this frequency
+    const tC = new Map(), tOf = (b) => { const bx = rm.blocks[b.j], key = b.j + ':' + Math.round(b.L / 5); let T = tC.get(key); if (!T) { T = bx.kind === 'shelf' ? { r: 1 - 0.9 * Math.max(0, Math.min(1, bx.full != null ? bx.full : 0.9)), i: 0 } : bx.kind === 'couch' ? { r: 0.2, i: 0 } : HC.layerT(w, Math.round(b.L / 5) * 0.005, HG.fiberProps(bx.dens || 48).sigma, HC.AIR, bx.dens || 48);
       // a panel small next to the wavelength casts little shadow: sound bends around it. Shadow share x^2 / (1 + x^2), x = face / wavelength
       const x = (bx.face || 600) / 1000 * f / HC.AIR.c, sh = x * x / (1 + x * x); T = { r: 1 + (T.r - 1) * sh, i: T.i * sh }; tC.set(key, T); } return T; };
     let pr = 0, pi = 0;
