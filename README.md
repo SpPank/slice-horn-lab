@@ -302,6 +302,14 @@ The default project is `data/default_design.json`. Replace its `design` with any
 - Advanced driver model after Thorborg & Futtrup, *JAES* 2011.
 - Driver data from Parts Express product listings and B&C, Beyma, Celestion, Eminence, Faital Pro and Lavoce data sheets. The hi-fi brands come from the T/S tables on their Parts Express product pages (a few without a cone area there have it worked out from Vas, Fs and Mms). Check critical numbers against the current manufacturer data sheet.
 
+### Wall absorption at bass
+
+Room surfaces absorb according to how they're built, down through the bass. Gypsum board walls follow Bradley's measurements (NRC; J. Audio Eng. Soc. 45(4), 1997): a wall absorbs most (0.44) at its mass-air-mass resonance and that falls as (f₀/f)² above it, plus a little from the surface (0.045 one layer, 0.06 two layers or an insulated cavity, less when painted). Below the resonance it is taken to fall the same way (not measured). The choices: **Sheetrock** (1 layer each side of 3.5" studs, about 90 Hz), **Sheetrock, insulated** (about 64 Hz), **Sheetrock, 2 layers** (about 63 Hz), **Hardwood** on joists (Everest's values with an estimated resonance about 55 Hz), **Concrete**. Each bounce also depends on the **angle** it arrives at: the surface is treated as locally reacting with the impedance that gives that absorption, so near-perpendicular bounces lose the most and grazing ones the least.
+
+### Measurements and smoothing
+
+**Measurements…** on the SPL tab imports a measurement to overlay on the graph: from REW, File → Export → Export measurement as text (or .frd); any text or CSV with frequency and dB columns works. It is lined up with the sim's level on import (the median difference over the shown range, both 1/6 octave smoothed); change the offset or press **Align to the sim** again. Measurements are kept with the project. The **smoothing** menu next to it (1/48 to 1/3 octave, power averaged as REW does) applies to the sim and the measurements alike.
+
 ### Room depth
 
 The room runs from the back wall to the **furthest object** in it (the mic, a cabinet, a panel, shelf or couch), so nothing pokes out of it in 3-D, and the side view marks where it ends with a dashed line. For now this sets the room's bounds only: the far end is not a reflecting wall in the sound yet.

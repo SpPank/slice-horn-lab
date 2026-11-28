@@ -2109,7 +2109,7 @@
     design.paths = [...manual, ...fresh];
     fresh.forEach((q) => { if (!q.name) q.name = nextPathName(); });
   }
-  function saveProject() { proj.cabs[proj.active] = design; LS.set('shl.project', JSON.stringify({ cabs: proj.cabs.map((d, i) => (i === proj.active ? null : d)), active: proj.active, stack: proj.stack, mic: proj.mic, names: proj.cabs.map((d) => d.name) })); }
+  function saveProject() { proj.cabs[proj.active] = design; LS.set('shl.project', JSON.stringify({ cabs: proj.cabs.map((d, i) => (i === proj.active ? null : d)), active: proj.active, stack: proj.stack, mic: proj.mic, meas: proj.meas || [], names: proj.cabs.map((d) => d.name) })); }
   function changed() { sliding = false; syncArcsIn(design); syncDrivers(); regenAutoPaths(); analyse(); draw(); refreshSide(); clearTimeout(saveTimer); saveTimer = setTimeout(() => { LS.set('shl.design', JSON.stringify(design)); saveProject(); }, 400); renderCabTabs(); }
   function liveChanged() { if (liveRaf) return; liveRaf = requestAnimationFrame(() => { liveRaf = 0; syncArcsIn(design); syncDrivers(); if (design.autoPaths && performance.now() - lastAuto > 180 && !(drag && drag.kind === 'vert')) regenAutoPaths(); analyse(); draw(); }); }
   let flashTimer = null;
@@ -2717,11 +2717,96 @@
     $('tabs').innerHTML = TABS.map((t) => `<button class="${t.id === tab ? 'on' : ''}" data-tab="${t.id}">${t.name}</button>`).join('');
     $('tabs').querySelectorAll('button').forEach((b) => b.onclick = () => { tab = b.dataset.tab; LS.set('shl.tab', tab); renderTabs(); if (['step', 'decay'].includes(tab) && !T) scheduleTransient(); drawChart(); refreshLegend(); });
   }
+  // ---------------------------------------------------------------- measurements (REW exports) and smoothing
+  // proj.meas: [{name, f[], db[], on, off (dB added)}]
+  const MEAS_COL = () => ['#e86fae', '#4fc3b8', '#c9a227', '#b48cff'];   // not the stack's colour
+  /** fractional-octave smoothing: the power average over 1/N octave around each point (as REW does) */
+  function smoothDb(x, y, N) {
+    if (!N) return y;
+    const half = Math.pow(2, 1 / (2 * N)), out = new Array(y.length), ok = y.map((v) => isFinite(v)), p = y.map((v) => (isFinite(v) ? Math.pow(10, v / 10) : 0));
+    let lo = 0, hi = 0, acc = 0, cnt = 0;
+    for (let i = 0; i < x.length; i++) {
+      const a = x[i] / half, b = x[i] * half;
+      while (hi < x.length && x[hi] <= b) { if (ok[hi]) { acc += p[hi]; cnt++; } hi++; }
+      while (lo < hi && x[lo] < a) { if (ok[lo]) { acc -= p[lo]; cnt--; } lo++; }
+      out[i] = ok[i] && cnt ? 10 * Math.log10(Math.max(acc / cnt, 1e-30)) : y[i];
+    }
+    return out;
+  }
+  /** a REW text / .frd / CSV export: frequency and dB from the first two numbers on each line ('*' and text lines skipped) */
+  function parseMeas(text) {
+    let pts = [];
+    for (const line of String(text).split(/\r?\n/)) {
+      if (!line.trim() || /^\s*[*#;"A-Za-z]/.test(line)) continue;
+      const v = line.trim().split(/[\s,;]+/).map(Number); if (v.length < 2 || !(v[0] > 0) || !isFinite(v[1])) continue;
+      pts.push([v[0], v[1]]);
+    }
+    pts.sort((a, b) => a[0] - b[0]);
+    if (pts.length > 1500) {   // keep it light: 1/96-octave bins, power averaged
+      const bins = new Map();
+      for (const [f, d] of pts) { const k = Math.round(Math.log2(f) * 96), q = bins.get(k) || [0, 0, 0]; q[0] += Math.log(f); q[1] += Math.pow(10, d / 10); q[2]++; bins.set(k, q); }
+      pts = [...bins.values()].map((q) => [Math.exp(q[0] / q[2]), 10 * Math.log10(q[1] / q[2])]).sort((a, b) => a[0] - b[0]);
+    }
+    return { f: pts.map((p) => +p[0].toPrecision(6)), db: pts.map((p) => +p[1].toFixed(2)) };
+  }
+  /** the sim curve a measurement is compared with: the stack's sum when it's shown, else this cabinet */
+  function simCurve() {
+    const st = proj.cabs.length > 1 ? stackSeries() : [], sum = st.find((q) => /^Stack/.test(q.label || ''));
+    if (sum) return sum;
+    if (R) { const dB = pdB(); return { x: R.f, y: R.spl.map((v) => v + dB) }; }
+    return st[0] || null;
+  }
+  /** the level offset that lines a measurement up with the sim: the median difference over the shown band, both 1/6 octave smoothed */
+  function measAlign(m) {
+    const sc = simCurve(); if (!sc) return 0;
+    const [f0, f1] = fRange(), ys = smoothDb(sc.x, sc.y, 6), md = smoothDb(m.f, m.db, 6), diffs = [];
+    const at = (x) => { if (x < m.f[0] || x > m.f[m.f.length - 1]) return NaN; let i = 1; while (i < m.f.length - 1 && m.f[i] < x) i++; const t = Math.log(x / m.f[i - 1]) / Math.log(m.f[i] / m.f[i - 1]); return md[i - 1] + (md[i] - md[i - 1]) * Math.min(1, Math.max(0, t)); };
+    sc.x.forEach((x, i) => { if (x < f0 || x > f1 || !isFinite(ys[i])) return; const v = at(x); if (isFinite(v)) diffs.push(ys[i] - v); });
+    if (!diffs.length) return 0; diffs.sort((a, b) => a - b); return +diffs[diffs.length >> 1].toFixed(1);
+  }
+  function measSeries() {
+    const col = MEAS_COL();
+    return (proj.meas || []).map((m, i) => (m.on === false ? null : { x: m.f, y: m.db.map((v) => v + (m.off || 0)), color: col[i % col.length], width: 1.6, label: `Measured: ${m.name}${m.off ? ` (${m.off > 0 ? '+' : ''}${m.off} dB)` : ''}` })).filter(Boolean);
+  }
+  function measDialog() {
+    proj.meas = proj.meas || [];
+    const rows = () => proj.meas.map((m, i) => `<div class="row measrow">
+        <input type="checkbox" data-mon="${i}" ${m.on !== false ? 'checked' : ''} title="Show it on the graph"><span class="sw" style="display:inline-block;width:14px;height:3px;background:${MEAS_COL()[i % 4]}"></span>
+        <input type="text" data-mname="${i}" value="${esc(m.name)}" style="width:12em" aria-label="Name">
+        <span class="note">${m.f.length} points, ${Math.round(m.f[0])}–${Math.round(m.f[m.f.length - 1])} Hz</span>
+        <span>level</span><input class="num" type="text" inputmode="decimal" data-moff="${i}" value="${+(m.off || 0).toFixed(1)}" style="width:4em"><span class="u">dB</span>
+        <button data-malign="${i}" title="Shift it so its level matches the sim (median difference over the shown range)">Align to the sim</button>
+        <button class="x" data-mdel="${i}" title="Remove it" aria-label="Remove ${esc(m.name)}">×</button></div>`).join('') || '<div class="note">No measurements yet.</div>';
+    modal(`<h3 style="margin:0">Measurements</h3>
+      <div class="note">Import a measurement taken where the sim's mic is, to compare. From REW: File → Export → Export measurement as text (or as .frd). Any text or CSV with frequency and dB columns works. It is lined up with the sim's level when imported; the smoothing on the graph's toolbar applies to the sim and the measurements alike.</div>
+      <div id="measList">${rows()}</div>
+      <div class="row"><button id="measImp" class="primary">Import a measurement…</button><input type="file" id="measFile" accept=".txt,.frd,.csv,.tsv,text/plain" multiple hidden></div>`, (md) => {
+      const after = () => { saveProject(); drawChart(); refreshLegend(); md.querySelector('#measList').innerHTML = rows(); wire(); };
+      const wire = () => {
+        md.querySelectorAll('[data-mon]').forEach((el) => { el.onchange = () => { proj.meas[+el.dataset.mon].on = el.checked; after(); }; });
+        md.querySelectorAll('[data-mname]').forEach((el) => { el.onchange = () => { proj.meas[+el.dataset.mname].name = el.value.trim() || 'Measurement'; after(); }; });
+        md.querySelectorAll('[data-moff]').forEach((el) => { el.onchange = () => { const v = parseFloat(el.value); if (isFinite(v)) proj.meas[+el.dataset.moff].off = +v.toFixed(1); after(); }; });
+        md.querySelectorAll('[data-malign]').forEach((el) => { el.onclick = () => { const m = proj.meas[+el.dataset.malign]; m.off = measAlign(m); after(); }; });
+        md.querySelectorAll('[data-mdel]').forEach((el) => { el.onclick = () => { proj.meas.splice(+el.dataset.mdel, 1); after(); }; });
+      };
+      wire();
+      md.querySelector('#measImp').onclick = () => md.querySelector('#measFile').click();
+      md.querySelector('#measFile').onchange = async (e) => {
+        for (const file of e.target.files) {
+          const p = parseMeas(await file.text());
+          if (p.f.length < 5) { flash(`${file.name}: no frequency / dB columns found.`); continue; }
+          const m = { name: file.name.replace(/\.[^.]+$/, ''), f: p.f, db: p.db, on: true, off: 0 }; m.off = measAlign(m); proj.meas.push(m);
+        }
+        e.target.value = ''; after();
+      };
+    });
+  }
   function seriesFor() {
     if (!R) {   // this cabinet has no driver (an absorber, say): show the others as the mic hears them
       if (tab !== 'spl' || proj.cabs.length < 2) return null;
       const st = stackSeries(), [f0, f1] = fRange(); if (!st.length) return null;
-      return { xlog: true, xmin: f0, xmax: f1, series: st, yLabel: 'dB SPL at the mic: the other cabinets (this one has no driver)' };
+      const all = [...st, ...measSeries()]; if (UI.smooth) all.forEach((q) => { q.y = smoothDb(q.x, q.y, UI.smooth); });
+      return { xlog: true, xmin: f0, xmax: f1, series: all, yLabel: `dB SPL at the mic: the other cabinets (this one has no driver)${UI.smooth ? `, 1/${UI.smooth} octave smoothed` : ''}` };
     }
     const f = R.f, [f0, f1] = fRange();
     const base = { xlog: true, xmin: f0, xmax: f1, series: [] };
@@ -2732,6 +2817,8 @@
       if (dspActive()) base.series.push({ x: f, y: up(R.splRaw), color: C.accent, width: 1, dash: [4, 3], label: 'Unfiltered' });
       const stk = stackSeries(); if (stk.length) { base.series[0].label = `${design.name || 'This cabinet'} (${fmtW(pw())})`; base.series.push(...stk); }
       overlays().forEach((p) => base.series.unshift({ x: p.f, y: up(p.spl), color: p.col, dash: p.dash, width: 1.4, label: p.name }));
+      base.series.push(...measSeries());
+      if (UI.smooth) { base.series.forEach((q) => { q.y = smoothDb(q.x, q.y, UI.smooth); }); base.yLabel += `, 1/${UI.smooth} octave smoothed`; }
       if (design.target && design.target.pts.length >= 2) {
         const [tl, th] = targetBand(), tf = HC.logFreqs(tl, th, 60);
         const toff = tdrag ? tdrag.off : targetOffset() + dB;
@@ -3054,6 +3141,7 @@
       pc.classList.toggle('idle', !pwrTab); pc.title = pwrTab ? '' : 'Power has no effect on this tab (the model is linear); it applies to SPL, Excursion and Air velocity.';
       if (pwrTab) parts.push(`<div class="pwrstat"><b>${cabName() ? esc(cabName()) + ' · ' : ''}Power ${fmtW(pw())}</b> · <span id="pwrStat">${tab === 'vel' ? portStatus() : powerStatus()}</span></div>`);
     }
+    if (tab === 'spl') parts.push(`<span style="flex:1"></span><select id="smoothSel" aria-label="Smoothing" title="Fractional-octave smoothing of the SPL curves, as in REW: the sim and any measurement alike">${[[0, 'No smoothing'], [48, '1/48 oct'], [24, '1/24 oct'], [12, '1/12 oct'], [6, '1/6 oct'], [3, '1/3 oct']].map(([v, t]) => `<option value="${v}" ${+(UI.smooth || 0) === v ? 'selected' : ''}>${t}</option>`).join('')}</select><button id="measBtn" title="Import a REW measurement to compare with the sim">Measurements${(proj.meas || []).length ? ` (${proj.meas.length})` : ''}…</button>`);
     parts.push(`<span style="flex:1"></span><button id="pinBtn" title="Keep this curve as a grey overlay to compare against">Pin curve</button>${pins.length || ghostOn() ? `<button id="clrPins">${pins.length ? 'Clear pins' : 'Clear before'}</button>` : ''}`);
     const dspTabs = ['spl', 'exc', 'gd', 'step', 'decay', 'vel'];
     parts.push(`<select id="fRangeSel" aria-label="Frequency range"><option value="20,500">20–500 Hz</option><option value="20,1000">20–1k Hz</option><option value="20,2000">20–2k Hz</option></select>`);
@@ -3118,6 +3206,8 @@
       $('pwrNum').onchange = (e) => { const v = parseFloat(String(e.target.value).replace(/k/i, 'e3')); if (v > 0) setW(v, false); };
     }
     bindDspBar();
+    if ($('smoothSel')) $('smoothSel').onchange = (e) => { UI.smooth = +e.target.value || 0; saveUI(); drawChart(); refreshLegend(); };
+    if ($('measBtn')) $('measBtn').onclick = measDialog;
     const fr = $('fRangeSel'); fr.value = fRange().join(','); fr.onchange = () => { design.fRange = fr.value.split(',').map(Number); drawChart(); };
     $('pinBtn').onclick = () => { if (!R) return; pins.push({ name: `${design.name} #${pins.length + 1}`, f: R.f, spl: R.spl.slice(), ze: R.ze.slice(), x: R.x.slice(), gd: R.gd.slice(), max: R.maxSpl.slice() }); if (pins.length > 5) pins.shift(); drawChart(); refreshLegend(); };
     if ($('clrPins')) $('clrPins').onclick = () => { pins = []; ghost = null; drawChart(); refreshLegend(); widthNote(); };
@@ -3729,7 +3819,7 @@
     <label class="note">Paste a design JSON here to load it:</label><textarea id="mPaste" placeholder='{"name": ...}'></textarea>
     <div class="row"><button id="mLoadPaste">Load pasted design</button></div>
     <div class="note">Your work also autosaves in this browser. Driver files: WinISD .wdr files can be imported and are added to this design.</div>`, (m, close) => {
-    m.querySelector('#mSave').onclick = () => { proj.cabs[proj.active] = design; if (proj.cabs.length > 1) download(fileSafe(proj.cabs.map((d) => d.name).join(' + ')) + '.json', JSON.stringify({ app: 'slice-horn-lab-project', active: proj.active, stack: proj.stack, mic: proj.mic, cabs: proj.cabs }, null, 1), 'application/json'); else download(fileSafe(design.name) + '.json', JSON.stringify(design, null, 1), 'application/json'); };
+    m.querySelector('#mSave').onclick = () => { proj.cabs[proj.active] = design; if (proj.cabs.length > 1) download(fileSafe(proj.cabs.map((d) => d.name).join(' + ')) + '.json', JSON.stringify({ app: 'slice-horn-lab-project', active: proj.active, stack: proj.stack, mic: proj.mic, meas: proj.meas || [], cabs: proj.cabs }, null, 1), 'application/json'); else download(fileSafe(design.name) + '.json', JSON.stringify(design, null, 1), 'application/json'); };
     if (m.querySelector('#mSaveOne')) m.querySelector('#mSaveOne').onclick = () => download(fileSafe(design.name) + '.json', JSON.stringify(design, null, 1), 'application/json');
     m.querySelector('#mCopy').onclick = (e) => copyText(JSON.stringify(design), e.target);
     m.querySelector('#mOpen').onclick = () => { $('fileIn').click(); close(); };
@@ -3929,7 +4019,7 @@
 
   function loadDesign(d) {
     if (d && Array.isArray(d.cabs) && d.cabs.length && d.cabs.every((c) => c && Array.isArray(c.panels))) {   // a whole project
-      commit(); proj.cabs = d.cabs.map((c) => Object.assign(baseDesign('Cabinet'), c)); proj.hist = []; proj.stack = d.stack !== false; if (d.mic && typeof d.mic === 'object') proj.mic = Object.assign({ auto: true, on: true, floor: true, wall: true, gap: 0, ceil: true, ceilH: 3657.6, sides: true, roomW: 4876.8, z: 0, mat: { floor: 'hardwood', ceil: 'sheetrock', wall: 'sheetrock', sides: 'sheetrock' }, panels: [] }, d.mic);
+      commit(); proj.cabs = d.cabs.map((c) => Object.assign(baseDesign('Cabinet'), c)); proj.hist = []; proj.stack = d.stack !== false; proj.meas = Array.isArray(d.meas) ? d.meas : []; if (d.mic && typeof d.mic === 'object') proj.mic = Object.assign({ auto: true, on: true, floor: true, wall: true, gap: 0, ceil: true, ceilH: 3657.6, sides: true, roomW: 4876.8, z: 0, mat: { floor: 'hardwood', ceil: 'sheetrock', wall: 'sheetrock', sides: 'sheetrock' }, panels: [] }, d.mic);
       proj.active = Math.max(0, Math.min(proj.cabs.length - 1, d.active || 0)); design = proj.cabs[proj.active]; undo.length = 0; redo.length = 0; showCab(); return;
     }
     if (!d || !Array.isArray(d.panels)) throw new Error('bad');
@@ -5234,22 +5324,50 @@
   /** the mic's sideways position in the room: Mic off centre is measured from the sub's middle */
   function micZAbs() { return cabZ(subCab()) + ((proj.mic && proj.mic.z) || 0); }
   /** pressure at the mic from one solve of a cabinet, given its radiator positions */
-  // Surface materials: random-incidence absorption coefficients by octave band (125, 250, 500, 1k, 2k Hz), the usual
-  // published values (Everest, Master Handbook of Acoustics). A bounce keeps sqrt(1 - alpha) of the pressure; between
-  // bands it's interpolated on log frequency, and held flat below 125 Hz and above 2 kHz.
+  // Surface materials. Gypsum board on studs follows Bradley's measurements (NRC; J. Audio Eng. Soc. 45(4), 1997): a wall
+  // absorbs most (0.44) at its mass-air-mass resonance f0, falling as (f0/f)^2 above it, plus a small residual from the
+  // surface (0.045 one layer, 0.06 two layers or an insulated cavity), less 0.0036 per octave above 100 Hz when painted.
+  // Below f0 (not measured) it's taken to fall the same way. Other surfaces: Everest's octave values (125 Hz - 2 kHz); a
+  // wood floor on joists also gets an estimated panel resonance that carries it below 125 Hz.
   const MATERIALS = {
-    sheetrock: { name: 'Sheetrock', tip: '1/2" gypsum board on studs', a: [0.29, 0.10, 0.05, 0.04, 0.07] },
-    hardwood: { name: 'Hardwood', tip: 'wood floor on joists', a: [0.15, 0.11, 0.10, 0.07, 0.06] },
+    sheetrock: { name: 'Sheetrock', tip: '1 layer of 1/2" gypsum board each side of 3.5" studs, empty cavity, painted: resonance about 90 Hz (Bradley, NRC 1997)', f0: 90, hf: 0.045, painted: true },
+    sheetrockIns: { name: 'Sheetrock, insulated', tip: '1 layer of 1/2" gypsum each side of 3.5" studs, glass fiber in the cavity, painted: resonance about 64 Hz (Bradley, NRC 1997)', f0: 64, hf: 0.06, painted: true },
+    sheetrock2: { name: 'Sheetrock, 2 layers', tip: '2 layers of 1/2" gypsum each side of 3.5" studs, empty cavity, painted: resonance about 63 Hz (Bradley, NRC 1997)', f0: 63, hf: 0.06, painted: true },
+    hardwood: { name: 'Hardwood', tip: 'wood floor on joists (Everest), with an estimated panel resonance about 55 Hz below 125 Hz', a: [0.15, 0.11, 0.10, 0.07, 0.06], f0: 55 },
     concrete: { name: 'Concrete', tip: 'poured concrete, sealed or painted', a: [0.01, 0.01, 0.015, 0.02, 0.02] },
   };
-  const BANDS = [125, 250, 500, 1000, 2000];
-  function reflOf(m, f) {
-    const a = (MATERIALS[m] || MATERIALS.sheetrock).a;
-    let al;
-    if (f <= BANDS[0]) al = a[0]; else if (f >= BANDS[4]) al = a[4];
-    else { let i = 0; while (f > BANDS[i + 1]) i++; const t = Math.log(f / BANDS[i]) / Math.log(BANDS[i + 1] / BANDS[i]); al = a[i] + (a[i + 1] - a[i]) * t; }
-    return Math.sqrt(1 - Math.min(0.99, Math.max(0, al)));
+  const BANDS = [125, 250, 500, 1000, 2000], MAM_PEAK = 0.44;
+  const mamPart = (M, f) => (M.f0 ? MAM_PEAK * (f >= M.f0 ? (M.f0 / f) ** 2 : (f / M.f0) ** 2) : 0);
+  /** a room surface's random-incidence absorption at f */
+  function alphaOf(m, f) {
+    const M = MATERIALS[m] || MATERIALS.sheetrock;
+    let hf;
+    if (M.a) {
+      if (!M.res) M.res = BANDS.map((b, i) => Math.max(0, M.a[i] - mamPart(M, b)));   // the published values with the resonance taken out
+      const a = M.res;
+      if (f <= BANDS[0]) hf = a[0]; else if (f >= BANDS[4]) hf = a[4];
+      else { let i = 0; while (f > BANDS[i + 1]) i++; const t = Math.log(f / BANDS[i]) / Math.log(BANDS[i + 1] / BANDS[i]); hf = a[i] + (a[i + 1] - a[i]) * t; }
+    } else hf = Math.max(0.005, M.hf - (M.painted && f > 100 ? 0.0036 * Math.log2(f / 100) : 0));
+    return Math.min(0.95, Math.max(0, mamPart(M, f) + hf));
   }
+  /** the real, locally reacting impedance z (in rho c) whose random-incidence absorption is alpha (Paris' integral; the
+   *  hard branch, z above 1.6). A reflection arriving at cos(theta) to the surface's normal then keeps (z cos - 1)/(z cos + 1):
+   *  near-normal bounces lose the most, grazing ones the least. */
+  const Z_TAB = (() => {
+    const zs = [], as = [], n = 200;
+    for (let i = 0; i <= 400; i++) {
+      const z = 1.6 * Math.pow(2000 / 1.6, i / 400); let a = 0;
+      for (let k = 0; k < n; k++) { const th = (k + 0.5) / n * Math.PI / 2, c = Math.cos(th), R = (z * c - 1) / (z * c + 1); a += (1 - R * R) * Math.sin(2 * th); }
+      zs.push(z); as.push(a * Math.PI / 2 / n);
+    }
+    return { zs, as };
+  })();
+  function zOf(alpha) {
+    const { zs, as } = Z_TAB; if (alpha >= as[0]) return zs[0]; if (alpha <= as[as.length - 1]) return zs[zs.length - 1];
+    let lo = 0, hi = as.length - 1; while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (as[mid] > alpha) lo = mid; else hi = mid; }
+    return zs[lo] + (zs[hi] - zs[lo]) * (alpha - as[lo]) / (as[hi] - as[lo]);
+  }
+  const RNB = 48, RNP = 24;   // reflection tables: cos(theta) bins, powers (bounces)
   /** images between two parallel surfaces at 0 and L (has0 / has1: is that surface there) of a source at u:
    *  [position, bounces off the 0 surface, bounces off the L surface], up to N round trips */
   function chain(u, L, has0, has1, N) {
@@ -5271,7 +5389,6 @@
     const mc = proj.mic, rm = room, mz = micZAbs(), key = JSON.stringify([mc.x, mc.y, mz, rm, geo.zc]);
     const c0 = imgCache.get(geo); if (c0 && c0.key === key) return c0.list;
     // drop paths that lose 98 % even off the most reflective surface each could be
-    const rmax = rm ? Object.fromEntries(Object.entries(rm.mat).map(([k, m]) => [k, Math.max(...BANDS.map((b) => reflOf(m, b)))])) : {};
     const list = geo.map((g) => {
       if (!g) return null;
       const cps = (geo.copies || [0]).map((c) => c + (geo.zc || 0));   // every copy, at its spot in the room
@@ -5285,9 +5402,8 @@
       const ys = chain(q.y - rm.yf, rm.H, rm.floor, rm.ceil, 8);
       const zs = rm.sides ? chain(zc + q.z - a0, rm.Wr, true, true, 6) : [[zc + q.z - a0, 0, 0]];
       for (const [x, nw] of xs) for (const [y, nf, nc] of ys) for (const [z, nl, nr] of zs) {
-        const amax = Math.pow(rmax.wall || 1, nw) * Math.pow(rmax.floor || 1, nf) * Math.pow(rmax.ceil || 1, nc) * Math.pow(rmax.sides || 1, nl + nr);
-        if (amax < 0.02) continue;
-        const path = { d: Math.max(0.05, Math.sqrt((mc.x - x) ** 2 + (mc.y - rm.yf - y) ** 2 + (a0 + z - mz) ** 2) / 1000), n: [nf, nc, nw, nl, nr] };
+        const ex = mc.x - x, ey = mc.y - rm.yf - y, ez = a0 + z - mz, D = Math.sqrt(ex * ex + ey * ey + ez * ez) || 1, bin = (v) => Math.min(RNB - 1, Math.floor(Math.abs(v) / D * RNB));
+        const path = { d: Math.max(0.05, D / 1000), n: [nf, nc, nw, nl, nr], cb: [bin(ey), bin(ex), bin(ez)] };   // cos of the angle to the floor/ceiling, back wall, side walls
         if (rm.panels.length && nf + nc + nw + nl + nr === 1) path.pan = panelHit(rm, [mc.x, mc.y, mz], [x, rm.yf + y, a0 + z], nf ? 'floor' : nc ? 'ceil' : nw ? 'back' : nl ? 'left' : 'right');
         if ((rm.blocks || []).length) {   // free-standing (or any) absorbers in the way
           const pq = path.pan != null ? rm.panels[path.pan] : null, bl = pathBlocks(rm, [q.x, q.y, zc + q.z], [mc.x, mc.y, mz], [x, rm.yf + y, a0 + z], path.n, pq && pq.blk != null ? pq.blk : -1);
@@ -5367,7 +5483,12 @@
     const r0 = Math.hypot(mc.x - mc.ax, mc.y - mc.ay, mc.z || 0) / 1000;   // time zero: sound leaving the anchor
     const k = rm ? geo.free : 1, imgs = micImgs(geo);
     // powers of each surface's reflection at this frequency, by bounce count
-    const pw = rm ? ['floor', 'ceil', 'wall', 'sides', 'sides'].map((sf) => { const R = reflOf(rm.mat[sf], f), t = [1]; for (let i = 1; i <= 20; i++) t.push(t[i - 1] * R); return t; }) : null;
+    const rt = rm ? ['floor', 'ceil', 'wall', 'sides'].map((sf) => {   // per surface: its reflection at each angle, to each power
+      const z = zOf(alphaOf(rm.mat[sf], f)), t = new Float64Array(RNB * RNP);
+      for (let b = 0; b < RNB; b++) { const cs = (b + 0.5) / RNB, R = (z * cs - 1) / (z * cs + 1); let p = 1; for (let n = 0; n < RNP; n++) { t[b * RNP + n] = p; p *= R; } }
+      return t;
+    }) : null;
+    const gainOf = (im) => { const n = im.n, b = im.cb; if (!rt || !b) return 1; return rt[0][b[0] * RNP + n[0]] * rt[1][b[0] * RNP + n[1]] * rt[2][b[1] * RNP + n[2]] * rt[3][b[2] * RNP + n[3] + n[4]]; };
     const pR = rm && rm.panels.length ? rm.panels.map((q) => (q.kind === 'shelf' ? shelfR(q, f) : q.kind === 'couch' ? couchR(q, f) : panelR(q, w))) : null;   // each panel's reflection at this frequency
     const tC = new Map(), tOf = (b) => { const bx = rm.blocks[b.j], key = b.j + ':' + Math.round(b.L / 5); let T = tC.get(key); if (!T) { T = bx.kind === 'shelf' ? { r: 1 - 0.9 * Math.max(0, Math.min(1, bx.full != null ? bx.full : 0.9)), i: 0 } : bx.kind === 'couch' ? { r: 0.2, i: 0 } : HC.layerT(w, Math.round(b.L / 5) * 0.005, HG.fiberProps(bx.dens || 48).sigma, HC.AIR, bx.dens || 48);
       // a panel small next to the wavelength casts little shadow: sound bends around it. Shadow share x^2 / (1 + x^2), x = face / wavelength
@@ -5379,7 +5500,7 @@
       let tr = 0, ti = 0;   // the room's transfer for this radiator
       for (let j = 0; j < L.length; j++) {
         const im = L[j], n = im.n, ph = -w * (im.d - r0) / c, cs = Math.cos(ph), sn = Math.sin(ph);
-        let G = im.pan != null && pR ? pR[im.pan] : { r: pw ? pw[0][n[0]] * pw[1][n[1]] * pw[2][n[2]] * pw[3][n[3]] * pw[4][n[4]] : 1, i: 0 };   // a panel it landed on, or the surfaces
+        let G = im.pan != null && pR ? pR[im.pan] : { r: gainOf(im), i: 0 };   // a panel it landed on, or the surfaces
         if (im.blk) for (const b of im.blk) G = HC.mul(G, tOf(b));   // through an absorber
         tr += (G.r * cs - G.i * sn) / im.d; ti += (G.r * sn + G.i * cs) / im.d;
       }
@@ -5573,6 +5694,7 @@
   try {   // the other cabinets of the project (the one on screen is shl.design)
     const pj = JSON.parse(LS.get('shl.project') || 'null');
     if (pj && pj.mic && typeof pj.mic === 'object') proj.mic = Object.assign({ auto: true, on: true, floor: true, wall: true, gap: 0, ceil: true, ceilH: 3657.6, sides: true, roomW: 4876.8, z: 0, mat: { floor: 'hardwood', ceil: 'sheetrock', wall: 'sheetrock', sides: 'sheetrock' }, panels: [] }, pj.mic);
+    if (pj && Array.isArray(pj.meas)) proj.meas = pj.meas;
     if (pj && Array.isArray(pj.cabs) && pj.cabs.length > 1 && pj.cabs[pj.active] === null) { proj.cabs = pj.cabs.map((d, i) => (i === pj.active ? design : Object.assign(baseDesign('Cabinet'), d))); proj.active = pj.active; proj.stack = pj.stack !== false; }
   } catch (e) { /* one cabinet */ }
   if (!proj.cabs.length) proj.cabs = [design];
