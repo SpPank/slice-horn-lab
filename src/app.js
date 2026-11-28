@@ -2015,6 +2015,9 @@
         ctx.beginPath(); q.forEach((v, i) => { const [x, y] = w2s(v.x, v.y); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); lx = Math.min(lx, x); rx = Math.max(rx, x); ly = Math.max(ly, y); }); ctx.closePath();
         ctx.fillStyle = o.d.material === 'mdf' ? C.mdf : C.birch; ctx.fill(); ctx.strokeStyle = C.ink; ctx.lineWidth = 1; ctx.stroke();
       }
+      ctx.globalAlpha = 0.5;   // its drivers, from its own design (sizes, custom drivers, board thickness)
+      const keep = design; design = o.d;
+      try { for (const d of o.d.drivers || []) drawDriver(d, true); } catch (e) { console.warn('other cabinet drivers', e); } finally { design = keep; }
       ctx.restore();
       if (isFinite(lx)) { ctx.fillStyle = C.muted; ctx.font = `11.5px ${C.font}`; ctx.textAlign = 'center'; ctx.textBaseline = 'top'; ctx.fillText(`${o.d.name || 'Cabinet'} (its tab to edit)`, (lx + rx) / 2, ly + 6); }
     }
@@ -2338,13 +2341,14 @@
     return null;
   }
   const hitName = (hb) => (hb && hb.label) || partNames().get(hb && hb.id) || 'a board';
-  function drawDriver(d) {
+  /** ghost: a driver of another cabinet in the project (drawn faded, no selection, collision or air-path markers) */
+  function drawDriver(d, ghost) {
     const dm = driverDims(d.key), t = design.t;
     const L = hyp(d.nx, d.ny) || 1, nx = d.nx / L, ny = d.ny / L, ux = ny, uy = -nx; // u along panel, n = front
     const P = (u, v) => w2s(d.x + ux * u + nx * v, d.y + uy * u + ny * v);
     const poly = (arr, fill, stroke, lw = 1.2) => { ctx.beginPath(); arr.forEach(([u, v], i) => { const [x, y] = P(u, v); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }); ctx.closePath(); if (fill) { ctx.fillStyle = fill; ctx.fill(); } if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw; ctx.stroke(); } };
-    const s = isSel('driver', d.id);
-    const hitBoard = (drag && drag.kind === 'driver' && drag.id === d.id) ? drag.bad : driverHits(d);
+    const s = !ghost && isSel('driver', d.id);
+    const hitBoard = ghost ? false : (drag && drag.kind === 'driver' && drag.id === d.id) ? drag.bad : driverHits(d);
     const col = hitBoard ? C.bad : s ? C.accent : C.driver;
     const loc = driverLocal(d), front = loc.front, R = loc.R, rc = loc.rc;
     if (loc.outline) {   // exact side silhouette traced from the technical drawing
@@ -2362,7 +2366,7 @@
     ctx.strokeStyle = col; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke();
     const ang = Math.atan2(by - ay, bx - ax); ctx.fillStyle = col; ctx.beginPath(); ctx.moveTo(bx + 7 * Math.cos(ang), by + 7 * Math.sin(ang)); ctx.lineTo(bx + 6 * Math.cos(ang + 2.4), by + 6 * Math.sin(ang + 2.4)); ctx.lineTo(bx + 6 * Math.cos(ang - 2.4), by + 6 * Math.sin(ang - 2.4)); ctx.fill();
     // anchors
-    const di = A && A.driverInfo && A.driverInfo.find((q) => q.d.id === d.id);
+    const di = !ghost && A && A.driverInfo && A.driverInfo.find((q) => q.d.id === d.id);
     if (di) {
       for (const [sd, dash] of [[di.front, []], [di.rear, [4, 3]]]) {
         if (sd.kind !== 'path') continue;
@@ -3683,15 +3687,11 @@
       const hl = H3.hull(pts);
       if (hl.length >= 3) for (const [k, x0, x1] of [['side:a', -t, 0], ['side:b', W, W + t]]) objs.push({ key: k, mesh: H3.prism(hl, x0, x1), color: wood, edge, alpha: UI.sides === 'ghost' ? 0.13 : 1, nopick: true });
     }
-    for (const o of otherCabs()) {   // the project's other cabinets, see-through, centred on the same middle plane
-      const off = (W - (o.d.W || W)) / 2, w2 = o.d.W || W, t2 = o.d.t || t, all = [];
-      for (const q0 of o.quads) { const q = q0.map((v) => [v.x, v.y]); all.push(...q); objs.push({ key: 'other:' + o.i, mesh: H3.board(q, off, off + w2), color: wood, edge, alpha: 0.35, nopick: true }); }
-      if (all.length >= 3 && UI.sides !== 'hide') { const hl = H3.hull(all); if (hl.length >= 3) for (const [x0, x1] of [[off - t2, off], [off + w2, off + w2 + t2]]) objs.push({ key: 'other:' + o.i, mesh: H3.prism(hl, x0, x1), color: wood, edge, alpha: 0.18, nopick: true }); }
-    }
-    for (const d of design.drivers) {
+    /** one driver's 3-D body and cone at the given positions across the width (reads `design` for board thickness and custom drivers) */
+    const drvMesh = (d, xs) => {
       const loc = driverLocal(d), body = new H3.Mesh(), cone = new H3.Mesh(), c = [d.x, d.y], n = [d.nx, d.ny];
       const cz0 = loc.cone[0][1], cz1 = loc.cone[2][1], r0 = loc.cone[1][0], r1 = loc.cone[2][0], rin = loc.dm.cutout / 2;
-      for (const cx of across(d)) {
+      for (const cx of xs) {
         if (loc.outline) { const pr = loc.outline.slice(0, loc.outline.length / 2); body.add(H3.revolve(pr.concat([[0, pr[pr.length - 1][1]]]), c, n, cx)); }
         else {
           const f0 = loc.flange[0][1], f1 = loc.flange[2][1];
@@ -3702,6 +3702,25 @@
         if (rin > r0) body.add(H3.revolve([[rin, cz0], [r0, cz0]], c, n, cx));                              // surround
         cone.add(H3.revolve([[r0, cz0], [r1, cz1], [0, cz1 + (cz0 - cz1) * 0.25]], c, n, cx));             // cone + dust cap
       }
+      return { body, cone };
+    };
+    for (const o of otherCabs()) {   // the project's other cabinets, see-through, centred on the same middle plane, with their drivers
+      const off = (W - (o.d.W || W)) / 2, w2 = o.d.W || W, t2 = o.d.t || t, all = [], keep = design, holes2 = new Map(), meshes = [];
+      design = o.d;   // driver sizes and board thickness are that cabinet's
+      try {
+        for (const d of o.d.drivers || []) {
+          const dm = driverDims(d.key), n = Math.max(1, Math.round(d.n || 1)), m = n * dm.outer <= w2 + 0.5 ? n : 1;
+          const xs = Array.from({ length: m }, (_, i) => off + w2 * (i + 0.5) / m);
+          if (d.mount) for (const cx of xs) { if (!holes2.has(d.mount.pid)) holes2.set(d.mount.pid, []); holes2.get(d.mount.pid).push({ x: d.x, y: d.y, cx, r: dm.cutout / 2 }); }
+          meshes.push(drvMesh(d, xs));
+        }
+      } catch (e) { console.warn('other cabinet drivers', e); } finally { design = keep; }
+      o.quads.forEach((q0, k) => { const q = q0.map((v) => [v.x, v.y]); all.push(...q); const pid = o.d.panels[k] && o.d.panels[k].id; objs.push({ key: 'other:' + o.i, mesh: H3.board(q, off, off + w2, holes2.get(pid)), color: wood, edge, alpha: 0.35, nopick: true }); });
+      if (all.length >= 3 && UI.sides !== 'hide') { const hl = H3.hull(all); if (hl.length >= 3) for (const [x0, x1] of [[off - t2, off], [off + w2, off + w2 + t2]]) objs.push({ key: 'other:' + o.i, mesh: H3.prism(hl, x0, x1), color: wood, edge, alpha: 0.18, nopick: true }); }
+      for (const g of meshes) { objs.push({ key: 'other:' + o.i, mesh: g.body, color: drvBody, edge: drvEdge, alpha: 0.5, nopick: true }); objs.push({ key: 'other:' + o.i, mesh: g.cone, color: drvCone, edge: drvEdge, alpha: 0.5, nopick: true }); }
+    }
+    for (const d of design.drivers) {
+      const { body, cone } = drvMesh(d, across(d));
       const s = isSel('driver', d.id);
       objs.push({ key: 'driver:' + d.id, mesh: body, color: drvBody, edge: drvEdge, sel: s });
       objs.push({ key: 'driver:' + d.id, mesh: cone, color: drvCone, edge: drvEdge, sel: s });
@@ -3718,7 +3737,7 @@
   }
   function sync3dNow() {
     const shown = shownVps().filter((id) => id !== '2d'); if (!design || !shown.length) return;
-    const sig = JSON.stringify([proj.cabs.map((d, i) => (i === proj.active ? 0 : [d.panels, d.W, d.t])), design.panels, design.drivers, design.drivers.map((d) => { const m = driverDims(d.key); return [m.outer, m.depth, m.cutout]; }), design.W, design.t, design.material, sel, UI.mode3d, UI.sides, C.bg, C.accent, unit()]);
+    const sig = JSON.stringify([proj.cabs.map((d, i) => (i === proj.active ? 0 : [d.panels, d.W, d.t, d.drivers])), design.panels, design.drivers, design.drivers.map((d) => { const m = driverDims(d.key); return [m.outer, m.depth, m.cutout]; }), design.W, design.t, design.material, sel, UI.mode3d, UI.sides, C.bg, C.accent, unit()]);
     const dirty = sig !== sig3; sig3 = sig;
     if (dirty) VPS.forEach((v) => { v.stale = true; });
     let objs = null;
