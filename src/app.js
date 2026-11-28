@@ -3256,6 +3256,7 @@
           <span>Copies</span>${f('copies', n, 3.2, false)}<span>side by side, gap</span>${f('copyGap', toU(q.copyGap || 0))}<span class="u">${U}</span>
           ${n > 1 ? `<span class="note">copies go ${q.surf === 'left' || q.surf === 'right' ? 'out from the back wall' : 'toward the right-hand wall'}</span>` : ''}</div>
         ${kindOf(q) === 'fiber' ? `<div class="posrow" title="Tilt about the panel's width, through its centre, for every copy (applied before each copy's pan): + leans the top out from the wall; on the floor it raises the edge farther from the back wall, on the ceiling it lowers it. A tilted panel stands at an angle: it soaks what passes through it instead of lying flat as a layer."><span>Tilt</span><input class="num" type="text" inputmode="decimal" data-deg="1" data-pp="tilt" value="${+(q.tilt || 0)}" style="width:3.6em"><span class="u">°</span></div>` : ''}
+        ${kindOf(q) === 'couch' ? `<div class="posrow" title="Turn the whole couch about the vertical through its own centre: + swings it toward the right-hand wall as you face the speakers from the mic. It is nudged back into the room if it would go through the wall. A turned couch stands free: it soaks and blocks what passes through it, not as a layer on the wall or floor."><span>Rotation</span><input class="num" type="text" inputmode="decimal" data-deg="1" data-pp="crot" value="${+(q.crot || 0)}" style="width:4em"><span class="u">°</span>${q.crot ? '<span class="note">stands free: absorbs and blocks what passes through it</span>' : ''}</div>` : ''}
         ${kindOf(q) === 'couch' ? '' : `<div class="posrow" title="Turn about the vertical axis through each copy's own centre: + swings its face toward the right-hand wall as you face the speakers from the mic. A turned copy stands off the surface at an angle: it soaks what passes through it (on the way to the wall and back) instead of lying flat as a layer.">
           ${Array.from({ length: n }, (_, k) => `<span>${k ? '' : 'Pan'}${n > 1 ? ' ' + (k + 1) : ''}</span><input class="num" type="text" inputmode="decimal" data-deg="1" data-ppan="${k}" value="${+(((q.pans || [])[k]) || 0)}" style="width:3.6em"><span class="u">°</span>`).join('')}
           ${(q.pans || []).some((p) => p) || q.tilt ? `<span class="note">a turned or tilted copy counts as an absorber in the way, not a layer on the ${off}</span>` : ''}</div>`}</div></div>`;
@@ -3277,6 +3278,7 @@
       document.querySelectorAll('#legend2 [data-pp]').forEach((el) => { el.onchange = () => {
         const k = el.dataset.pp;
         if (k === 'surf') { q.surf = el.value; Object.assign(q, panelSpot(q.surf, q.w, q.h, !!KIND(q).floor)); if (KIND(q).floor) q.v = q.h / 2; }
+        else if (k === 'crot') { const v = parseFloat(el.value); if (!isFinite(v) || v < -180 || v > 180) { flash('Rotation: −180° to +180°.'); el.value = +(q.crot || 0); return; } q.crot = +v.toFixed(2) || undefined; }
         else if (k === 'tilt') { const v = parseFloat(el.value); if (!isFinite(v) || Math.abs(v) > 90) { el.value = +(q.tilt || 0); return; } q.tilt = +v.toFixed(2) || undefined; }
         else if (k === 'copies') { const v = Math.round(parseFloat(el.value)); if (!(v >= 1 && v <= 24)) { el.value = q.copies || 1; return; } q.copies = v; }
         else {
@@ -4854,6 +4856,7 @@
     if (k === 'shelf') q.full = q.full != null ? q.full : 0.9; else delete q.full;
     if (k === 'couch') delete q.pans;
     if (k !== 'fiber') delete q.tilt;
+    if (k !== 'couch') delete q.crot;
     if (fl && !/^(back|left|right)$/.test(q.surf)) q.surf = 'back';
     Object.assign(q, panelSpot(q.surf, q.w, q.h, fl)); if (fl) q.v = q.h / 2;
     if (/^(Panel|Shelf|Couch) \d+$/.test(q.name || '')) q.name = K.label + ' ' + q.name.split(' ')[1];
@@ -4944,7 +4947,8 @@
   function couchR(q, f) { const al = bandAt(COUCH_A.a, f), sc = bandAt(COUCH_A.scat, f); return { r: Math.sqrt(Math.max(0, (1 - al) * (1 - sc))), i: 0 }; }
   /** a couch is two slabs: its back on the wall it stands against, its seat on the floor in front of that */
   function couchParts(q, Wr) {
-    const gp = q.gap || 0, sd = Math.max(50, q.d - COUCH_BACK);
+    const gp = q.gap || 0, sd = Math.max(50, q.d - COUCH_BACK), grp = {}, crot = +q.crot || 0;
+    q = { ...q, grp, crot, wall: q.surf };
     const back = { ...q, v: q.h / 2, d: COUCH_BACK, part: 'back', pan: 0, nolayer: gp > 76.2 };
     const seat = q.surf === 'back' ? { ...q, surf: 'floor', u: q.u, v: gp + COUCH_BACK + sd / 2, w: q.w, h: sd, d: COUCH_SEAT, gap: 0, part: 'seat', pan: 0 }
       : { ...q, surf: 'floor', u: q.surf === 'left' ? -Wr / 2 + gp + COUCH_BACK + sd / 2 : Wr / 2 - gp - COUCH_BACK - sd / 2, v: q.u, w: sd, h: q.w, d: COUCH_SEAT, gap: 0, part: 'seat', pan: 0 };
@@ -5092,8 +5096,20 @@
     const mat = Object.assign({ floor: 'hardwood', ceil: 'sheetrock', wall: 'sheetrock', sides: 'sheetrock' }, mc.mat || {});
     const absorb = absorberPanels(list, { xw, side, yf: y0, yc: y0 + H, Wr: Math.max(cabW + 50, mc.roomW || 4876.8) });
     const own = (mc.panels || []).filter((q) => !q.hidden).flatMap((q) => Array.from({ length: Math.max(1, Math.round(q.copies || 1)) }, (_, k) => ({ ...q, u: q.u + k * (q.w + (q.copyGap || 0)), pan: q.kind === 'couch' ? 0 : +(((q.pans || [])[k]) || 0) }))).flatMap((q) => (q.kind === 'couch' ? couchParts(q, Wr) : [q])), PR = { xw, side, yf: y0, yc: y0 + H, Wr };
-    own.forEach((q) => {
-      const b = panelBox(q, PR);
+    const boxes = own.map((q) => panelBox(q, PR)), groups = new Map();
+    own.forEach((q, i) => { if (q.grp && q.crot) { if (!groups.has(q.grp)) groups.set(q.grp, []); groups.get(q.grp).push(i); } });
+    for (const idx of groups.values()) {   // a turned couch: both slabs about the couch's own centre, then back out of its wall
+      const q0 = own[idx[0]], bs = idx.map((i) => boxes[i]), mn = (k) => Math.min(...bs.map((b) => b[k])), mxx = (k) => Math.max(...bs.map((b) => b[k]));
+      const c = [(mn('x0') + mxx('x1')) / 2, (mn('y0') + mxx('y1')) / 2, (mn('z0') + mxx('z1')) / 2], fdir = isFinite(mc.x) ? (mc.x < c[0] ? -1 : 1) : -1, ph = fdir * q0.crot * Math.PI / 180;
+      const M = [[Math.cos(ph), 0, -Math.sin(ph)], [0, 1, 0], [Math.sin(ph), 0, Math.cos(ph)]], gp = q0.gap || 0;
+      const plane = q0.wall === 'back' ? [0, xw - side * gp, -side] : q0.wall === 'left' ? [2, -Wr / 2 + gp, 1] : [2, Wr / 2 - gp, -1], [ax, pl, into] = plane;
+      let pen = 0;
+      for (const b of bs) for (const x of [b.x0, b.x1]) for (const y of [b.y0, b.y1]) for (const z of [b.z0, b.z1]) { const d = [x - c[0], y - c[1], z - c[2]], P = [0, 1, 2].map((k) => c[k] + M[k][0] * d[0] + M[k][1] * d[1] + M[k][2] * d[2]); pen = Math.max(pen, into * (pl - P[ax])); }
+      const shv = into * pen, lo = ['x0', 'y0', 'z0'][ax], hi = ['x1', 'y1', 'z1'][ax];
+      idx.forEach((i) => { const b = boxes[i]; b[lo] += shv; b[hi] += shv; b.c = c.slice(); b.c[ax] += shv; b.M = M; own[i]._rot = true; own[i].nolayer = true; });
+    }
+    own.forEach((q, i) => {
+      const b = boxes[i];
       if (q.pan || q.tilt) {   // tilted (about its width, + top / far edge out into the room), then turned about the vertical through its centre
         const c = [(b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, (b.z0 + b.z1) / 2], fdir = isFinite(mc.x) ? (mc.x < c[0] ? -1 : 1) : -1, ph = fdir * (q.pan || 0) * Math.PI / 180, t = (q.tilt || 0) * Math.PI / 180;
         const mm = (A, B) => A.map((r) => [0, 1, 2].map((j) => r[0] * B[0][j] + r[1] * B[1][j] + r[2] * B[2][j]));
