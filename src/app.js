@@ -614,7 +614,7 @@
     }
     return d.dsp;
   }
-  const dspActive = () => { const d = dspOf(design); return d.hp.on || d.lp.on || d.peq.some((b) => b.on && b.g) || !!d.gain; };
+  const dspActive = () => { const d = dspOf(design); return d.hp.on || d.lp.on || d.peq.some((b) => b.on && b.g) || !!d.gain || !!d.inv || d.delay > 0; };
   function xoverH(f) { return HC.dspH(dspOf(design), f); }
   /** re-apply the DSP chain to the stored raw response (no acoustic re-solve) */
   function applyDsp() {
@@ -1111,9 +1111,11 @@
     refreshLegend(); status(); setTimeout(step, 30);
   }
   function groupDelay(f, H) {
-    const ph = H.map((h) => Math.atan2(h.i, h.r));
+    // take the DSP delay out before unwrapping (a long delay wraps the phase faster than the frequency grid) and add it back
+    const tau = (dspOf(design).delay || 0) / 1000;
+    const ph = H.map((h, i) => Math.atan2(h.i, h.r) + 2 * Math.PI * f[i] * tau);
     for (let i = 1; i < ph.length; i++) { let d = ph[i] - ph[i - 1]; while (d > Math.PI) { ph[i] -= 2 * Math.PI; d -= 2 * Math.PI; } while (d < -Math.PI) { ph[i] += 2 * Math.PI; d += 2 * Math.PI; } }
-    return f.map((_, i) => { const a = Math.max(0, i - 1), b = Math.min(f.length - 1, i + 1); return -(ph[b] - ph[a]) / (2 * Math.PI * (f[b] - f[a])) * 1000; });
+    return f.map((_, i) => { const a = Math.max(0, i - 1), b = Math.min(f.length - 1, i + 1); return -(ph[b] - ph[a]) / (2 * Math.PI * (f[b] - f[a])) * 1000 + tau * 1000; });
   }
 
   // transient (linear grid + IFFT), computed in slices so the UI stays live
@@ -2740,8 +2742,12 @@
     const band = (b, i) => `<div class="dspc ${b.on && b.g ? 'on' : ''}" data-k="peq" data-i="${i}">
         <label class="row"><input type="checkbox" data-f="on" ${b.on ? 'checked' : ''}><b>PEQ ${i + 1}</b></label><select data-f="type">${opt(DSP_PEQ, b.type)}</select>
         <span class="dspf"><input type="text" data-f="f" value="${b.f}">Hz</span><span class="dspf"><input type="text" data-f="g" value="${b.g}">dB</span><span class="dspf">Q<input type="text" data-f="q" value="${b.q}"></span></div>`;
+    const dl = d.delay > 0 ? d.delay : 0, cm = dl * HC.AIR.c / 10;   // ms → cm of path
+    const align = `<div class="dspc ${dl || d.inv ? 'on' : ''}" data-k="align" title="Time and polarity for this cabinet, for lining it up with the others in the stack (and with tops at a crossover). Delay this cabinet when its sound arrives earlier than the others'.">
+        <b>Delay</b><span class="dspf"><input type="text" data-f="delay" value="${+dl.toFixed(2)}">ms</span><span class="note">${dl ? `= ${cm >= 100 ? (cm / 100).toFixed(2) + ' m' : cm.toFixed(1) + ' cm'} of path` : ''}</span>
+        <label class="row"><input type="checkbox" data-f="inv" ${d.inv ? 'checked' : ''}><b>Invert polarity</b></label></div>`;
     return `<div class="dspbar"><div class="dsphead"><span class="tunettl">DSP</span><button id="dspFlat" title="Zero all six PEQ bands">Flat EQ</button><button id="dspOff" title="Bypass every filter">Bypass all</button><label class="row note"><input type="checkbox" id="dspCurve" ${showDspCurve ? 'checked' : ''}> curve</label></div>
-      <div class="dspgrid">${pass('hp', 'HPF', d.hp)}${pass('lp', 'LPF', d.lp)}${d.peq.map(band).join('')}</div></div>`;
+      <div class="dspgrid">${pass('hp', 'HPF', d.hp)}${pass('lp', 'LPF', d.lp)}${d.peq.map(band).join('')}${align}</div></div>`;
   }
   function dspChanged() { applyDsp(); refreshSide(); clearTimeout(saveTimer); saveTimer = setTimeout(() => { LS.set('shl.design', JSON.stringify(design)); saveProject(); }, 400); renderCabTabs(); }
   function bindDspBar() {
@@ -2749,6 +2755,11 @@
       el.onchange = () => {
         const d = dspOf(design), k = card.dataset.k, o = k === 'peq' ? d.peq[+card.dataset.i] : d[k], f = el.dataset.f;
         commit();
+        if (k === 'align') {
+          if (f === 'inv') d.inv = el.checked;
+          else { const v = parseFloat(el.value); if (!isFinite(v)) { el.value = d.delay || 0; return; } d.delay = +clamp(v, 0, 1000).toFixed(3); }
+          dspChanged(); return;
+        }
         if (f === 'on') o.on = el.checked;
         else if (f === 'type') { o.type = el.value; if (o.type === 'LR' && o.order % 2) o.order += 1; }
         else if (f === 'order') o.order = +el.value;
@@ -2762,7 +2773,7 @@
       if (el.type === 'text') el.onkeydown = (e) => {   // arrow keys nudge: Hz by 1/12 octave, dB by 0.5, Q by 0.1
         if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return; e.preventDefault();
         const up = e.key === 'ArrowUp', v = parseFloat(el.value) || 0, f = el.dataset.f;
-        el.value = f === 'f' ? +(v * Math.pow(2, (up ? 1 : -1) / 12)).toFixed(1) : f === 'g' ? +(v + (up ? 0.5 : -0.5)).toFixed(1) : +Math.max(0.1, v + (up ? 0.1 : -0.1)).toFixed(2);
+        el.value = f === 'delay' ? +Math.max(0, v + (up ? 0.1 : -0.1)).toFixed(2) : f === 'f' ? +(v * Math.pow(2, (up ? 1 : -1) / 12)).toFixed(1) : f === 'g' ? +(v + (up ? 0.5 : -0.5)).toFixed(1) : +Math.max(0.1, v + (up ? 0.1 : -0.1)).toFixed(2);
         el.onchange(); const again = document.querySelector(`.dspc[data-k="${card.dataset.k}"]${card.dataset.i != null ? `[data-i="${card.dataset.i}"]` : ''} [data-f="${f}"]`); if (again) again.focus();
       };
     }));

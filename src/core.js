@@ -453,6 +453,8 @@
     if (d.lp && d.lp.on && d.lp.f > 0) H = mul(H, passH(d.lp, f, false));
     for (const b of d.peq || []) if (b.on && b.f > 0 && b.g) H = mul(H, peqH(b, f));
     if (d.gain) H = scl(H, Math.pow(10, d.gain / 20));
+    if (d.inv) H = scl(H, -1);                                                     // polarity
+    if (d.delay > 0) H = mul(H, cexp(cx(0, -2 * Math.PI * f * d.delay / 1000)));   // delay (ms)
     return H;
   }
 
