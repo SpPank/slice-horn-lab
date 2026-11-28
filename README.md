@@ -69,7 +69,7 @@ The side panels are drawn as the outline around all the boards, so a cabinet who
 Every number box in the app (filters, PEQs, width, power, driver parameters, delay, wall gap…) can be dragged as well as typed:
 
 - **Drag left / right on the number** to slide it. Hold **Shift** for 10× finer steps, **Ctrl** for 10× coarser. The step follows the number's decimals (small whole numbers such as a Q of 3 slide in tenths).
-- **Middle-button drag** (or **Alt + drag**) opens the **value ladder**: move up or down to pick the step (1000 … 0.001), then left or right to change the value by that step. Change rows mid-drag to go coarse, then fine.
+- **Middle-button drag** (or **Alt + drag**) opens the **value ladder**: move up or down to pick the step (1000 … 0.001; for lengths, 12 / 1 / 0.1 / 0.01 in inches and 1000 / 100 / 10 / 1 in mm), then left or right to change the value by that step. Change rows mid-drag to go coarse, then fine.
 - The curves follow live while you drag, and a whole drag is one **Undo**. A plain click still puts the cursor in the box for typing.
 
 ### Tools (left toolbar)
@@ -145,6 +145,7 @@ One microphone serves every cabinet in the project. It's the orange mic in the d
   | Concrete | 0.01 / 0.01 / 0.015 / 0.02 / 0.02 |
 
   Values are held flat below 125 Hz. A concrete room rings hard at its modes; because the reflections are followed for 8 round trips (6 between the side walls), its peaks are only approximate.
+- **Acoustic panels** (**+ Add panel** in the Mic bar): fiberglass panels on the back wall, a side wall, the ceiling or the floor, each with its position, size, thickness and density (kg/m³). A new one is 2 × 4 ft of 2" 48 kg/m³ board (like OC 703) on the back wall behind the sub, floor to 4 ft. A panel changes the **first reflection that lands on it**: that path uses the panel's own reflection (a fibrous layer on the hard surface at normal incidence, Miki's model; 2" of 48 kg/m³ absorbs about 2 % at 50 Hz, 24 % at 200 Hz, 67 % at 500 Hz and 90 % above 1 kHz). Later bounces see the bare surface. Panels show in the drawing and in 3-D.
 - Only distance, timing and these five surfaces are modelled: no directivity and no front wall (the room is open behind the mic), so the extra bass gain of a fully closed room isn't included.
 
 **Hover** any chart for exact values. **Pin curve** keeps the current curve as a grey overlay so you can compare a change. The range menu picks 20–500 Hz, 20–1k or 20–2k.

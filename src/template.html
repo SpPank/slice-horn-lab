@@ -263,6 +263,9 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
 .bartitle { cursor: grab; user-select: none; }
 .tunebar .surf { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 .tunebar select.matsel { font-size: 11.5px; padding: 1px 2px; }
+.tunebar .panels .panrow { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 5px; font-size: 11.5px; color: var(--muted); padding: 2px 0; }
+.tunebar .panels .panrow .num { padding: 1px 3px; font-size: 11.5px; }
+.tunebar .panels .panrow select { font-size: 11.5px; padding: 1px 2px; }
 .tunebar .roomsl { flex-basis: 100%; display: flex; flex-direction: column; gap: 4px; }
 .tunebar .roomsl .sl { grid-template-columns: 10em minmax(80px, 1fr) 5.2em 1.6em; }
 .ladder { position: fixed; z-index: 100; min-width: 68px; background: var(--raised); border: 1px solid var(--line); border-radius: var(--r); box-shadow: 0 8px 24px rgba(0,0,0,.3); font: 12px var(--font-data); pointer-events: none; user-select: none; overflow: hidden; }
