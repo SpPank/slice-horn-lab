@@ -1204,7 +1204,6 @@
     { id: 'box', key: 'R', name: 'Box shell', icon: '<rect x="4" y="4" width="16" height="16" fill="none" stroke="currentColor" stroke-width="3"/>' },
     { id: 'path', key: 'A', name: 'Air path', icon: '<path d="M4 18 C4 6, 12 6, 12 12 S 20 18, 20 6" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="3 2"/><path d="M17 7l3-2 1 4" fill="none" stroke="currentColor" stroke-width="2"/>' },
     { id: 'driver', key: 'D', name: 'Driver', icon: '<path d="M4 6h3l6 4v4l-6 4H4z M13 10h4v4h-4z" fill="none" stroke="currentColor" stroke-width="2"/>' },
-    { id: 'boundary', key: 'B', name: 'Air divider (closes a chamber, no wood)', icon: '<path d="M4 20L20 4" stroke="currentColor" stroke-width="2" stroke-dasharray="3 3"/>' },
   ];
   let tool = 'select', sel = [], hover = null, drag = null, draft = null, mouse = { x: 0, y: 0, wx: 0, wy: 0 }, snapInfo = null, align = 'center', spaceDown = false;
   const HINTS = {
@@ -3216,7 +3215,7 @@
       <label class="row note"><input type="checkbox" id="dsAuto"> Centre hand-drawn paths in their channel</label>
       <div class="note">Responses are at 1 W into Re (${(+design.eg).toFixed(2)} V); use the Power slider on the SPL tab for louder drive. Model: plane-wave horn segments, lumped chambers, piston radiation, power-response SPL — the same model as Hornresp (validated against your 15BG100 horn exports to 0.00 dB).</div>
       ${RH() ? `<div class="note"><b>Commands</b> (type, then Enter or Space) <span class="kbd">M</span> move <span class="kbd">Co</span> copy <span class="kbd">Ro</span> rotate <span class="kbd">Mi</span> mirror <span class="kbd">L</span> board <span class="kbd">PL</span> boards end to end <span class="kbd">Rec</span> box <span class="kbd">ZS</span> zoom selected <span class="kbd">ZE</span> zoom extents <span class="kbd">U</span> undo <span class="kbd">Di</span> distance · <span class="kbd">F8</span> ortho <span class="kbd">F9</span> grid snap · right-drag pans the drawing and rotates the 3-D view · Enter repeats the last command</div>`
-    : `<div class="note"><b>Keys</b> <span class="kbd">V</span> select <span class="kbd">P</span> board <span class="kbd">R</span> box <span class="kbd">A</span> air path <span class="kbd">D</span> driver <span class="kbd">B</span> divider <span class="kbd">X</span> board face <span class="kbd">F</span> flip driver <span class="kbd">0</span> fit <span class="kbd">Ctrl Z</span> undo · right-drag or Space-drag pans · wheel zooms</div>`}`;
+    : `<div class="note"><b>Keys</b> <span class="kbd">V</span> select <span class="kbd">P</span> board <span class="kbd">R</span> box <span class="kbd">A</span> air path <span class="kbd">D</span> driver <span class="kbd">X</span> board face <span class="kbd">F</span> flip driver <span class="kbd">0</span> fit <span class="kbd">Ctrl Z</span> undo · right-drag or Space-drag pans · wheel zooms</div>`}`;
     el.innerHTML = h;
     pl.wire(el);
     $('showLbl').checked = !!design.labelsAlways; $('showLbl').onchange = (e) => { design.labelsAlways = e.target.checked; draw(); };
@@ -4213,7 +4212,6 @@
   def('Arc', ['a'], 'Curved board (bent ply)', () => setTool('arc'));
   def('AirPath', ['path'], 'Draw an air path by hand', () => setTool('path'));
   def('Driver', ['dr', 'speaker'], 'Mount a driver on a board', () => setTool('driver'));
-  def('Divider', ['div'], 'Air divider: closes a chamber, no wood', () => setTool('boundary'));
   def('Delete', ['del', 'erase'], 'Delete the selection', () => deleteSel(), { norepeat: true });
   def('Distance', ['di', 'dist'], 'Measure between two points', () => ask('First point', (a) => ask('Second point', (b) => {
     const dx = MX() * (b.x - a.x), dy = b.y - a.y, dp = isIn() ? 3 : 1;

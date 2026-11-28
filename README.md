@@ -75,7 +75,6 @@ Every number box in the app (filters, PEQs, width, power, driver parameters, del
 | **R** | Box | Drag the outside corners; four boards are placed inside that outline. |
 | **A** | Air path | Click through the middle of the channel from the closed end/throat to the mouth, then Enter or double-click. Usually not needed: paths are found automatically. |
 | **D** | Driver | Click a board to mount a driver; it faces the side you clicked. **F** flips it. |
-| **B** | Divider | A line that seals off a chamber without adding wood. |
 | **0** | Fit | Zoom to fit. Wheel zooms; right-drag or Space-drag pans. |
 | **?** | Help | Opens the quick how-to panel (also the **?** button at the bottom of the toolbar). It opens by itself on your first visit. |
 | **Ctrl Z / Ctrl Shift Z** | Undo / redo | Also the Undo / Redo buttons. |
