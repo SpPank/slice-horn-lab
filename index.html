@@ -7354,7 +7354,7 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
     });
     if (!raw) {   // each copy tilted and panned about its own centre: its own source position (g.cp[k])
       const Rs = copyOffsets(d).map((_, k) => cabRot(d, k));
-      if (Rs.some(Boolean)) out.forEach((g) => { if (!g) return; g.cp = Rs.map((R) => (R ? rotPt(R, g.x, g.y) : { x: g.x, y: g.y, z: 0 })); });
+      if (Rs.some(Boolean)) out.forEach((g) => { if (!g) return; g.cp = Rs.map((R) => (R ? rotPt(R, g.x, g.y) : { x: g.x, y: g.y, z: 0 })); g.cn = Rs.map((R) => (R ? rotPt({ ...R, px: 0, py: 0 }, g.nx, g.ny) : { x: g.nx, y: g.ny, z: 0 })); });
     }
     out.free = 1 / (2 * (d.space || 1));
     out.copies = copyOffsets(d);   // sideways offsets of the copies (mm)
@@ -7544,7 +7544,21 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
     let lo = 0, hi = as.length - 1; while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (as[mid] > alpha) lo = mid; else hi = mid; }
     return zs[lo] + (zs[hi] - zs[lo]) * (alpha - as[lo]) / (as[hi] - as[lo]);
   }
-  const RNB = 48, RNP = 24;   // reflection tables: cos(theta) bins, powers (bounces)
+  const RNB = 48, RNP = 24;
+  /** a flat piston's far-field pattern 2 J1(x) / x, x = ka sin(theta), tabulated */
+  const PIST = (() => { const t = new Float64Array(4001); for (let i = 0; i <= 4000; i++) { const x = i / 100; t[i] = x < 1e-6 ? 1 : 2 * HC.besselJ1(x) / x; } return t; })();
+  /** how a radiator of radius a (m) sends sound off at angle theta (cos ct) to where it faces, at ka: a piston in front;
+   *  behind the box, the level at 90 degrees fading toward the back as the wavelength gets small next to the radiator */
+  function dirOf(ka, ct) {
+    if (!(ka > 0.05) || ct == null) return 1;
+    const sn = Math.sqrt(Math.max(0, 1 - ct * ct)), x = Math.min(40, ka * (ct >= 0 ? sn : 1)), d = PIST[Math.round(x * 100)];
+    if (ct >= 0) return d;
+    const w = ka * ka / (1 + ka * ka); return d * (1 + ct * w);
+  }
+  /** room surfaces' scattering: the share of each bounce's energy sent off in all directions instead of the mirror one,
+   *  rising with frequency (s_max (f/500)^2 / (1 + (f/500)^2)); bare walls 0.1, a furnished room 0.3, cluttered 0.5 */
+  const SCATTER = { bare: { name: 'Bare walls', s: 0.1 }, furnished: { name: 'Furnished room', s: 0.3 }, cluttered: { name: 'Cluttered room', s: 0.5 } };
+  const scatOf = (f) => { const S = SCATTER[(proj.mic && proj.mic.scat) || 'furnished'] || SCATTER.furnished, x = f / 500; return S.s * x * x / (1 + x * x); };   // reflection tables: cos(theta) bins, powers (bounces)
   /** images between two parallel surfaces at 0 and L (has0 / has1: is that surface there) of a source at u:
    *  [position, bounces off the 0 surface, bounces off the L surface], up to N round trips */
   function chain(u, L, has0, has1, N) {
@@ -7570,7 +7584,8 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
       if (!g) return null;
       const cps = (geo.copies || [0]).map((c) => c + (geo.zc || 0));   // every copy, at its spot in the room
       const at = (k) => (g.cp ? g.cp[k] : { x: g.x, y: g.y, z: 0 });   // this copy's (rotated) position of the radiator
-      if (!rm) return cps.map((zc, k) => { const q = at(k); return { d: Math.max(0.05, Math.hypot(mc.x - q.x, mc.y - q.y, zc + q.z - mz) / 1000), n: [0, 0, 0, 0, 0] }; });
+      const nrm = (k) => (g.cn ? g.cn[k] : { x: g.nx || 0, y: g.ny || 0, z: 0 });   // where this copy's radiator faces
+      if (!rm) return cps.map((zc, k) => { const q = at(k), nn = nrm(k), ex = mc.x - q.x, ey = mc.y - q.y, ez = mz - (zc + q.z), D = Math.hypot(ex, ey, ez) || 1; return { d: Math.max(0.05, D / 1000), n: [0, 0, 0, 0, 0], ct: (nn.x * ex + nn.y * ey + nn.z * ez) / D }; });
       const out = [];
       const a0 = -rm.Wr / 2;   // left side wall (the room's centre is z = 0)
       for (let k = 0; k < cps.length; k++) {   // every copy of the cabinet, at its own sideways position and pan
@@ -7580,7 +7595,8 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
       const zs = rm.sides ? chain(zc + q.z - a0, rm.Wr, true, true, 6) : [[zc + q.z - a0, 0, 0]];
       for (const [x, nw] of xs) for (const [y, nf, nc] of ys) for (const [z, nl, nr] of zs) {
         const ex = mc.x - x, ey = mc.y - rm.yf - y, ez = a0 + z - mz, D = Math.sqrt(ex * ex + ey * ey + ez * ez) || 1, bin = (v) => Math.min(RNB - 1, Math.floor(Math.abs(v) / D * RNB));
-        const path = { d: Math.max(0.05, D / 1000), n: [nf, nc, nw, nl, nr], cb: [bin(ey), bin(ex), bin(ez)] };   // cos of the angle to the floor/ceiling, back wall, side walls
+        const nn = nrm(k), mx = nw % 2 ? -1 : 1, my = (nf + nc) % 2 ? -1 : 1, mzz = (nl + nr) % 2 ? -1 : 1;   // the image faces the mirrored way
+        const path = { d: Math.max(0.05, D / 1000), n: [nf, nc, nw, nl, nr], cb: [bin(ey), bin(ex), bin(ez)], ct: (mx * nn.x * ex + my * nn.y * ey - mzz * nn.z * ez) / D };   // cos of the angle to the floor/ceiling, back wall, side walls
         if (rm.panels.length && nf + nc + nw + nl + nr === 1) path.pan = panelHit(rm, [mc.x, mc.y, mz], [x, rm.yf + y, a0 + z], nf ? 'floor' : nc ? 'ceil' : nw ? 'back' : nl ? 'left' : 'right');
         if ((rm.blocks || []).length) {   // free-standing (or any) absorbers in the way
           const pq = path.pan != null ? rm.panels[path.pan] : null, bl = pathBlocks(rm, [q.x, q.y, zc + q.z], [mc.x, mc.y, mz], [x, rm.yf + y, a0 + z], path.n, pq && pq.blk != null ? pq.blk : -1);
@@ -7670,20 +7686,29 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
     const tC = new Map(), tOf = (b) => { const bx = rm.blocks[b.j], key = b.j + ':' + Math.round(b.L / 5); let T = tC.get(key); if (!T) { T = bx.kind === 'shelf' ? { r: 1 - 0.9 * Math.max(0, Math.min(1, bx.full != null ? bx.full : 0.9)), i: 0 } : bx.kind === 'couch' ? { r: 0.2, i: 0 } : HC.layerT(w, Math.round(b.L / 5) * 0.005, HG.fiberProps(bx.dens || 48).sigma, HC.AIR, bx.dens || 48);
       // a panel small next to the wavelength casts little shadow: sound bends around it. Shadow share x^2 / (1 + x^2), x = face / wavelength
       const x = (bx.face || 600) / 1000 * f / HC.AIR.c, sh = x * x / (1 + x * x); T = { r: 1 + (T.r - 1) * sh, i: T.i * sh }; tC.set(key, T); } return T; };
-    let pr = 0, pi = 0;
+    const sc = rm ? scatOf(f) : 0, keepS = []; for (let n = 0; n <= 3 * RNP; n++) keepS.push(Math.pow(1 - sc, n));   // specular energy kept after n bounces
+    let pr = 0, pi = 0, Ed = 0;
     s.rad.forEach((r, i) => {
       if (!r.p1) return;
       const L = imgs[i]; if (!L) { pr += r.p1.r; pi += r.p1.i; return; }
-      let tr = 0, ti = 0;   // the room's transfer for this radiator
+      const g = geo[i], ka = g && g.S ? w / c * Math.sqrt(g.S / Math.PI) : 0;   // the radiator's size next to the wavelength
+      let tr = 0, ti = 0, e = 0;   // the room's transfer for this radiator (coherent), and its diffuse (scattered) energy
       for (let j = 0; j < L.length; j++) {
-        const im = L[j], n = im.n, ph = -w * (im.d - r0) / c, cs = Math.cos(ph), sn = Math.sin(ph);
+        const im = L[j], n = im.n, ph = -w * (im.d - r0) / c, cs = Math.cos(ph), sn = Math.sin(ph), D = dirOf(ka, im.ct);
         let G = im.pan != null && pR ? pR[im.pan] : { r: gainOf(im), i: 0 };   // a panel it landed on, or the surfaces
         if (im.blk) for (const b of im.blk) G = HC.mul(G, tOf(b));   // through an absorber
-        tr += (G.r * cs - G.i * sn) / im.d; ti += (G.r * sn + G.i * cs) / im.d;
+        const nb = n[0] + n[1] + n[2] + n[3] + n[4] + (im.pan != null ? 1 : 0), ks = keepS[Math.min(nb, keepS.length - 1)], a = D * Math.sqrt(ks) / im.d;
+        tr += (G.r * cs - G.i * sn) * a; ti += (G.r * sn + G.i * cs) * a;
+        if (nb && sc) e += (G.r * G.r + G.i * G.i) * D * D * (1 - ks) / (im.d * im.d);   // what scattered off this path still arrives, as energy
       }
       tr *= k; ti *= k;
       pr += r.p1.r * tr - r.p1.i * ti; pi += r.p1.r * ti + r.p1.i * tr;
+      Ed += (r.p1.r * r.p1.r + r.p1.i * r.p1.i) * e * k * k;
     });
+    if (Ed > 0) {   // the scattered energy adds to the level without a phase of its own: it fills the dips
+      const m2 = pr * pr + pi * pi, sc2 = m2 > 0 ? Math.sqrt((m2 + Ed) / m2) : 0;
+      if (m2 > 0) { pr *= sc2; pi *= sc2; } else pr = Math.sqrt(Ed);
+    }
     return { r: pr, i: pi };
   }
   let curGeo = null;   // radiator positions of the cabinet on screen, for the transient solve
@@ -7702,6 +7727,7 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
       <span class="surf"><label class="row" title="A ceiling this high above the floor; the menu sets what it's made of. With the floor it makes a chain of reflections; the floor-to-ceiling mode is at 172 / height in m (Hz)."><input type="checkbox" id="micCeil" ${mc.ceil ? 'checked' : ''}> Ceiling <input type="text" id="micCeilH" data-len="1" class="num" style="width:4.5em" value="${toU(mc.ceilH || 3657.6)}" ${mc.ceil ? '' : 'disabled'}> ${USUF[unit()].trim()} up</label><select class="matsel" data-mat="ceil" title="What this surface is made of: sets how much it absorbs at each frequency">${Object.entries(MATERIALS).map(([k, M]) => `<option value="${k}" ${((mc.mat || {}).ceil || 'sheetrock') === k ? 'selected' : ''} title="${M.tip}">${M.name}</option>`).join('')}</select></span>
       ${mc.wall || mc.ceil ? '<span class="note">Drag the wall or ceiling in the drawing to move it.</span>' : ''}
       <div class="roomsl">${(() => { const sz = cabZ(subCab()), lo = room && room.sides ? -sz - room.Wr / 2 + 50 : -5000, hi = room && room.sides ? -sz + room.Wr / 2 - 50 : 5000, z = Math.max(lo, Math.min(hi, mc.z || 0)); return sliderRow('micZ', 'Mic off centre', z, Math.ceil(lo), Math.floor(hi), snapMode().step); })()}<div class="note">Sideways from ${esc(subCab().name || 'the sub')}'s middle (the cabinet the mic is in front of): + toward the right-hand wall as you face the speakers from the mic.</div></div>
+      <span class="surf"><label class="row" title="How much the room's surfaces scatter sound instead of mirroring it (furniture, trim, uneven walls): each bounce sends that share off in all directions, more at higher frequencies, and it comes back as a smooth background that fills the deepest dips. Bare walls 0.1, furnished 0.3, cluttered 0.5 at the top.">Scattering <select id="micScat">${Object.entries(SCATTER).map(([k2, S]) => `<option value="${k2}" ${((mc.scat || 'furnished') === k2) ? 'selected' : ''}>${S.name}</option>`).join('')}</select></label></span>
       <span class="surf"><label class="row" title="The room's two side walls, across the cabinets (into the screen); the menu sets what they're made of"><input type="checkbox" id="micSides" ${mc.sides ? 'checked' : ''}> Side walls</label><select class="matsel" data-mat="sides" title="What this surface is made of: sets how much it absorbs at each frequency">${Object.entries(MATERIALS).map(([k, M]) => `<option value="${k}" ${((mc.mat || {}).sides || 'sheetrock') === k ? 'selected' : ''} title="${M.tip}">${M.name}</option>`).join('')}</select></span>
       ${mc.sides && room ? `<div class="roomsl">${sliderRow('micRW', 'Room width', room.Wr, Math.ceil(room.cabW + 50), 15000, snapMode().step)}</div>` : ''}
       ${(() => { const want = mc.floor && mc.wall ? 2 : mc.floor || mc.wall ? 1 : 0.5, sp = design.space || 1; return sp !== want ? `<span class="note warn" title="Design → Radiation space sets how the room loads the driver (its radiation impedance); the mic adds the reflections themselves.">Radiation space is ${({ 0.5: '4π', 1: '2π', 2: '1π', 4: '½π' })[sp] || sp}: ${({ 0.5: '4π free space', 1: '2π on the floor', 2: '1π floor + wall' })[want]} matches this room's loading.</span>` : ''; })()}` : ''}</div>`;
@@ -7713,6 +7739,7 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
     if ($('micFloor')) $('micFloor').onchange = (e) => { proj.mic.floor = e.target.checked; simulate(); saveProject(); draw(); };
     if ($('micWall')) $('micWall').onchange = (e) => { proj.mic.wall = e.target.checked; simulate(); saveProject(); draw(); };
     document.querySelectorAll('#legend2 select.matsel').forEach((el) => { el.onchange = () => { proj.mic.mat = Object.assign({ floor: 'hardwood', ceil: 'sheetrock', wall: 'sheetrock', sides: 'sheetrock' }, proj.mic.mat || {}, { [el.dataset.mat]: el.value }); simulate(); saveProject(); draw(); }; });
+    if ($('micScat')) $('micScat').onchange = (e) => { proj.mic.scat = e.target.value; simulate(); saveProject(); draw(); };
     if ($('micSides')) $('micSides').onchange = (e) => { proj.mic.sides = e.target.checked; simulate(); saveProject(); draw(); };
     for (const [id, key] of [['micRW', 'roomW'], ['micZ', 'z']]) {   // room sliders: re-solve the mic only (no cabinet edit, no undo step)
       const r = $(id), t = $(id + '_t'); if (!r) continue;
