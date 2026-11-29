@@ -471,6 +471,7 @@ AUR_MC.port1.onmessage = () => {
   const r = AUR_Q.shift();
   if (r) r();
 };
+const AUR_SLICE = 10; // ms of work before the page gets a turn (it draws a frame in between)
 const aurYield = () =>
   new Promise((r) => {
     AUR_Q.push(() => {
@@ -532,7 +533,7 @@ async function auralSolve(d, fl, live) {
   const gd = Float64Array.from(fl, (f) => HC.abs(HC.dspH(c.dsp, f))),
     gmax = Math.max(...gd); // where its own DSP has it 100 dB down or more, it adds nothing: not solved
   for (let j = 0; j < nF; j++) {
-    if (j % 400 === 0 && performance.now() - AUR.ty > 25) {
+    if (j % 25 === 0 && performance.now() - AUR.ty > AUR_SLICE) {
       await aurYield();
       if (!live()) return null;
     }
@@ -551,12 +552,41 @@ async function auralSolve(d, fl, live) {
     ff[2 * j] = v.r;
     ff[2 * j + 1] = v.i;
   }
-  const hg = c.geo ? c.geo.map((g) => (g && g.hz ? Float64Array.from(fl, (f) => hornGain(g.hz, f, true)) : null)) : []; // a horn's forward gain (its pattern is in the GPU's sum)
+  const hg = []; // a horn's forward gain (its pattern is in the GPU's sum)
+  for (const g of c.geo || []) {
+    hg.push(g && g.hz ? await hornGainOn(g.hz, fl, live) : null);
+    if (!live()) return null;
+  }
   const out = { c, p1, ff, hg, t: performance.now() };
   AUR.solves.set(key, out);
   if (AUR.solves.size > 6) {
     const old = [...AUR.solves.entries()].sort((a, b) => a[1].t - b[1].t)[0][0];
     AUR.solves.delete(old);
+  }
+  return out;
+}
+/** a horn's forward gain (hornGain, 4 pi) on the playback grid fl. It is smooth in frequency, so it is worked out
+ *  exactly every 1/96 octave and interpolated between (in log gain): about 1,000 directivity integrals instead of one
+ *  for each of the grid's 27,000 bins (seconds of work), and the page gets a turn between chunks. */
+async function hornGainOn(hz, fl, live) {
+  const nF = fl.length,
+    out = new Float64Array(nF),
+    STEP = 1 / 96,
+    l0 = Math.log2(fl[0]),
+    nN = Math.max(1, Math.ceil((Math.log2(fl[nF - 1]) - l0) / STEP)),
+    G = new Float64Array(nN + 1);
+  for (let n = 0; n <= nN; n++) {
+    if (n % 16 === 0 && performance.now() - AUR.ty > AUR_SLICE) {
+      await aurYield();
+      if (!live()) return null;
+    }
+    G[n] = Math.log(hornGain(hz, Math.pow(2, l0 + n * STEP), true));
+  }
+  for (let j = 0; j < nF; j++) {
+    const x = (Math.log2(fl[j]) - l0) / STEP,
+      n = Math.min(nN - 1, Math.max(0, Math.floor(x))),
+      a = x - n;
+    out[j] = Math.exp(G[n] + a * (G[n + 1] - G[n]));
   }
   return out;
 }
@@ -693,7 +723,8 @@ const gauss = () => {
  *  paths lost to scattering, at the times they lost it (so it decays only as the surfaces absorb it), scaled to the
  *  scattered energy the model gives; and past the last bounce, the all-specular decay carries on (its Schroeder fit,
  *  -5 to -20 dB) where the paths run out. The tail is noise, its two ears partly alike (a diffuse field's coherence). */
-function auralIRs(S, fl, fs, stereoEars, roomTail) {
+async function auralIRs(S, fl, fs, stereoEars, roomTail, pause) {
+  // pause: awaited between pieces of work (each a few FFTs) on the page's own thread; null in the worker
   const N = AUR_N,
     nF = fl.length,
     df = fs / N,
@@ -770,6 +801,7 @@ function auralIRs(S, fl, fs, stereoEars, roomTail) {
   }); // the share of white noise's energy each band keeps
   const noiseBase = []; // per input side and band: one noise, partly shared between the two ears (a diffuse field's coherence there)
   for (let ch = 0; ch < 4; ch++) {
+    if (pause) await pause();
     const spec = gridSpec(S.H[ch]);
     let any = false;
     for (let k = 0; k < N / 2; k++)
@@ -789,6 +821,7 @@ function auralIRs(S, fl, fs, stereoEars, roomTail) {
     const spec0 = gridSpec(S.H0[ch]),
       tail = new Float64Array(N);
     for (let b = 0; b < NB; b++) {
+      if (pause) await pause();
       // this band: the paths as they are (some energy scattered off them), and the same paths all kept specular
       const hb = bandOf(spec, b),
         h0 = bandOf(spec0, b),
@@ -837,6 +870,7 @@ function auralIRs(S, fl, fs, stereoEars, roomTail) {
           line = (n) => e5 * Math.exp(kDec * (n - a5));
         } // Schroeder's level at a5 says how much remains: S = e / -k
       }
+      if (pause) await pause();
       // the tail's energy over time: what scattering moved off the paths (all-specular minus as-is), scaled to the
       // scattered energy the model gives, plus whatever the decay line has that the paths no longer do (past the last bounce)
       const dEnv = new Float64Array(N);
@@ -896,6 +930,72 @@ function auralIRs(S, fl, fs, stereoEars, roomTail) {
   }
   return out;
 }
+// ---- auralIRs is about 40 FFTs of 65,536 points per channel (half a second or more). It runs in a Web Worker, so
+// the drawing never waits for it; the worker is made from these same functions' source (no separate file to load).
+// Where the page can't start one (some sandboxes), it runs here, a band at a time, the page drawing in between.
+let AUR_W = null; // { w, jobs } once started; false: no worker here
+function aurWorker() {
+  if (AUR_W !== null) return AUR_W;
+  try {
+    const src = [
+      `const AUR_N = ${AUR_N}, AUR_BANDS = ${JSON.stringify(AUR_BANDS)}, HC = { AIR: { c: ${HC.AIR.c} } };`,
+      `let AUR_RNG = 12345;`,
+      `const aurRand = ${aurRand}, gauss = ${gauss};`,
+      String(fftIn),
+      String(bandWeights),
+      String(auralIRs),
+      `onmessage = async (e) => {
+        const { id, S, fl, fs, se, rt } = e.data;
+        try {
+          const ir = await auralIRs(S, fl, fs, se, rt, null);
+          postMessage({ id, ir }, ir.map((x) => x.buffer));
+        } catch (err) { postMessage({ id, err: String(err) }); }
+      };`,
+    ].join('\n');
+    const url = URL.createObjectURL(new Blob([src], { type: 'text/javascript' })),
+      w = new Worker(url),
+      jobs = new Map();
+    URL.revokeObjectURL(url);
+    w.onmessage = (e) => {
+      const j = jobs.get(e.data.id);
+      if (!j) return;
+      jobs.delete(e.data.id);
+      if (e.data.ir) j.res(e.data.ir);
+      else {
+        console.warn('room playback worker failed; working on the page thread', e.data.err);
+        auralIRsHere(j.a).then(j.res, j.rej);
+      }
+    };
+    w.onerror = (e) => {
+      // it couldn't load (or broke): from now on the jobs run on the page's thread
+      e.preventDefault();
+      console.warn('room playback worker unavailable; working on the page thread', e.message || '');
+      AUR_W = false;
+      w.terminate();
+      for (const j of jobs.values()) auralIRsHere(j.a).then(j.res, j.rej);
+      jobs.clear();
+    };
+    AUR_W = { w, jobs, n: 0 };
+  } catch (e) {
+    AUR_W = false;
+  }
+  return AUR_W;
+}
+const auralIRsHere = (a) =>
+  auralIRs(a.S, a.fl, a.fs, a.se, a.rt, async () => {
+    if (performance.now() - AUR.ty > AUR_SLICE) await aurYield();
+  });
+/** the impulse responses (auralIRs) for spectra S, in the worker when there is one */
+function auralIRsRun(S, fl, fs, se, rt) {
+  const a = { S: { H: S.H, E: S.E, H0: S.H0 }, fl, fs, se, rt },
+    W = aurWorker();
+  if (!W) return auralIRsHere(a);
+  return new Promise((res, rej) => {
+    const id = ++W.n;
+    W.jobs.set(id, { res, rej, a });
+    W.w.postMessage({ id, ...a });
+  });
+}
 /** the whole job for choice q: spectra on the grid, then the four impulse responses as a true-stereo buffer, levelled
  *  like the curve filter (pink-weighted 0 dB) and trimmed to start 2 ms before the first sound */
 async function auralBuffer(q, ctx, live) {
@@ -907,8 +1007,8 @@ async function auralBuffer(q, ctx, live) {
   for (let k = Math.ceil(10 / df); k * df <= 20000; k++) fl.push(k * df);
   const S = await auralSpectra(t, fl, live);
   if (!S || !live()) return null;
-  await aurYield();
-  const ir = auralIRs(S, fl, fs, !!(t.pts && t.pts.length === 2), t.kind === 'room');
+  const ir = await auralIRsRun(S, fl, fs, !!(t.pts && t.pts.length === 2), t.kind === 'room');
+  if (!live()) return null;
   // level: the pink-weighted mean power of what each ear (output) hears from both sides together, coherent plus scattered
   let pw = 0,
     pn = 0;

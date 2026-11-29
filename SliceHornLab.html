@@ -14483,6 +14483,7 @@ AUR_MC.port1.onmessage = () => {
   const r = AUR_Q.shift();
   if (r) r();
 };
+const AUR_SLICE = 10; // ms of work before the page gets a turn (it draws a frame in between)
 const aurYield = () =>
   new Promise((r) => {
     AUR_Q.push(() => {
@@ -14544,7 +14545,7 @@ async function auralSolve(d, fl, live) {
   const gd = Float64Array.from(fl, (f) => HC.abs(HC.dspH(c.dsp, f))),
     gmax = Math.max(...gd); // where its own DSP has it 100 dB down or more, it adds nothing: not solved
   for (let j = 0; j < nF; j++) {
-    if (j % 400 === 0 && performance.now() - AUR.ty > 25) {
+    if (j % 25 === 0 && performance.now() - AUR.ty > AUR_SLICE) {
       await aurYield();
       if (!live()) return null;
     }
@@ -14563,12 +14564,41 @@ async function auralSolve(d, fl, live) {
     ff[2 * j] = v.r;
     ff[2 * j + 1] = v.i;
   }
-  const hg = c.geo ? c.geo.map((g) => (g && g.hz ? Float64Array.from(fl, (f) => hornGain(g.hz, f, true)) : null)) : []; // a horn's forward gain (its pattern is in the GPU's sum)
+  const hg = []; // a horn's forward gain (its pattern is in the GPU's sum)
+  for (const g of c.geo || []) {
+    hg.push(g && g.hz ? await hornGainOn(g.hz, fl, live) : null);
+    if (!live()) return null;
+  }
   const out = { c, p1, ff, hg, t: performance.now() };
   AUR.solves.set(key, out);
   if (AUR.solves.size > 6) {
     const old = [...AUR.solves.entries()].sort((a, b) => a[1].t - b[1].t)[0][0];
     AUR.solves.delete(old);
+  }
+  return out;
+}
+/** a horn's forward gain (hornGain, 4 pi) on the playback grid fl. It is smooth in frequency, so it is worked out
+ *  exactly every 1/96 octave and interpolated between (in log gain): about 1,000 directivity integrals instead of one
+ *  for each of the grid's 27,000 bins (seconds of work), and the page gets a turn between chunks. */
+async function hornGainOn(hz, fl, live) {
+  const nF = fl.length,
+    out = new Float64Array(nF),
+    STEP = 1 / 96,
+    l0 = Math.log2(fl[0]),
+    nN = Math.max(1, Math.ceil((Math.log2(fl[nF - 1]) - l0) / STEP)),
+    G = new Float64Array(nN + 1);
+  for (let n = 0; n <= nN; n++) {
+    if (n % 16 === 0 && performance.now() - AUR.ty > AUR_SLICE) {
+      await aurYield();
+      if (!live()) return null;
+    }
+    G[n] = Math.log(hornGain(hz, Math.pow(2, l0 + n * STEP), true));
+  }
+  for (let j = 0; j < nF; j++) {
+    const x = (Math.log2(fl[j]) - l0) / STEP,
+      n = Math.min(nN - 1, Math.max(0, Math.floor(x))),
+      a = x - n;
+    out[j] = Math.exp(G[n] + a * (G[n + 1] - G[n]));
   }
   return out;
 }
@@ -14705,7 +14735,8 @@ const gauss = () => {
  *  paths lost to scattering, at the times they lost it (so it decays only as the surfaces absorb it), scaled to the
  *  scattered energy the model gives; and past the last bounce, the all-specular decay carries on (its Schroeder fit,
  *  -5 to -20 dB) where the paths run out. The tail is noise, its two ears partly alike (a diffuse field's coherence). */
-function auralIRs(S, fl, fs, stereoEars, roomTail) {
+async function auralIRs(S, fl, fs, stereoEars, roomTail, pause) {
+  // pause: awaited between pieces of work (each a few FFTs) on the page's own thread; null in the worker
   const N = AUR_N,
     nF = fl.length,
     df = fs / N,
@@ -14782,6 +14813,7 @@ function auralIRs(S, fl, fs, stereoEars, roomTail) {
   }); // the share of white noise's energy each band keeps
   const noiseBase = []; // per input side and band: one noise, partly shared between the two ears (a diffuse field's coherence there)
   for (let ch = 0; ch < 4; ch++) {
+    if (pause) await pause();
     const spec = gridSpec(S.H[ch]);
     let any = false;
     for (let k = 0; k < N / 2; k++)
@@ -14801,6 +14833,7 @@ function auralIRs(S, fl, fs, stereoEars, roomTail) {
     const spec0 = gridSpec(S.H0[ch]),
       tail = new Float64Array(N);
     for (let b = 0; b < NB; b++) {
+      if (pause) await pause();
       // this band: the paths as they are (some energy scattered off them), and the same paths all kept specular
       const hb = bandOf(spec, b),
         h0 = bandOf(spec0, b),
@@ -14849,6 +14882,7 @@ function auralIRs(S, fl, fs, stereoEars, roomTail) {
           line = (n) => e5 * Math.exp(kDec * (n - a5));
         } // Schroeder's level at a5 says how much remains: S = e / -k
       }
+      if (pause) await pause();
       // the tail's energy over time: what scattering moved off the paths (all-specular minus as-is), scaled to the
       // scattered energy the model gives, plus whatever the decay line has that the paths no longer do (past the last bounce)
       const dEnv = new Float64Array(N);
@@ -14908,6 +14942,72 @@ function auralIRs(S, fl, fs, stereoEars, roomTail) {
   }
   return out;
 }
+// ---- auralIRs is about 40 FFTs of 65,536 points per channel (half a second or more). It runs in a Web Worker, so
+// the drawing never waits for it; the worker is made from these same functions' source (no separate file to load).
+// Where the page can't start one (some sandboxes), it runs here, a band at a time, the page drawing in between.
+let AUR_W = null; // { w, jobs } once started; false: no worker here
+function aurWorker() {
+  if (AUR_W !== null) return AUR_W;
+  try {
+    const src = [
+      `const AUR_N = ${AUR_N}, AUR_BANDS = ${JSON.stringify(AUR_BANDS)}, HC = { AIR: { c: ${HC.AIR.c} } };`,
+      `let AUR_RNG = 12345;`,
+      `const aurRand = ${aurRand}, gauss = ${gauss};`,
+      String(fftIn),
+      String(bandWeights),
+      String(auralIRs),
+      `onmessage = async (e) => {
+        const { id, S, fl, fs, se, rt } = e.data;
+        try {
+          const ir = await auralIRs(S, fl, fs, se, rt, null);
+          postMessage({ id, ir }, ir.map((x) => x.buffer));
+        } catch (err) { postMessage({ id, err: String(err) }); }
+      };`,
+    ].join('\n');
+    const url = URL.createObjectURL(new Blob([src], { type: 'text/javascript' })),
+      w = new Worker(url),
+      jobs = new Map();
+    URL.revokeObjectURL(url);
+    w.onmessage = (e) => {
+      const j = jobs.get(e.data.id);
+      if (!j) return;
+      jobs.delete(e.data.id);
+      if (e.data.ir) j.res(e.data.ir);
+      else {
+        console.warn('room playback worker failed; working on the page thread', e.data.err);
+        auralIRsHere(j.a).then(j.res, j.rej);
+      }
+    };
+    w.onerror = (e) => {
+      // it couldn't load (or broke): from now on the jobs run on the page's thread
+      e.preventDefault();
+      console.warn('room playback worker unavailable; working on the page thread', e.message || '');
+      AUR_W = false;
+      w.terminate();
+      for (const j of jobs.values()) auralIRsHere(j.a).then(j.res, j.rej);
+      jobs.clear();
+    };
+    AUR_W = { w, jobs, n: 0 };
+  } catch (e) {
+    AUR_W = false;
+  }
+  return AUR_W;
+}
+const auralIRsHere = (a) =>
+  auralIRs(a.S, a.fl, a.fs, a.se, a.rt, async () => {
+    if (performance.now() - AUR.ty > AUR_SLICE) await aurYield();
+  });
+/** the impulse responses (auralIRs) for spectra S, in the worker when there is one */
+function auralIRsRun(S, fl, fs, se, rt) {
+  const a = { S: { H: S.H, E: S.E, H0: S.H0 }, fl, fs, se, rt },
+    W = aurWorker();
+  if (!W) return auralIRsHere(a);
+  return new Promise((res, rej) => {
+    const id = ++W.n;
+    W.jobs.set(id, { res, rej, a });
+    W.w.postMessage({ id, ...a });
+  });
+}
 /** the whole job for choice q: spectra on the grid, then the four impulse responses as a true-stereo buffer, levelled
  *  like the curve filter (pink-weighted 0 dB) and trimmed to start 2 ms before the first sound */
 async function auralBuffer(q, ctx, live) {
@@ -14919,8 +15019,8 @@ async function auralBuffer(q, ctx, live) {
   for (let k = Math.ceil(10 / df); k * df <= 20000; k++) fl.push(k * df);
   const S = await auralSpectra(t, fl, live);
   if (!S || !live()) return null;
-  await aurYield();
-  const ir = auralIRs(S, fl, fs, !!(t.pts && t.pts.length === 2), t.kind === 'room');
+  const ir = await auralIRsRun(S, fl, fs, !!(t.pts && t.pts.length === 2), t.kind === 'room');
+  if (!live()) return null;
   // level: the pink-weighted mean power of what each ear (output) hears from both sides together, coherent plus scattered
   let pw = 0,
     pn = 0;
@@ -22421,7 +22521,8 @@ function micPAll(s, geo, f, pts) {
     nR = e.nR,
     nF = e.nF,
     fi = e.fi,
-    rad = s.rad;
+    rad = s.rad,
+    hgs = rad.map((r, i) => (geo[i] && geo[i].hz ? hornGain(geo[i].hz, f, true) : 1)); // a horn's forward gain, the same at every point
   for (let q = 0; q < n; q++) {
     let pr = 0,
       pi = 0,
@@ -22435,7 +22536,7 @@ function micPAll(s, geo, f, pts) {
         pi += r.p1.i;
         continue;
       }
-      const hg = geo[i].hz ? hornGain(geo[i].hz, f, true) : 1; // a horn's forward gain
+      const hg = hgs[i];
       const o = base + (i * nF + fi) * 4,
         tr = d[o] * hg,
         ti = d[o + 1] * hg;
@@ -22783,19 +22884,42 @@ function hornDir(hz, k, cf, cv) {
     hw = hornHalf(k, hz.dw, hz.tw);
   return Math.max(0.0316, Math.pow(0.5, (an / hn) * (an / hn) + (aw / hw) * (aw / hw)));
 }
-/** a horn's directivity factor Q at wavenumber k: 4 pi over the pattern's power summed over the sphere */
-function hornQ(hz, k) {
-  let s = 0;
+/** the directions hornQ sums over (72 x 48 over the sphere): each one's angle off the horn's narrow and wide axes (as
+ *  hornDir works them out) and its weight sin(theta). They are the same for every horn and frequency: made once. */
+let HQ_GRID = null;
+function hornQGrid() {
+  if (HQ_GRID) return HQ_GRID;
   const NT = 72,
-    NP = 48;
+    NP = 48,
+    an = new Float64Array(NT * NP),
+    aw = new Float64Array(NT * NP),
+    wt = new Float64Array(NT * NP);
   for (let i = 0; i < NT; i++) {
     const th = ((i + 0.5) * Math.PI) / NT,
       cf = Math.cos(th),
       st = Math.sin(th);
     for (let j = 0; j < NP; j++) {
-      const D = hornDir(hz, k, cf, st * Math.cos(((j + 0.5) * 2 * Math.PI) / NP));
-      s += D * D * st;
+      const cv = st * Math.cos(((j + 0.5) * 2 * Math.PI) / NP),
+        sn = Math.min(1, Math.abs(cv)),
+        sw = Math.sqrt(Math.max(0, 1 - cf * cf - sn * sn)),
+        o = i * NP + j;
+      an[o] = Math.atan2(sn, cf);
+      aw[o] = Math.atan2(sw, cf);
+      wt[o] = st;
     }
+  }
+  return (HQ_GRID = { NT, NP, an, aw, wt });
+}
+/** a horn's directivity factor Q at wavenumber k: 4 pi over the pattern's power summed over the sphere (hornDir's
+ *  pattern, with the directions' angles from hornQGrid and the half-angles worked out once per k) */
+function hornQ(hz, k) {
+  const { NT, NP, an, aw, wt } = hornQGrid(),
+    hn = hornHalf(k, hz.dn, hz.tn),
+    hw = hornHalf(k, hz.dw, hz.tw);
+  let s = 0;
+  for (let o = 0; o < an.length; o++) {
+    const D = Math.max(0.0316, Math.pow(0.5, (an[o] / hn) * (an[o] / hn) + (aw[o] / hw) * (aw[o] / hw)));
+    s += D * D * wt[o];
   }
   return (4 * Math.PI) / (s * (Math.PI / NT) * ((2 * Math.PI) / NP));
 }
@@ -22804,9 +22928,12 @@ function hornQ(hz, k) {
  *  directivity Q gives p^2 = rho c W Q / (4 pi r^2) -- at low frequency (Q 1, the mouth small) that is the monopole
  *  rho w U / (4 pi r), which is what the room's images start from. Without a room the horn is in the box's own
  *  space (2 pi by default), with Q counted over that space. Cached per horn and frequency. */
-const hgCache = new Map();
+const hgCache = new Map(),
+  hzKeys = new WeakMap(); // each horn's cache key, made once (radGeo builds a fresh hz for every solve and never changes it)
 function hornGain(hz, f, room4pi) {
-  const key = JSON.stringify(hz) + '|' + f + '|' + (room4pi ? 1 : 0);
+  let hk = hzKeys.get(hz);
+  if (hk == null) hzKeys.set(hz, (hk = JSON.stringify(hz)));
+  const key = hk + '|' + f + '|' + (room4pi ? 1 : 0);
   let g = hgCache.get(key);
   if (g != null) return g;
   const w = 2 * Math.PI * f,
@@ -23774,6 +23901,46 @@ function gpuRoom(geo, freqs, cb, ptsIn) {
   });
   return 'pending';
 }
+/** the GPU job's per-frequency tables: fq (8 words per frequency: f, the scattering, each surface's impedance) and
+ *  cplx (each panel's reflection, re / im). They depend only on the room and the frequencies, so the last few are
+ *  kept: a Room playback rebuild runs eight jobs over the same 27,000 frequencies, and the room seldom changes. */
+const FQ_MEMO = new Map();
+function freqTables(rm, freqs, noScat) {
+  const nF = freqs.length,
+    panels = rm.panels || [],
+    nPanel = panels.length;
+  const key = [
+    nF,
+    freqs[0],
+    freqs[nF >> 1],
+    freqs[nF - 1],
+    noScat,
+    TEST.scat0,
+    proj.mic && proj.mic.scat,
+    JSON.stringify([rm.mat, rm.ppl, rm.S, panels]),
+  ].join('|');
+  const hit = FQ_MEMO.get(key);
+  if (hit) return hit;
+  const fq = new Float32Array(nF * 8),
+    cplx = new Float32Array(Math.max(2, nF * nPanel * 2));
+  freqs.forEach((f, fi) => {
+    const o = fi * 8;
+    fq[o] = f;
+    fq[o + 1] = noScat ? 0 : scatOf(f); // noScat: a room playback's second pass, every path kept specular
+    ['floor', 'ceil', 'wall', 'sides'].forEach((sf, s) => {
+      fq[o + 2 + s] = zOf(surfAlpha(rm, sf, f));
+    });
+    if (nPanel)
+      panelRs(rm, f).forEach((z, q) => {
+        cplx[(fi * nPanel + q) * 2] = z.r;
+        cplx[(fi * nPanel + q) * 2 + 1] = z.i;
+      });
+  });
+  const out = { fq, cplx };
+  FQ_MEMO.set(key, out);
+  if (FQ_MEMO.size > 6) FQ_MEMO.delete(FQ_MEMO.keys().next().value);
+  return out;
+}
 /** the room for each radiator at each sample in ptsIn (null: the mic itself at the highest bounce count), on the GPU:
  *  { data, keys }. Each mic point is traced once up to the highest bounce count, and summed for every count at once.
  *  data: per (point, count), then radiator, then frequency: [re, im, scattered energy, -]; keys: each one's sample key */
@@ -23934,23 +24101,8 @@ async function gpuRun(geo, freqs, ptsIn) {
       eF[o + 22] = HG.fiberProps(bx.dens || 48).sigma;
       eF[o + 23] = bx.dens || 48;
     });
-    // per frequency: the scattering, each surface's impedance, each panel's reflection
     const nPanel = panels.length,
-      fq = new Float32Array(nF * 8),
-      cplx = new Float32Array(Math.max(2, nF * nPanel * 2));
-    freqs.forEach((f, fi) => {
-      const o = fi * 8;
-      fq[o] = f;
-      fq[o + 1] = geo.noScat ? 0 : scatOf(f); // noScat: a room playback's second pass, every path kept specular
-      ['floor', 'ceil', 'wall', 'sides'].forEach((sf, s) => {
-        fq[o + 2 + s] = zOf(surfAlpha(rm, sf, f));
-      });
-      if (nPanel)
-        panelRs(rm, f).forEach((z, q) => {
-          cplx[(fi * nPanel + q) * 2] = z.r;
-          cplx[(fi * nPanel + q) * 2 + 1] = z.i;
-        });
-    });
+      { fq, cplx } = freqTables(rm, freqs, !!geo.noScat);
     const dev = GPU.dev,
       U = GPUBufferUsage;
     const buf = (arr, usage = U.STORAGE) => {

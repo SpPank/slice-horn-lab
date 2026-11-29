@@ -175,19 +175,42 @@ function hornDir(hz, k, cf, cv) {
     hw = hornHalf(k, hz.dw, hz.tw);
   return Math.max(0.0316, Math.pow(0.5, (an / hn) * (an / hn) + (aw / hw) * (aw / hw)));
 }
-/** a horn's directivity factor Q at wavenumber k: 4 pi over the pattern's power summed over the sphere */
-function hornQ(hz, k) {
-  let s = 0;
+/** the directions hornQ sums over (72 x 48 over the sphere): each one's angle off the horn's narrow and wide axes (as
+ *  hornDir works them out) and its weight sin(theta). They are the same for every horn and frequency: made once. */
+let HQ_GRID = null;
+function hornQGrid() {
+  if (HQ_GRID) return HQ_GRID;
   const NT = 72,
-    NP = 48;
+    NP = 48,
+    an = new Float64Array(NT * NP),
+    aw = new Float64Array(NT * NP),
+    wt = new Float64Array(NT * NP);
   for (let i = 0; i < NT; i++) {
     const th = ((i + 0.5) * Math.PI) / NT,
       cf = Math.cos(th),
       st = Math.sin(th);
     for (let j = 0; j < NP; j++) {
-      const D = hornDir(hz, k, cf, st * Math.cos(((j + 0.5) * 2 * Math.PI) / NP));
-      s += D * D * st;
+      const cv = st * Math.cos(((j + 0.5) * 2 * Math.PI) / NP),
+        sn = Math.min(1, Math.abs(cv)),
+        sw = Math.sqrt(Math.max(0, 1 - cf * cf - sn * sn)),
+        o = i * NP + j;
+      an[o] = Math.atan2(sn, cf);
+      aw[o] = Math.atan2(sw, cf);
+      wt[o] = st;
     }
+  }
+  return (HQ_GRID = { NT, NP, an, aw, wt });
+}
+/** a horn's directivity factor Q at wavenumber k: 4 pi over the pattern's power summed over the sphere (hornDir's
+ *  pattern, with the directions' angles from hornQGrid and the half-angles worked out once per k) */
+function hornQ(hz, k) {
+  const { NT, NP, an, aw, wt } = hornQGrid(),
+    hn = hornHalf(k, hz.dn, hz.tn),
+    hw = hornHalf(k, hz.dw, hz.tw);
+  let s = 0;
+  for (let o = 0; o < an.length; o++) {
+    const D = Math.max(0.0316, Math.pow(0.5, (an[o] / hn) * (an[o] / hn) + (aw[o] / hw) * (aw[o] / hw)));
+    s += D * D * wt[o];
   }
   return (4 * Math.PI) / (s * (Math.PI / NT) * ((2 * Math.PI) / NP));
 }
@@ -196,9 +219,12 @@ function hornQ(hz, k) {
  *  directivity Q gives p^2 = rho c W Q / (4 pi r^2) -- at low frequency (Q 1, the mouth small) that is the monopole
  *  rho w U / (4 pi r), which is what the room's images start from. Without a room the horn is in the box's own
  *  space (2 pi by default), with Q counted over that space. Cached per horn and frequency. */
-const hgCache = new Map();
+const hgCache = new Map(),
+  hzKeys = new WeakMap(); // each horn's cache key, made once (radGeo builds a fresh hz for every solve and never changes it)
 function hornGain(hz, f, room4pi) {
-  const key = JSON.stringify(hz) + '|' + f + '|' + (room4pi ? 1 : 0);
+  let hk = hzKeys.get(hz);
+  if (hk == null) hzKeys.set(hz, (hk = JSON.stringify(hz)));
+  const key = hk + '|' + f + '|' + (room4pi ? 1 : 0);
   let g = hgCache.get(key);
   if (g != null) return g;
   const w = 2 * Math.PI * f,

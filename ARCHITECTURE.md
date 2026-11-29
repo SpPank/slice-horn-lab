@@ -85,6 +85,12 @@ file.
 
 Each file starts with a header saying what it holds; inside, sections start with a `// ----` comment.
 
+Long jobs must not hold up the drawing. Room playback (`16-audio-playback.js`) works on a 27,000-frequency grid: its
+cabinet solves give the page a turn every 10 ms (`aurYield`), and its FFT stage (`auralIRs`) runs in a Web Worker
+built from the same functions' source (`aurWorker`; a page that blocks workers runs it in slices instead). The GPU
+room's per-frequency tables are cached per room and grid (`freqTables`, 27), and `hornQ` (26) reuses one table of
+directions.
+
 ### Main state
 
 | Name | File | What it is |

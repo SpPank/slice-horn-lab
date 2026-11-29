@@ -1010,7 +1010,8 @@ function micPAll(s, geo, f, pts) {
     nR = e.nR,
     nF = e.nF,
     fi = e.fi,
-    rad = s.rad;
+    rad = s.rad,
+    hgs = rad.map((r, i) => (geo[i] && geo[i].hz ? hornGain(geo[i].hz, f, true) : 1)); // a horn's forward gain, the same at every point
   for (let q = 0; q < n; q++) {
     let pr = 0,
       pi = 0,
@@ -1024,7 +1025,7 @@ function micPAll(s, geo, f, pts) {
         pi += r.p1.i;
         continue;
       }
-      const hg = geo[i].hz ? hornGain(geo[i].hz, f, true) : 1; // a horn's forward gain
+      const hg = hgs[i];
       const o = base + (i * nF + fi) * 4,
         tr = d[o] * hg,
         ti = d[o + 1] * hg;

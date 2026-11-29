@@ -506,6 +506,46 @@ function gpuRoom(geo, freqs, cb, ptsIn) {
   });
   return 'pending';
 }
+/** the GPU job's per-frequency tables: fq (8 words per frequency: f, the scattering, each surface's impedance) and
+ *  cplx (each panel's reflection, re / im). They depend only on the room and the frequencies, so the last few are
+ *  kept: a Room playback rebuild runs eight jobs over the same 27,000 frequencies, and the room seldom changes. */
+const FQ_MEMO = new Map();
+function freqTables(rm, freqs, noScat) {
+  const nF = freqs.length,
+    panels = rm.panels || [],
+    nPanel = panels.length;
+  const key = [
+    nF,
+    freqs[0],
+    freqs[nF >> 1],
+    freqs[nF - 1],
+    noScat,
+    TEST.scat0,
+    proj.mic && proj.mic.scat,
+    JSON.stringify([rm.mat, rm.ppl, rm.S, panels]),
+  ].join('|');
+  const hit = FQ_MEMO.get(key);
+  if (hit) return hit;
+  const fq = new Float32Array(nF * 8),
+    cplx = new Float32Array(Math.max(2, nF * nPanel * 2));
+  freqs.forEach((f, fi) => {
+    const o = fi * 8;
+    fq[o] = f;
+    fq[o + 1] = noScat ? 0 : scatOf(f); // noScat: a room playback's second pass, every path kept specular
+    ['floor', 'ceil', 'wall', 'sides'].forEach((sf, s) => {
+      fq[o + 2 + s] = zOf(surfAlpha(rm, sf, f));
+    });
+    if (nPanel)
+      panelRs(rm, f).forEach((z, q) => {
+        cplx[(fi * nPanel + q) * 2] = z.r;
+        cplx[(fi * nPanel + q) * 2 + 1] = z.i;
+      });
+  });
+  const out = { fq, cplx };
+  FQ_MEMO.set(key, out);
+  if (FQ_MEMO.size > 6) FQ_MEMO.delete(FQ_MEMO.keys().next().value);
+  return out;
+}
 /** the room for each radiator at each sample in ptsIn (null: the mic itself at the highest bounce count), on the GPU:
  *  { data, keys }. Each mic point is traced once up to the highest bounce count, and summed for every count at once.
  *  data: per (point, count), then radiator, then frequency: [re, im, scattered energy, -]; keys: each one's sample key */
@@ -666,23 +706,8 @@ async function gpuRun(geo, freqs, ptsIn) {
       eF[o + 22] = HG.fiberProps(bx.dens || 48).sigma;
       eF[o + 23] = bx.dens || 48;
     });
-    // per frequency: the scattering, each surface's impedance, each panel's reflection
     const nPanel = panels.length,
-      fq = new Float32Array(nF * 8),
-      cplx = new Float32Array(Math.max(2, nF * nPanel * 2));
-    freqs.forEach((f, fi) => {
-      const o = fi * 8;
-      fq[o] = f;
-      fq[o + 1] = geo.noScat ? 0 : scatOf(f); // noScat: a room playback's second pass, every path kept specular
-      ['floor', 'ceil', 'wall', 'sides'].forEach((sf, s) => {
-        fq[o + 2 + s] = zOf(surfAlpha(rm, sf, f));
-      });
-      if (nPanel)
-        panelRs(rm, f).forEach((z, q) => {
-          cplx[(fi * nPanel + q) * 2] = z.r;
-          cplx[(fi * nPanel + q) * 2 + 1] = z.i;
-        });
-    });
+      { fq, cplx } = freqTables(rm, freqs, !!geo.noScat);
     const dev = GPU.dev,
       U = GPUBufferUsage;
     const buf = (arr, usage = U.STORAGE) => {
