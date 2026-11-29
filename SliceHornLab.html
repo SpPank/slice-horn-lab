@@ -5234,7 +5234,7 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
     const base = { xlog: true, xmin: f0, xmax: f1, series: [] };
     if (tab === 'spl') {
       const dB = pdB(), ov = overRatio(kAmp()), up = (a) => a.map((v) => v + dB);
-      base.yLabel = `dB SPL @ 1 m${micOn() ? `; ${volOn() ? `mic averaged over its volume (${(micPts() || []).nP} points)` : danceOn() ? `the NPCs' ears (cardioids, ${(micPts() || []).nP} spots through their clips)` : 'the mic'} in the room` + (micOrders().length > 1 ? ` (${micOrders().length} bounce counts averaged)` : '') : ''}, ${driveLabel(pw())}`; base.series.push({ x: f, y: up(R.spl), color: C.accent, width: 2.2, label: 'This design', over: ov });
+      base.yLabel = `dB SPL @ 1 m${micOn() ? `; ${volOn() ? `mic averaged over its volume (${(micPts() || []).nP} points)` : danceOn() ? `the NPCs' ears (sphere head, ${(micPts() || []).nP} spots through their clips)` : 'the mic'} in the room` + (micOrders().length > 1 ? ` (${micOrders().length} bounce counts averaged)` : '') : ''}, ${driveLabel(pw())}`; base.series.push({ x: f, y: up(R.spl), color: C.accent, width: 2.2, label: 'This design', over: ov });
       if (ov) base.bands = overBands(f, ov);
       if (dspActive()) base.series.push({ x: f, y: up(R.splRaw), color: C.accent, width: 1, dash: [4, 3], label: 'Unfiltered' });
       const stk = stackSeries(); if (stk.length) { base.series[0].label = `${design.name || 'This cabinet'} (${fmtW(pw())})`; base.series.push(...stk); }
@@ -7786,7 +7786,7 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
   function addNpc() {
     if ((proj.npcs || []).length >= NPC_MAX) { flash('Two NPC Mics at most for now.'); return; }
     const seat = couchSeat();
-    modal(`<h3 style="margin:0">Add an NPC Mic</h3><div class="note">A person in the room with a cardioid mic at each ear. Pick <b>Dancing sim</b> under Pickup in the Mic bar to listen through them.</div>
+    modal(`<h3 style="margin:0">Add an NPC Mic</h3><div class="note">A person in the room, listening with both ears (a sphere head: no difference between the ears in the bass, the far ear shadowed higher up). Pick <b>Dancing sim</b> under Pickup in the Mic bar to listen through them.</div>
       <div class="row"><button id="nDance" class="primary">Dancing</button><button id="nSit" ${seat ? '' : 'disabled'}>Sitting${seat ? ` on “${esc(seat.name)}”` : ''}</button></div>
       <div class="note">Dancing: ${NPC_KINDS.dance.what}, where the mic is. Sitting: ${NPC_KINDS.sit.what}, on the couch${seat ? '' : ' (add one with + Panel first)'}. Each NPC gets its own clip, and you can switch it later.</div>`, (m, close) => {
       m.querySelector('#nDance').onclick = () => { close(); placeNpc('dance'); };
@@ -8266,7 +8266,7 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
     ['omni', 'Omni', 'Hears every path at full strength from every direction, like a measurement mic'],
     ['cardioid', 'Cardioid', 'Aimed at the speakers (the reference point of the mic): a path arriving at angle θ off the aim is weighted (1 + cos θ) / 2, so sound from behind is nulled; the scattered (diffuse) energy counts a third, as it does for a real cardioid'],
     ['volume', 'Spatial average', 'Averages over a box of mic positions (a seat, a listening area): the energy mean over 9 across x 9 deep x 3 high points x the density (2 x 2 x 2 on the CPU), with the cabinets added at each point first. The three sliders become from-to ranges; drag the mic to move the whole box. Needs the floor and back wall.'],
-    ['dance', 'Dancing sim', 'Listens at the ears of the NPCs (+ NPC Mic: dancing or sitting): a cardioid at each ear, aimed level straight out from that side of the head, at moments every half second through the dance; the response is the energy mean over all of them, with their spread. Without a dancer it listens like omni.'],
+    ['dance', 'Dancing sim', 'Listens at the ears of the NPCs (+ NPC Mic: dancing or sitting): each ear hears as a point on a rigid sphere head (8.75 cm, ears 10 degrees behind square): as an open mic in the bass, the far ear shadowed by the head higher up. Every frame of the clip; the response is the energy mean over all of them, and each ear has its own curve. Without a dancer it listens like omni.'],
   ];
   const micMode = () => { const mc = proj.mic || {}; return MIC_MODES.some(([k]) => k === mc.mode) ? mc.mode : mc.vol && mc.vol.on ? 'volume' : 'omni'; };
   /** the cardioid's aim (unit vector, level, toward the mic's reference point on the speakers, then panned), or null when it isn't cardioid */
@@ -8351,12 +8351,16 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
   const sKey = (p) => posKey(p) + (p.an != null ? '@' + p.an.toFixed(4) : '');   // a mic point, with its own cardioid's aim (an ear)
   /** Dancing sim: there's a dancer to listen with */
   const danceOn = () => micMode() === 'dance' && !!room && (proj.npcs || []).some((n) => !n.hidden && npcClip(n));
-  /** a dancer's two ears at pose P: halfway up the head, 75 mm out to each side, each a cardioid aimed level, straight
-   *  out from its side of the head (an: its aim's angle in the level plane, x toward z) */
+  /** an NPC's two ears at pose P: on its head, a sphere of radius HEAD_A at the middle of the head, level with that middle
+   *  and 100 degrees round from the nose to each side (10 behind square, where ears are). an: the ear's outward direction,
+   *  as an angle in the level plane (x toward z); each hears as a point on a rigid sphere (headMag). */
   function npcEars(P) {
     const hc = [0, 1, 2].map((k) => (P.head[k] + P.crown[k]) / 2);
     let rx = P.rEye[0] - P.lEye[0], rz = P.rEye[2] - P.lEye[2]; const L = Math.hypot(rx, rz) || 1; rx /= L; rz /= L;   // the dancer's right, level
-    return [1, -1].map((sg) => ({ x: hc[0] + sg * 75 * rx, y: hc[1], z: hc[2] + sg * 75 * rz, an: Math.atan2(sg * rz, sg * rx), side: sg > 0 ? 'R' : 'L' }));
+    let fx = (P.lEye[0] + P.rEye[0]) / 2 - hc[0], fz = (P.lEye[2] + P.rEye[2]) / 2 - hc[2]; const dt = fx * rx + fz * rz; fx -= dt * rx; fz -= dt * rz;   // where the nose points, level
+    const Lf = Math.hypot(fx, fz) || 1; fx /= Lf; fz /= Lf;
+    const c = Math.cos(100 * Math.PI / 180), s = Math.sin(100 * Math.PI / 180), R = HEAD_A * 1000;
+    return [1, -1].map((sg) => { const ex = c * fx + sg * s * rx, ez = c * fz + sg * s * rz; return { x: hc[0] + R * ex, y: hc[1], z: hc[2] + R * ez, an: Math.atan2(ez, ex), side: sg > 0 ? 'R' : 'L' }; });
   }
   /** how many frames apart the ears are sampled: every frame on the GPU, every half second on the CPU */
   const npcStep = (c) => (gpuWanted() ? 1 : Math.max(1, Math.round(c.fps / 2)));
@@ -8512,6 +8516,40 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
   const RNB = 48, RNP = 24;
   /** a flat piston's far-field pattern 2 J1(x) / x, x = ka sin(theta), tabulated */
   const PIST = (() => { const t = new Float64Array(4001); for (let i = 0; i <= 4000; i++) { const x = i / 100; t[i] = x < 1e-6 ? 1 : 2 * HC.besselJ1(x) / x; } return t; })();
+  // ---- the NPCs' ears: a rigid sphere head (Duda & Martens, J. Acoust. Soc. Am. 104(5), 1998; plane wave). |H| is the
+  //      pressure at a point on the sphere against free field, for sound arriving at angle theta from that point's
+  //      outward direction: 1 in the bass, up to 2 facing it and shadowed behind at high frequency. Tabulated over
+  //      mu = k a (0 to 32 in 1/8 steps) and cos theta (-1 to 1 in 1/32 steps), plus its diffuse-field power by mu.
+  const HEAD_A = 0.0875, HEAD_NM = 257, HEAD_NC = 65, HEAD_DMU = 0.125;
+  const HEAD = (() => {
+    const mag = new Float64Array(HEAD_NM * HEAD_NC), dif = new Float64Array(HEAD_NM);
+    const IP = [{ r: 1, i: 0 }, { r: 0, i: -1 }, { r: -1, i: 0 }, { r: 0, i: 1 }];   // (-i)^n
+    for (let im = 0; im < HEAD_NM; im++) {
+      const mu = Math.max(1e-3, im * HEAD_DMU), M = Math.ceil(mu + 25);
+      const h = [{ r: Math.sin(mu) / mu, i: -Math.cos(mu) / mu }, { r: Math.sin(mu) / (mu * mu) - Math.cos(mu) / mu, i: -Math.cos(mu) / (mu * mu) - Math.sin(mu) / mu }];   // spherical Hankel, first kind
+      for (let m = 1; m < M + 1; m++) h.push(HC.sub(HC.scl(h[m], (2 * m + 1) / mu), h[m - 1]));
+      const dh = []; for (let m = 0; m <= M; m++) dh.push(m === 0 ? HC.scl(h[1], -1) : HC.sub(h[m - 1], HC.scl(h[m], (m + 1) / mu)));
+      let e = 0;
+      for (let ic = 0; ic < HEAD_NC; ic++) {
+        const u = -1 + 2 * ic / (HEAD_NC - 1); let P0 = 1, P1 = u, s = HC.cx(0);
+        for (let m = 0; m <= M; m++) {
+          const Pm = m === 0 ? 1 : m === 1 ? u : ((2 * m - 1) * u * P1 - (m - 1) * P0) / m; if (m >= 2) { P0 = P1; P1 = Pm; }
+          s = HC.add(s, HC.div(HC.scl(IP[((m - 1) % 4 + 4) % 4], (2 * m + 1) * Pm), dh[m]));
+        }
+        const v = im === 0 ? 1 : HC.abs(s) / (mu * mu); mag[im * HEAD_NC + ic] = v;
+        e += v * v * ((ic === 0 || ic === HEAD_NC - 1) ? 0.5 : 1);   // over cos theta: the diffuse field (every direction alike)
+      }
+      dif[im] = e / (HEAD_NC - 1);
+    }
+    return { mag, dif };
+  })();
+  /** the head at frequency f: an ear's level for a path arriving at cos theta to its outward direction, and its diffuse power */
+  function headMag(f, cs) {
+    const x = Math.min(HEAD_NM - 1.001, 2 * Math.PI * f * HEAD_A / HC.AIR.c / HEAD_DMU), y = (Math.max(-1, Math.min(1, cs)) + 1) / 2 * (HEAD_NC - 1);
+    const i = Math.floor(x), j = Math.min(HEAD_NC - 2, Math.floor(y)), a = x - i, b = y - j, M = HEAD.mag, at = (p, q) => M[p * HEAD_NC + q];
+    return (1 - a) * ((1 - b) * at(i, j) + b * at(i, j + 1)) + a * ((1 - b) * at(i + 1, j) + b * at(i + 1, j + 1));
+  }
+  function headDif(f) { const x = Math.min(HEAD_NM - 1.001, 2 * Math.PI * f * HEAD_A / HC.AIR.c / HEAD_DMU), i = Math.floor(x), a = x - i; return (1 - a) * HEAD.dif[i] + a * HEAD.dif[i + 1]; }
   /** how a radiator of radius a (m) sends sound off at angle theta (cos ct) to where it faces, at ka: a piston in front;
    *  behind the box, the level at 90 degrees fading toward the back as the wavelength gets small next to the radiator */
   function dirOf(ka, ct) {
@@ -8577,7 +8615,7 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
    *  (floor, ceiling, back wall, left wall, right wall), worked out once per mic / room / geometry change */
   const imgCache = new WeakMap();
   function micImgs(geo, pt) {
-    const mc0 = proj.mic, mc = pt ? { x: pt.x, y: pt.y } : mc0, rm = room, mz = pt ? pt.z : micZAbs(), order = (pt && pt.o) || maxOrder(), aim = pt && pt.an != null ? [Math.cos(pt.an), 0, Math.sin(pt.an)] : micAim(), key = JSON.stringify([mc.x, mc.y, mz, rm, geo.zc, order, aim]);
+    const mc0 = proj.mic, mc = pt ? { x: pt.x, y: pt.y } : mc0, rm = room, mz = pt ? pt.z : micZAbs(), order = (pt && pt.o) || maxOrder(), ear = !!(pt && pt.an != null), aim = ear ? [Math.cos(pt.an), 0, Math.sin(pt.an)] : micAim(), key = JSON.stringify([mc.x, mc.y, mz, rm, geo.zc, order, aim]);
     let cm = imgCache.get(geo); if (!cm) imgCache.set(geo, (cm = new Map())); if (cm.has(key)) return cm.get(key);
     // drop paths that lose 98 % even off the most reflective surface each could be
     const list = geo.map((g) => {
@@ -8601,7 +8639,7 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
         const nn = nrm(k), mx = nw % 2 ? -1 : 1, my = (nf + nc) % 2 ? -1 : 1, mzz = (nl + nr) % 2 ? -1 : 1;   // the image faces the mirrored way
         const path = { d: Math.max(0.05, D / 1000), n: [nf, nc, nw, nl, nr], cb: [bin(ey), bin(ex), bin(ez)], ct: (mx * nn.x * ex + my * nn.y * ey - mzz * nn.z * ez) / D };   // cos of the angle to the floor/ceiling, back wall, side walls
         const va = vax(k); if (va) path.cv = (mx * va.x * ex + my * va.y * ey - mzz * va.z * ez) / D;   // a horn: the share along its narrow axis
-        if (aim) path.mg = 0.5 * (1 + (-ex * aim[0] - ey * aim[1] + ez * aim[2]) / D);   // cardioid: (1 + cos) / 2 of the angle the path arrives at
+        if (aim) { const cs = (-ex * aim[0] - ey * aim[1] + ez * aim[2]) / D; if (ear) path.hc = cs; else path.mg = 0.5 * (1 + cs); }   // an ear: the angle it arrives at, for the head's level at each frequency; a cardioid: (1 + cos) / 2
         if (rm.panels.length && nf + nc + nw + nl + nr) {   // every bounce that lands on a panel takes the panel's reflection
           const bh = bounceHits(rm, [x, rm.yf + y, a0 + z], [mc.x, mc.y, mz], path.n);
           if (bh.ph.length) { path.ph = bh.ph; path.n = bh.n; }
@@ -8737,7 +8775,7 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
     const pR = rm && rm.panels.length ? panelRs(rm, f) : null;   // each panel's reflection at this frequency
     const tC = new Map(), tOf = (b) => { const Lb = Math.round(b.L / 5), key = b.j + ':' + Lb; let T = tC.get(key); if (!T) { T = blockT(rm, b.j, Lb, f); tC.set(key, T); } return T; };
     const sc = rm ? scatOf(f) : 0, keepS = []; for (let n = 0; n <= 3 * RNP; n++) keepS.push(Math.pow(1 - sc, n));   // specular energy kept after n bounces
-    const dfac = (pt && pt.an != null) || micAim() ? 1 / 3 : 1;   // a cardioid takes a third of diffuse (scattered) energy
+    const ear = !!(pt && pt.an != null), dfac = ear ? headDif(f) : micAim() ? 1 / 3 : 1;   // diffuse (scattered) energy: an ear on a head takes the head's diffuse-field share, a cardioid a third
     const OR = ords || [Infinity], nO = OR.length, pr = new Float64Array(nO), pi = new Float64Array(nO), Ed = new Float64Array(nO);
     const tr = new Float64Array(nO), ti = new Float64Array(nO), e = new Float64Array(nO);
     s.rad.forEach((r, i) => {
@@ -8751,7 +8789,7 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
         let G = { r: gainOf(im), i: 0 };   // the bare surfaces it bounced off
         if (im.ph && pR) for (const p of im.ph) G = HC.mul(G, pR[p]);   // and the panels it landed on
         if (im.blk) for (const b of im.blk) G = HC.mul(G, tOf(b));   // through an absorber
-        const nb = n[0] + n[1] + n[2] + n[3] + n[4] + (im.ph ? im.ph.length : 0), ks = keepS[Math.min(nb, keepS.length - 1)], a = D * Math.sqrt(ks) / im.d * (im.mg != null ? im.mg : 1);
+        const nb = n[0] + n[1] + n[2] + n[3] + n[4] + (im.ph ? im.ph.length : 0), ks = keepS[Math.min(nb, keepS.length - 1)], a = D * Math.sqrt(ks) / im.d * (im.hc != null ? headMag(f, im.hc) : im.mg != null ? im.mg : 1);
         const cr = (G.r * cs - G.i * sn) * a, ci = (G.r * sn + G.i * cs) * a, ce = nb && sc ? (G.r * G.r + G.i * G.i) * D * D * (1 - ks) / (im.d * im.d) * dfac : 0;   // and what scattered off this path still arrives, as energy
         for (let q = 0; q < nO; q++) if (nb <= OR[q]) { tr[q] += cr; ti[q] += ci; e[q] += ce; }   // into every bounce count it's within
       }
@@ -8884,6 +8922,7 @@ fn boxLoc(bo: u32, p: vec3<f32>) -> vec3<f32> {   // into the box's own (unrotat
   var cax = P.ax; var cay = P.ay; var caz = P.az; var cc = P.card;
   if (Mv.w > 5.0) { let an = Mv.w - 10.0; cax = cos(an); cay = 0.0; caz = sin(an); cc = 1.0; }   // this mic point's own cardioid (an ear)
   var mg = 1.0; if (cc > 0.5) { mg = 0.5 * (1.0 + (-ex * cax - ey * cay + ez * caz) / D); }   // cardioid: (1 + cos) / 2
+  if (Mv.w > 5.0) { mg = 2.0 + (-ex * cax - ey * cay + ez * caz) / D; }   // an ear on a head: 2 + cos of the angle it arrives at (the head's level is looked up per frequency)
   recs[o + 54u] = bitcast<u32>(mg);
   var sx = 1.0; if ((nw % 2u) == 1u) { sx = -1.0; }
   var sy = 1.0; if (((nf + nc) % 2u) == 1u) { sy = -1.0; }
@@ -8970,6 +9009,16 @@ fn hornDir(cf: f32, cv: f32, hN: f32, hW: f32) -> f32 {   // its pattern: each p
   let an = atan2(sn, cf) / hN; let aw = atan2(sw, cf) / hW;
   return max(0.0316, pow(0.5, an * an + aw * aw));
 }
+// the NPCs' ears: the rigid-sphere head's level (table after the piston's in pist), by frequency and the arrival angle's cos
+const HOFF: u32 = ${PIST.length}u; const HNM: u32 = ${HEAD_NM}u; const HNC: u32 = ${HEAD_NC}u;
+fn headX(f: f32) -> f32 { return min(f32(HNM) - 1.001, TAU * f * ${HEAD_A} / P.c / ${HEAD_DMU}); }
+fn headMag(f: f32, cs: f32) -> f32 {
+  let x = headX(f); let y = (clamp(cs, -1.0, 1.0) + 1.0) * 0.5 * f32(HNC - 1u);
+  let i = u32(floor(x)); let j = min(HNC - 2u, u32(floor(y))); let a = x - f32(i); let b = y - f32(j);
+  let p = HOFF + i * HNC + j; let q = p + HNC;
+  return (1.0 - a) * ((1.0 - b) * pist[p] + b * pist[p + 1u]) + a * ((1.0 - b) * pist[q] + b * pist[q + 1u]);
+}
+fn headDif(f: f32) -> f32 { let x = headX(f); let i = u32(floor(x)); let a = x - f32(i); let p = HOFF + HNM * HNC + i; return (1.0 - a) * pist[p] + a * pist[p + 1u]; }
 fn dirOf(ka: f32, ct: f32) -> f32 {
   if (ka <= 0.05 || ct > 1.5) { return 1.0; }
   let sn = sqrt(max(0.0, 1.0 - ct * ct));
@@ -9029,10 +9078,11 @@ var<workgroup> red: array<vec4<f32>, 512>;
       for (var q = 0u; q < nbk; q = q + 1u) { G = cmul(G, blockT(recs[o + 14u + MAXPH + q], bitcast<f32>(recs[o + 14u + MAXPH + MAXB + q]), f)); }
       let nb = recs[o + 10u];
       var Dr = dirOf(ka, ct); if (isHorn) { Dr = hornDir(ct, bitcast<f32>(recs[o + 55u]), hN, hW); }
-      let ks = pow(max(1.0 - sc, 1e-6), f32(nb)); let a = Dr * sqrt(ks) / d * bitcast<f32>(recs[o + 54u]);
+      let g54 = bitcast<f32>(recs[o + 54u]); var gm = g54; if (g54 > 1.5) { gm = headMag(f, g54 - 2.0); }   // an ear: the sphere head's level
+      let ks = pow(max(1.0 - sc, 1e-6), f32(nb)); let a = Dr * sqrt(ks) / d * gm;
       let ph = -TAU * fract(f * (d - P.r0) / P.c); let cs = cos(ph); let sn = sin(ph);
       var cv = vec4<f32>((G.x * cs - G.y * sn) * a, (G.x * sn + G.y * cs) * a, 0.0, 0.0);
-      if (nb > 0u && sc > 0.0) { cv.z = dot(G, G) * Dr * Dr * (1.0 - ks) / (d * d) * select(1.0, 1.0 / 3.0, P.card > 0.5 || mics[mi].w > 5.0); }
+      if (nb > 0u && sc > 0.0) { cv.z = dot(G, G) * Dr * Dr * (1.0 - ks) / (d * d) * select(select(1.0, 1.0 / 3.0, P.card > 0.5), headDif(f), mics[mi].w > 5.0); }   // diffuse share: an ear the head's, a cardioid a third
       for (var k = 0u; k < nO; k = k + 1u) { if (nb <= ordK(k)) { acc[k] = acc[k] + cv; } }   // into every bounce count it's within
     }
   }
@@ -9180,7 +9230,7 @@ var<workgroup> red: array<vec4<f32>, 512>;
       });
       const dev = GPU.dev, U = GPUBufferUsage;
       const buf = (arr, usage = U.STORAGE) => { const b = dev.createBuffer({ size: Math.max(16, Math.ceil(arr.byteLength / 16) * 16), usage: usage | U.COPY_DST }); dev.queue.writeBuffer(b, 0, arr); return b; };
-      const common = [buf(fq), buf(sb), buf(scene), buf(cplx), buf(PIST32 || (PIST32 = Float32Array.from(PIST)))];
+      const common = [buf(fq), buf(sb), buf(scene), buf(cplx), buf(PIST32 || (PIST32 = Float32Array.from([...PIST, ...HEAD.mag, ...HEAD.dif])))];   // the piston's pattern, then the head's tables
       // as many mic points per pass as the traced paths fit in (about 100 MB of them)
       const perMic = nRec * GPU_RS * 4, perOut = nO * nR * nF * 16, step = Math.max(1, Math.min(mics.length, Math.floor(1e8 / perMic), Math.floor(1e8 / perOut))), data = new Float32Array(mics.length * nO * nR * nF * 4);
       for (let m0 = 0; m0 < mics.length; m0 += step) {
@@ -9551,7 +9601,7 @@ var<workgroup> red: array<vec4<f32>, 512>;
   gpuInit();
   regenAutoPaths();   // a design saved or shipped without its paths (the default project) gets them before the first solve
   analyse(); resize(); renderCabTabs(); npcKick();
-  window.SHL = { stack: () => stackSeries(), get T() { return T; }, quantizeBuild, quantizeIn, get design() { return design; }, get A() { return A; }, get R() { return R; }, get proj() { return proj; }, get room() { return room; }, roomUpdate, switchCab, addCab, cabGeo, micZAbs, subCab, bounceHits, chain, micPts, volOn, respOf, changed,
+  window.SHL = { stack: () => stackSeries(), get T() { return T; }, headMag, headDif,quantizeBuild, quantizeIn, get design() { return design; }, get A() { return A; }, get R() { return R; }, get proj() { return proj; }, get room() { return room; }, roomUpdate, switchCab, addCab, cabGeo, micZAbs, subCab, bounceHits, chain, micPts, volOn, respOf, changed,
     /** test: one frequency at some of the volume's points, from the GPU's cache and from the CPU */
     micTest: (f, idxs) => { const Pp = HC.prepare(A.net), s = HC.solveAt(Pp, f), pts = micPts(); return idxs.map((i) => { const pt = pts[i], g = micP(s, curGeo, f, pt), keep = UI.gpu; UI.gpu = false; const c = micP(s, curGeo, f, pt); UI.gpu = keep; return { i, gpu: g, cpu: c }; }); }, w2s, s2w, hit: (x, y) => hit(...s2w(x, y)), moveDriverTo, driverHits, get drag() { return drag; },
     makePreset,   // the built-in designs, for other local tools (the 3D Modeler lists and opens them)
