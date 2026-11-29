@@ -312,9 +312,21 @@ Each radiator (cone, port, mouth) sends sound off like a flat piston of its own 
 
 Room surfaces also **scatter**: each bounce sends a share of its energy off in all directions instead of the mirror one, rising with frequency (s_max·x²/(1+x²), x = f/500 Hz). That share leaves the mirror path and comes back as diffuse energy with no phase of its own, so it fills the deepest interference dips the way furniture, trim and uneven walls do in a real room. The Mic bar's **Scattering** sets s_max: bare walls 0.1, a furnished room 0.3 (default), cluttered 0.5. At bass it hardly acts; above a few hundred hertz it takes the sim's 30 dB slots down to what a measurement shows. (When cabinets are stacked, each cabinet's diffuse part is folded into its own level, so between cabinets it is summed with their phase: a small approximation.)
 
+### Bounces, panels on every bounce, and the GPU
+
+**Bounces** (Mic bar: 1, 2, 4, 8 or 16; 16 to start) is the most reflections any one path to the mic takes, counting walls, floor, ceiling and panels. With the room open at the far end the level settles by about 8.
+
+Each path's bounces are traced to where they land (the straight line through the mirrored rooms, folded back into the real one), so a panel, shelf or couch catches **every** bounce that lands on it, not just the first; the others use the bare surface.
+
+The room's effect on each radiator (all paths, delays, bounces, panels, absorbers in the way, directivity, scattering) doesn't depend on the drive or DSP, so it is worked out once per room / mic / geometry for the whole frequency list. With **WebGPU** (Mic bar: **GPU**, on when the browser has it) that runs on the graphics card, one thread per radiator and frequency; the CPU still builds the small per-frequency tables. It matches the CPU result to within 0.001 dB; moving the mic with two cabinets went from about 1.05 s to 0.27 s. Without WebGPU the same sums run on the CPU.
+
 ### Measurements and smoothing
 
 **Measurements…** on the SPL tab imports a measurement to overlay on the graph: from REW, File → Export → Export measurement as text (or .frd); any text or CSV with frequency and dB columns works. It is lined up with the sim's level on import (the median difference over the shown range, both 1/6 octave smoothed); change the offset or press **Align to the sim** again. Measurements are kept with the project. The **smoothing** menu next to it (1/48 to 1/3 octave, power averaged as REW does) applies to the sim and the measurements alike.
+
+### Room sim 6th order (the starting project)
+
+A first visit opens **Room sim 6th order**: a 6th-order bandpass sub pair and a pair of tops in a furnished room (bookshelf, corner traps, a cloud, wall panels and a couch), from data/default_design.json. Pick it again from **Start from** at any time; it replaces the whole project. The previous starting design is listed as **18in Tapped Horn**.
 
 ### Room depth
 
