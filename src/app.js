@@ -59,6 +59,7 @@
   // see exactly what the public page shows.
   const RH_OK = (location.protocol === 'file:' || /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname)) && LS.get('shl.rhino') !== 'off';
   const UI = Object.assign({ controls: 'classic', layout: null, prev: null, max3d: 'persp', ortho: false, gsnap: true, osnap: true, mode3d: 'shaded', sides: 'ghost' },
+    (!LS.get('shl.ui') && window.DEFAULT_PROJECT && window.DEFAULT_PROJECT.ui && window.DEFAULT_PROJECT.ui.view) || {},   // a first visit: the shipped project's views
     (() => { try { return JSON.parse(LS.get('shl.ui') || '{}'); } catch (e) { return {}; } })());
   if (!RH_OK) UI.controls = 'classic';
   const RH = () => RH_OK && UI.controls === 'rhino';

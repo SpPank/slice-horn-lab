@@ -328,7 +328,7 @@ The room's effect on each radiator (all paths, delays, bounces, panels, absorber
 
 ### Room sim 6th order (the starting project)
 
-A first visit opens **Room sim 6th order**: a 6th-order bandpass sub pair and a pair of tops in a furnished room (bookshelf, corner traps, a cloud, wall panels and a couch), from data/default_design.json. Pick it again from **Start from** at any time; it replaces the whole project. The previous starting design is listed as **18in Tapped Horn**.
+A first visit opens **Room sim 6th order**: a 6th-order bandpass sub pair and a pair of tops in a furnished room (bookshelf, corner traps, a cloud, wall panels and a couch), from data/default_design.json; the sub's paths have flared ends, and a first visit opens with the side view stacked above the 3-D view. Pick it again from **Start from** at any time; it replaces the whole project. The previous starting design is listed as **18in Tapped Horn**.
 
 ### Room depth
 
