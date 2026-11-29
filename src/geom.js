@@ -259,6 +259,19 @@
     const u = (wx * ry - wy * rx) / den;
     return t > 1e-6 && u >= -1e-9 && u <= 1 + 1e-9 ? t : Infinity;
   }
+  /** castRay, also giving the wall segment hit */
+  function castHit(walls, ox, oy, rx, ry) {
+    let t = Infinity,
+      seg = null;
+    for (const w of walls) {
+      const v = raySeg(ox, oy, rx, ry, w[0], w[1]);
+      if (v < t) {
+        t = v;
+        seg = w;
+      }
+    }
+    return { t, seg };
+  }
   function castRay(walls, ox, oy, rx, ry) {
     let best = Infinity;
     for (const w of walls) {
@@ -504,6 +517,83 @@
     }
     return null;
   }
+  /** A path's sample at s: the sample itself where there is one, otherwise interpolated between its neighbours. */
+  function sampleAt(S, s) {
+    let i = 0;
+    while (i < S.length - 1 && S[i].s < s - 1e-6) i++;
+    const b = S[i],
+      a = S[i - 1];
+    if (!a || Math.abs(b.s - s) <= 1e-6 || b.s <= a.s) return b;
+    const u = (s - a.s) / (b.s - a.s),
+      mix = (k) => (isFinite(a[k]) && isFinite(b[k]) ? a[k] + (b[k] - a[k]) * u : a[k]);
+    return {
+      ...a,
+      s,
+      x: mix('x'),
+      y: mix('y'),
+      h: mix('h'),
+      dL: mix('dL'),
+      dR: mix('dR'),
+      dL0: mix('dL0'),
+      dR0: mix('dR0'),
+      inside: a.inside && b.inside,
+    };
+  }
+
+  /** The air inside the raster's wall cells, per region (mm²). The raster draws boards half a cell fat so regions stay
+   *  sealed; each wall cell next to a region is sampled 4 x 4 against the boards' true outlines, and each air sample
+   *  goes to the nearest region cell beside it. Barrier lines have no thickness, so the air under one is split
+   *  between its two sides. */
+  function regionEdgeAir(g, quads, nLabels) {
+    const out = new Float64Array(nLabels),
+      c = g.c,
+      SUB = 4,
+      dA = (c * c) / (SUB * SUB);
+    const boxes = quads.map((q) => {
+      const xs = q.map((p) => p.x),
+        ys = q.map((p) => p.y);
+      return [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+    });
+    const near = [];
+    for (let k = 0; k < g.lab.length; k++) {
+      if (g.lab[k] !== -1) continue;
+      const i = k % g.nx,
+        j = (k - i) / g.nx;
+      near.length = 0;
+      for (let dj = -1; dj <= 1; dj++)
+        for (let di = -1; di <= 1; di++) {
+          const ii = i + di,
+            jj = j + dj;
+          if ((di || dj) && ii >= 0 && jj >= 0 && ii < g.nx && jj < g.ny && g.lab[jj * g.nx + ii] >= 1)
+            near.push(ii, jj, g.lab[jj * g.nx + ii]);
+        }
+      if (!near.some((v, n) => n % 3 === 2 && v >= 2)) continue;
+      const x0 = g.x0 + i * c,
+        y0 = g.y0 + j * c,
+        cand = [];
+      quads.forEach((q, n) => {
+        const b = boxes[n];
+        if (b[0] <= x0 + c && b[1] >= x0 && b[2] <= y0 + c && b[3] >= y0) cand.push(q);
+      });
+      for (let sj = 0; sj < SUB; sj++)
+        for (let si = 0; si < SUB; si++) {
+          const x = x0 + ((si + 0.5) * c) / SUB,
+            y = y0 + ((sj + 0.5) * c) / SUB;
+          if (cand.some((q) => pointInQuad(q, x, y))) continue;
+          let best = Infinity,
+            lab = 0;
+          for (let n = 0; n < near.length; n += 3) {
+            const d = (g.x0 + (near[n] + 0.5) * c - x) ** 2 + (g.y0 + (near[n + 1] + 0.5) * c - y) ** 2;
+            if (d < best) {
+              best = d;
+              lab = near[n + 2];
+            }
+          }
+          if (lab >= 2) out[lab] += dA;
+        }
+    }
+    return out;
+  }
   function cellOf(g, x, y) {
     const i = Math.floor((x - g.x0) / g.c),
       j = Math.floor((y - g.y0) / g.c);
@@ -564,9 +654,14 @@
         v = rx * q.nx + ry * q.ny;
       const inside = v <= q.dL + 6 && v >= -q.dR - 6;
       const score = Math.abs(u) + (inside ? 0 : 1e6 + Math.abs(v));
-      if (!best || score < best.score) best = { score, s: q.s, x: q.x, y: q.y };
+      if (!best || score < best.score) best = { score, q, u };
     }
-    return best || project(P.src.pts, x, y);
+    if (!best) return project(P.src.pts, x, y);
+    // the nearest sample, moved along the path by the point's offset from it (samples are ~8 mm apart)
+    const { q, u } = best,
+      s = Math.max(0, Math.min(P.m.L, q.s + u)),
+      du = s - q.s;
+    return { score: best.score, s, x: q.x + du * q.tx, y: q.y + du * q.ty };
   }
 
   // ---------------- part roles ----------------
@@ -1062,6 +1157,13 @@
     // barrier lines at path ends (cross-sections)
     const barriers = [];
     const pname = (P) => P.src.name || P.src.id;
+    // the duct's width straight across at a sample: blind to a board ahead, unlike the fanned h
+    const across = (q) => (q.dL0 < MAXRAY && q.dR0 < MAXRAY ? q.dL0 + q.dR0 : q.h);
+    const acrossAt = (x, y, nx, ny) => {
+      const a = castRay(walls, x, y, nx, ny),
+        b = castRay(walls, x, y, -nx, -ny);
+      return a < MAXRAY && b < MAXRAY ? a + b : Infinity;
+    };
     for (const P of paths) {
       const S = P.m.samples;
       if (!S.length) continue;
@@ -1070,15 +1172,28 @@
         const smp = k === 0 ? S[0] : S[S.length - 1];
         const dx = k === 0 ? -smp.tx : smp.tx,
           dy = k === 0 ? -smp.ty : smp.ty;
-        // an end that stops right against a board is a closed end: no barrier, the pocket belongs to the path
+        const step = k === 0 ? 1 : -1;
         const fwd = castRay(walls, smp.x, smp.y, dx, dy);
-        if (fwd < Math.max(0.6 * smp.h, 25)) {
-          P.endInfo.push({ closed: true, smp });
+        // the duct's own width near this end (a path may start inside the chamber it leaves)
+        let duct = Infinity;
+        for (const q of S) if (Math.abs(q.s - smp.s) <= 120 && !q.inside) duct = Math.min(duct, across(q));
+        // the space between the end and the board ahead: wider than the duct, it is a chamber (the one in front of
+        // a horn's driver, say), not the duct running on to a closed end
+        const pocket = acrossAt(smp.x + dx * fwd * 0.5, smp.y + dy * fwd * 0.5, smp.nx, smp.ny);
+        const toChamber = isFinite(pocket) && pocket > 1.5 * duct;
+        if (fwd < Math.max(0.6 * smp.h, 25) && !toChamber) {
+          // a closed end: the duct runs on to the board. Within ~0.45 of its width of that board the fanned side
+          // rays hit the end board instead of the sides, so those samples take the area of the first one clear of
+          // it; the gap between the path's end and the board becomes a stub of the end's area (P.endInfo.stub)
+          let j = k === 0 ? 0 : S.length - 1;
+          const gap = (q) => fwd + Math.abs(q.s - smp.s);
+          while (S[j + step] && gap(S[j]) < 0.45 * across(S[j]) && Math.abs(S[j].s - smp.s) < P.m.L / 2) j += step;
+          for (let i = k === 0 ? 0 : S.length - 1; i !== j; i += step) S[i].h = S[j].h;
+          P.endInfo.push({ closed: true, smp, stub: fwd });
           continue;
         }
         // otherwise the end plane is the last sample (walking inwards) that still has boards on both sides
         let j = k === 0 ? 0 : S.length - 1;
-        const step = k === 0 ? 1 : -1;
         const ok = (q) => isFinite(q.dL0) && q.dL0 < MAXRAY && isFinite(q.dR0) && q.dR0 < MAXRAY && !q.inside;
         // the end plane must also sit inside the duct: no sudden jump in height compared with ~40 mm further in
         const look = Math.max(3, Math.round(40 / SAMPLE));
@@ -1090,16 +1205,90 @@
         while (j >= 0 && j < S.length && !(ok(S[j]) && settled(j))) j += step;
         if (j < 0 || j >= S.length) j = k === 0 ? 0 : S.length - 1;
         const e = S[j];
-        const dl = ok(e) ? e.dL0 : e.dL,
-          dr = ok(e) ? e.dR0 : e.dR;
+        let dl = ok(e) ? e.dL0 : e.dL,
+          dr = ok(e) ? e.dR0 : e.dR,
+          at = e,
+          ext = 0;
+        let w = 0,
+          bar = null;
+        if (ok(e)) {
+          // the end plane goes where the duct ends (it opens into a chamber or the room, or meets another channel),
+          // found in 1 mm steps on from the last sample; the bit of duct between them becomes a stub
+          // (P.endInfo.stub). Each side's wall is followed, casting square to it, to its end (the ray lost, or a
+          // quarter further away), and that end point is taken along the path. The plane goes halfway between the
+          // two walls' ends, or at the end of the one that stops if the other runs on (a chamber's wall), across from
+          // wall to wall: halfway, as one flared wall and one flat leave the mouth slanting across the path.
+          // A path starting inside the chamber it leaves can be further from its duct's end.
+          const lim = Math.min(toChamber ? 200 : Math.max(2 * SAMPLE, across(e)), castRay(walls, e.x, e.y, dx, dy));
+          const side = (nx, ny) => {
+            const h0 = castHit(walls, e.x, e.y, nx, ny);
+            if (!h0.seg) return null;
+            const sx = h0.seg[1].x - h0.seg[0].x,
+              sy = h0.seg[1].y - h0.seg[0].y,
+              sl = Math.hypot(sx, sy) || 1;
+            let mx = -sy / sl,
+              my = sx / sl;
+            if (mx * nx + my * ny < 0) {
+              mx = -mx;
+              my = -my;
+            }
+            const d0 = h0.t * (mx * nx + my * ny);
+            let end = { x: e.x + nx * h0.t, y: e.y + ny * h0.t },
+              stops = false;
+            for (let k = 1; k < lim; k++) {
+              const px = e.x + dx * k,
+                py = e.y + dy * k,
+                hk = castHit(walls, px, py, mx, my),
+                v = hk.t;
+              // the same wall: hit, not much further, and a face within 25° of the first (a flare's next board is,
+              // the face round a corner is not)
+              const same =
+                v < MAXRAY &&
+                v <= 1.25 * d0 + 1 &&
+                Math.abs((hk.seg[1].x - hk.seg[0].x) * sx + (hk.seg[1].y - hk.seg[0].y) * sy) >=
+                  0.906 * Math.hypot(hk.seg[1].x - hk.seg[0].x, hk.seg[1].y - hk.seg[0].y) * sl;
+              if (!same) {
+                stops = true;
+                break;
+              }
+              end = { x: px + mx * v, y: py + my * v };
+            }
+            return { end, stops, along: (end.x - e.x) * dx + (end.y - e.y) * dy, mx, my };
+          };
+          const L = side(e.nx, e.ny),
+            R = side(-e.nx, -e.ny);
+          // (a wall that already stopped behind the sample: the duct ended there, the plane stays at the sample)
+          if (L && R && (L.stops || R.stops) && !(L.stops && L.along < 0.5) && !(R.stops && R.along < 0.5)) {
+            ext = Math.max(0, L.stops && R.stops ? (L.along + R.along) / 2 : L.stops ? L.along : R.along);
+            at = { x: e.x + dx * ext, y: e.y + dy * ext };
+            // across the end plane: a wall that stops at its end, one that runs on where the plane meets it
+            const across1 = (S) => {
+              if (S.stops) return S.end;
+              const t = castRay(walls, at.x, at.y, S.mx, S.my);
+              return t < MAXRAY ? { x: at.x + S.mx * t, y: at.y + S.my * t } : S.end;
+            };
+            const a = across1(L),
+              b = across1(R);
+            w = Math.hypot(a.x - b.x, a.y - b.y);
+            bar = { x1: a.x + L.mx * 3, y1: a.y + L.my * 3, x2: b.x + R.mx * 3, y2: b.y + R.my * 3 };
+          }
+          if (!(ext >= 0.5)) {
+            ext = 0;
+            at = e;
+            w = 0;
+            bar = null;
+          }
+        }
         barriers.push({
-          x1: e.x + e.nx * (dl + 3),
-          y1: e.y + e.ny * (dl + 3),
-          x2: e.x - e.nx * (dr + 3),
-          y2: e.y - e.ny * (dr + 3),
+          ...(bar || {
+            x1: at.x + e.nx * (dl + 3),
+            y1: at.y + e.ny * (dl + 3),
+            x2: at.x - e.nx * (dr + 3),
+            y2: at.y - e.ny * (dr + 3),
+          }),
           path: P.src.id,
         });
-        P.endInfo.push({ closed: false, smp: e, dx, dy });
+        P.endInfo.push({ closed: false, smp: e, dx, dy, stub: ext, at, wr: w ? w / across(e) : 1 });
       }
       P.sA = P.endInfo[0].closed ? 0 : P.endInfo[0].smp.s;
       P.sB = P.endInfo[1].closed ? P.m.L : P.endInfo[1].smp.s;
@@ -1150,7 +1339,7 @@
     const sx = new Float64Array(next),
       sy = new Float64Array(next),
       cnt = new Float64Array(next),
-      edge = new Float64Array(next);
+      edge = regionEdgeAir(g, quads, next);
     for (let k = 0; k < g.lab.length; k++) {
       const l = g.lab[k];
       if (l < 2) continue;
@@ -1159,16 +1348,12 @@
       sx[l] += g.x0 + (i + 0.5) * g.c;
       sy[l] += g.y0 + (j + 0.5) * g.c;
       cnt[l]++;
-      if (i > 0 && g.lab[k - 1] === -1) edge[l]++;
-      if (i < g.nx - 1 && g.lab[k + 1] === -1) edge[l]++;
-      if (j > 0 && g.lab[k - g.nx] === -1) edge[l]++;
-      if (j < g.ny - 1 && g.lab[k + g.nx] === -1) edge[l]++;
     }
     regions.forEach((r, l) => {
       if (!r) return;
-      // panels were rasterised half a cell fat: give that strip back (one half-cell per boundary edge)
+      // the whole air cells, plus the air the raster's half-cell-fat boards cover along the region's edge
       r.cells = cnt[l];
-      r.area = cnt[l] * g.c * g.c + edge[l] * g.c * g.c * 0.5;
+      r.area = cnt[l] * g.c * g.c + edge[l];
       r.cx = sx[l] / (cnt[l] || 1);
       r.cy = sy[l] / (cnt[l] || 1);
       r.V = (r.area * W) / 1e6; // litres
@@ -1234,7 +1419,8 @@
         const smp = ei.smp;
         const dx = which === 'start' ? -smp.tx : smp.tx,
           dy = which === 'start' ? -smp.ty : smp.ty;
-        const pr = ei.closed ? { label: -1 } : probe(g, smp.x, smp.y, dx, dy, g.c * 2.5, g.c * 2.5 + 40);
+        const o = ei.at || smp;
+        const pr = ei.closed ? { label: -1 } : probe(g, o.x, o.y, dx, dy, g.c * 2.5, g.c * 2.5 + 40);
         let e;
         if (pr.label === -1) e = { kind: 'closed' };
         else if (pr.label === OUT) e = { kind: 'open' };
@@ -1250,10 +1436,10 @@
         }
         const ov = which === 'start' ? P.src.startMode : P.src.endMode;
         if (ov === 'closed') e = { kind: 'closed' };
-        e.S = (smp.h * W) / 1e6;
-        e.h = smp.h;
-        e.x = smp.x;
-        e.y = smp.y;
+        e.h = smp.h * (ei.wr || 1); // at the end plane
+        e.S = (e.h * W) / 1e6;
+        e.x = o.x;
+        e.y = o.y;
         ends.push(e);
       }
       P.ends = ends;
@@ -1331,8 +1517,13 @@
     };
     const used = new Set();
     const lossMul = design.losses ? 1 : 0;
-    const pathPieces = (P, sA, sB) => {
-      const S = P.m.samples.filter((q) => q.s >= sA - 1e-6 && q.s <= sB + 1e-6);
+    // first / last: this stretch reaches the path's start / end, where a stub may carry the duct on to the end plane
+    const pathPieces = (P, sA, sB, first, last) => {
+      // the samples between sA and sB, with ones made at sA and sB themselves: a split (a driver, a junction) can
+      // fall between two samples, and the duct must still run to it
+      const S = P.m.samples.filter((q) => q.s > sA + 1e-6 && q.s < sB - 1e-6);
+      S.unshift(sampleAt(P.m.samples, sA));
+      S.push(sampleAt(P.m.samples, sB));
       const pieces = [];
       // decimate: keep points every ~30 mm or where area bends
       const keep = [S[0]];
@@ -1379,6 +1570,23 @@
           };
         pieces.push(piece);
       }
+      // the duct carried on from its last sample to the end plane (P.endInfo.stub): to the board of a closed end, or
+      // to where it opens into a chamber or the room, its width there ei.wr times the sample's
+      const stub = (ei, q, beside, atStart) => {
+        if (!ei || !q || !(ei.stub > 0.5)) return null;
+        const hq = openH(q),
+          he = hq * (ei.wr || 1),
+          [h1, h2] = atStart ? [he, hq] : [hq, he],
+          p = { type: 'con', S1: (h1 * W) / 1e6, S2: (h2 * W) / 1e6, L: ei.stub / 1000 };
+        p.P1 = (2 * (h1 + W)) / 1000;
+        p.P2 = (2 * (h2 + W)) / 1000;
+        if (beside && beside.lin) p.lin = beside.lin;
+        return p;
+      };
+      const pa = first && stub(P.endInfo[0], keep[0], pieces[0], true),
+        pb = last && stub(P.endInfo[1], keep[keep.length - 1], pieces[pieces.length - 1], false);
+      if (pa) pieces.unshift(pa);
+      if (pb) pieces.push(pb);
       return pieces;
     };
     for (const P of paths) {
@@ -1386,7 +1594,7 @@
       for (let i = 1; i < list.length; i++) {
         const a = mk(`P${P.src.id}:${i - 1}`),
           b = mk(`P${P.src.id}:${i}`);
-        const pieces = pathPieces(P, list[i - 1], list[i]);
+        const pieces = pathPieces(P, list[i - 1], list[i], i === 1, i === list.length - 1);
         if (pieces.length)
           net.ducts.push({ a, b, pieces, loss: lossMul * (P.src.loss != null ? P.src.loss : 1), path: P.src.id });
         else unite(a, b);

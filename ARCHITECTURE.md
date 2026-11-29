@@ -11,7 +11,7 @@ files in `src/` and the data in `data/`.
 npm install          # only Prettier (formatting); the app itself needs nothing
 npm run build        # node build.js -> index.html, SliceHornLab.html, dist/artifact.html
 npm run serve        # node serve.js -> http://localhost:8765/  (PORT=8779 for a second copy with its own storage)
-npm test             # node test/validate.js: the solver against Hornresp exports (needs C:/Hornresp/Export)
+npm test             # the solver, then drawings measured by geom.js, against Hornresp (exports in test/fixtures)
 npm run format       # Prettier over every source file (.prettierrc.json: 120 columns, single quotes)
 ```
 
@@ -127,7 +127,8 @@ directions.
 
 | File | Run with | Checks |
 |---|---|---|
-| `validate.js` | `node test/validate.js` | `core.js` against Hornresp exports |
+| `validate.js` | `node test/validate.js` | `core.js` against Hornresp exports, given the same numbers |
+| `drawn_vs_hornresp.js` | `node test/drawn_vs_hornresp.js` | `geom.js`: horns drawn as boards, measured, against Hornresp (a front-loaded horn three ways, a closed pipe three ways, the horn folded) |
 | `dsp_test.js` | node | DSP filter maths |
 | `semi_test.js` | node | the semi-inductance driver model |
 | `geomtest.js` | node | `geom.js` |

@@ -331,13 +331,14 @@ Designs live in your browser's storage. Clearing site data, or using a different
 
 ## How the simulation works
 
-- The air path is sampled every 8 mm to measure its cross-section. That becomes a chain of exact acoustic **two-port segments** (cylinders, cones, exponentials), with **lumped chambers** for closed volumes.
+- The air path is sampled every 8 mm along its centre-line to measure its cross-section: rays fanned out to each side find the nearest board, and the height times the cabinet's width is the area. Each end goes where its walls stop, found to the millimetre; a closed end runs on to its board. That becomes a chain of exact acoustic **two-port segments** (cylinders, cones, exponentials), with **lumped chambers** for closed volumes (measured on a grid, exact at the board faces).
 - The driver is a full electro-mechanical model (Thiele–Small, with optional semi-inductance and frequency-dependent damping) between its front and rear air nodes.
 - Mouths and ports radiate as baffled pistons into the chosen space, and SPL is the radiated power response, as in Hornresp.
 - Constants: c = 344 m/s, ρ = 1.205 kg/m³; vent leakage QL = 7.
-- **Checked against Hornresp exports:** a front-loaded horn matches to 0.000 dB; a vented box matches to about 0.05 dB RMS.
+- **Checked against Hornresp exports:** given the same numbers, a front-loaded horn matches to 0.000 dB and a vented box to about 0.05 dB RMS (`test/validate.js`).
+- **Drawn against Hornresp:** the same front-loaded horn drawn as boards and measured by the app is within 0.15 dB of Hornresp's result from 10 to 500 Hz. That holds with the air path drawn from the throat, drawn from inside the front chamber, or found automatically. A pipe with the driver near its closed end, drawn the same three ways, is within 0.25 dB of the same pipe entered by its numbers (`test/drawn_vs_hornresp.js`).
 
-**Limits.** It's a 1-D (plane-wave) model like Hornresp. It doesn't model the cabinet in 3-D, panel flex, port compression or driver non-linearity. Above Xmax the real driver compresses while the model keeps going, so treat red over-excursion as "not really reachable". Bends and very wide flares are approximations.
+**Limits.** It's a 1-D (plane-wave) model like Hornresp. It doesn't model the cabinet in 3-D, panel flex, port compression or driver non-linearity. Above Xmax the real driver compresses while the model keeps going, so treat red over-excursion as "not really reachable". Bends are approximations: at a bend the length and area depend on where you measure, in Hornresp too. Folding the horn above once moves its result away from the straight horn's, mostly above 100 Hz: by up to 0.8 dB with the path drawn down the middle, or 2.8 dB with the automatic path, which cuts the corners and comes out 2 % shorter. Very wide flares are approximations too.
 
 ---
 
@@ -360,7 +361,7 @@ node test/semi_test.js   # advanced driver model
 node test/geomtest.js    # geometry engine
 ```
 
-`test/validate.js` compares against Hornresp exports and needs them in `C:/Hornresp/Export`.
+`npm test` runs the Hornresp comparisons: `test/validate.js` (the solver) and `test/drawn_vs_hornresp.js` (drawings measured into Hornresp's numbers). The Hornresp results they compare against are in `test/fixtures`, so Hornresp doesn't need to be installed.
 
 `test/room_checks.js` runs accuracy checks inside the app (room reflections and modes, mic pickups and ears, the outer ear against KEMAR, the passive crossover with and without Zobel and trap, box directivity against the boundary-element solve, absorption, bounce convergence), on the GPU and the CPU. Open the app, then in the browser console: `await (await fetch('/test/room_checks.js')).text().then(eval); await roomChecks('all')`, or one phase: `'wall' 'box' 'modes' 'swap' 'mic' 'xo' 'pinna' 'dir' 'abs' 'conv'`. Use a scratch tab: it changes the mic and room while it runs.
 

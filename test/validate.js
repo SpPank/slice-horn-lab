@@ -1,5 +1,8 @@
-// Compare HornCore against Hornresp exports in C:\Hornresp\Export
+// Compare HornCore against Hornresp's own results for the same numbers: the 15BG100 front-loaded horn of
+// test/fixtures/15BG100_FLH_v1.txt and a v2 of it, exported from Hornresp into test/fixtures/flh_v*_export.txt.
+// drawn_vs_hornresp.js checks the step before this one: a drawing turned into those numbers.
 const fs = require('fs');
+const path = require('path');
 const H = require('../src/core.js').HornCore;
 
 function readExport(file) {
@@ -71,8 +74,8 @@ function flh(S1, S2, L, Vrc, Vtc, Lrc, Atc, rcTube) {
   return net;
 }
 
-const v1 = readExport('C:/Hornresp/Export/flh_v1.txt');
-const v2 = readExport('C:/Hornresp/Export/flh_v2.txt');
+const v1 = readExport(path.join(__dirname, 'fixtures', 'flh_v1_export.txt'));
+const v2 = readExport(path.join(__dirname, 'fixtures', 'flh_v2_export.txt'));
 compare('FLH v1 lumped chambers', flh(280, 2100, 340, 50, 2300, 30, 855, false), v1);
 compare('FLH v1 tube chambers  ', flh(280, 2100, 340, 50, 2300, 30, 855, true), v1);
 compare('FLH v2 lumped chambers', flh(465, 1100, 250, 57, 2000, 30, 855, false), v2);
