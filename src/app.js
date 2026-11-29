@@ -1205,6 +1205,11 @@
       const N = 8192, fs = 4096, df = fs / N, half = N / 2, fTop = 1200;
       const Pp = HC.prepare(A.net);
       const Hre = new Float64Array(N), Him = new Float64Array(N);
+      // the Decay tab: every cabinet together at the mic (each with its own DSP and amp, in the room with its panels)
+      const others = micOn() && proj.cabs.length > 1 ? proj.cabs.filter((d, i) => i !== proj.active && d && !d.hidden).map((d) => ({ d, c: cabSetup(d) })).filter((o) => o.c) : [];
+      const all = others.length > 0, ka = all ? kAmp() : 1, mainOn = !design.hidden;
+      const Sre = all ? new Float64Array(N) : null, Sim = all ? new Float64Array(N) : null;
+      const irOf = (Re, Im) => { for (let i = 1; i < half; i++) { Re[N - i] = Re[i]; Im[N - i] = -Im[i]; } const re = Float64Array.from(Re), im = Float64Array.from(Im); fft(re, im, true); return Array.from(re); };
       let k = 1;
       const step = () => {
         if (myGen !== gen) return;
@@ -1216,18 +1221,30 @@
           let p = HC.mul(curGeo ? micP(s, curGeo, f) : HC.scl(s.pff, copiesOf(design)), xoverH(f));
           const taper = f > 800 ? 0.5 * (1 + Math.cos(Math.PI * (f - 800) / (fTop - 800))) : 1;
           Hre[k] = p.r * taper; Him[k] = p.i * taper;
+          if (all) {
+            let sr = mainOn ? p.r * ka : 0, si = mainOn ? p.i * ka : 0;
+            for (const { d, c } of others) {
+              const s2 = HC.solveAt(c.P2, f), q = HC.scl(HC.mul(c.geo ? micP(s2, c.geo, f) : HC.scl(s2.pff, copiesOf(d)), HC.dspH(c.dsp, f)), c.k);
+              sr += q.r; si += q.i;
+            }
+            Sre[k] = sr * taper; Sim[k] = si * taper;
+          }
         }
         if (k < half && k * df <= fTop) { setTimeout(step, 0); return; }
-        for (let i = 1; i < half; i++) { Hre[N - i] = Hre[i]; Him[N - i] = -Him[i]; }
-        const re = Float64Array.from(Hre), im = Float64Array.from(Him);
-        fft(re, im, true);
-        const ir = Array.from(re);
+        const ir = irOf(Hre, Him);
         const stp = []; let acc = 0; for (const v of ir) { acc += v; stp.push(acc); }
-        T = { fs, N, ir, step: stp };
-        T.csd = computeCSD(ir, fs, decayMs());
+        T = { fs, N, ir, step: stp, all: all ? others.length + (mainOn ? 1 : 0) : 0 };
+        T.decayIr = all ? irOf(Sre, Sim) : ir;
+        T.csd = computeCSD(T.decayIr, fs, decayMs());
         drawChart(); refreshLegend();
       };
-      if (curGeo && room) { if (gpuStarting()) return; const fl = []; for (let kk = 1; kk < half && kk * df <= fTop; kk++) fl.push(kk * df); if (gpuRoom(curGeo, fl, () => { if (myGen === gen) step(); }, [null]) === 'pending') return; }
+      if (room && (curGeo || others.some((o) => o.c.geo))) {
+        if (gpuStarting()) return;
+        const fl = []; for (let kk = 1; kk < half && kk * df <= fTop; kk++) fl.push(kk * df);
+        let wait = 0; const again = () => { if (myGen === gen && --wait === 0) step(); };
+        for (const g of [curGeo, ...others.map((o) => o.c.geo)]) if (g && gpuRoom(g, fl, again, [null]) === 'pending') wait++;
+        if (wait) return;
+      }
       step();
     }, 120);
   }
@@ -3200,7 +3217,7 @@
     if (cfg && (cfg.all || cfg.series)) (cfg.all || cfg.series).slice().reverse().forEach((s) => parts.push(lgItem(lgKey(s), s.color, esc(s.label))));
     const s2 = cfg && (cfg.series2All || cfg.series2); if (s2 && s2.legend) parts.push(lgItem('dsp:' + s2.legend, s2.color, s2.legend));
     if (cfg && (cfg.bandsAll || cfg.bands)) parts.push(lgItem('bands', C.bad, tab === 'vel' ? 'Over the chuff limit' : 'Over Xmax'));
-    if (tab === 'decay') parts.push(`<span>Long bright streaks = ringing (pipe or chamber resonance).</span><label class="row decayrng" title="How much time the plot covers, from the first sound: 60 slices spread over it. Longer shows the room's and the pipes' slow decay; shorter shows the first moments in detail.">Range <input type="range" id="decayMs" min="20" max="1000" step="10" value="${decayMs()}"><input class="num" id="decayMs_t" type="text" inputmode="decimal" value="${decayMs()}" style="width:4em"><span class="u">ms</span></label>`);
+    if (tab === 'decay') parts.push(`<span>${T && T.all > 1 ? `All ${T.all} cabinets together at the mic, in the room with its panels. ` : ''}Long bright streaks = ringing (pipe or chamber resonance).</span><label class="row decayrng" title="How much time the plot covers, from the first sound: 60 slices spread over it. Longer shows the room's and the pipes' slow decay; shorter shows the first moments in detail.">Range <input type="range" id="decayMs" min="20" max="1000" step="10" value="${decayMs()}"><input class="num" id="decayMs_t" type="text" inputmode="decimal" value="${decayMs()}" style="width:4em"><span class="u">ms</span></label>`);
     if (tab === 'step') parts.push(`<span>${dspActive() ? 'Through the DSP filters' : 'Unfiltered (DSP off)'} · time from amplifier.</span>`);
     const pc = $('pwrCol'), showP = !!(R && R.Re), pwrTab = ['spl', 'exc', 'vel'].includes(tab);   // always on the left; it changes SPL, excursion and air velocity
     pc.hidden = !showP;
@@ -3290,7 +3307,7 @@
       let raf = 0; const r = $('decayMs'), t = $('decayMs_t');
       const apply = (v, save) => {
         UI.decayMs = Math.max(20, Math.min(1000, Math.round(+v) || 120)); r.value = UI.decayMs; t.value = UI.decayMs; if (save) saveUI();
-        if (raf) return; raf = requestAnimationFrame(() => { raf = 0; if (T && T.ir) { T.csd = computeCSD(T.ir, T.fs, decayMs()); drawChart(); } });
+        if (raf) return; raf = requestAnimationFrame(() => { raf = 0; if (T && T.ir) { T.csd = computeCSD(T.decayIr || T.ir, T.fs, decayMs()); drawChart(); } });
       };
       r.oninput = () => apply(r.value, false); r.onchange = () => apply(r.value, true); t.onchange = () => apply(parseFloat(t.value), true);
     }
@@ -5426,8 +5443,9 @@
   /** the bounce counts the response is averaged over (proj.mic.orders; all of them when unset): the room is summed with
    *  every path of up to that many reflections, once per count, and those responses are averaged (the energy mean, each
    *  counting the same). Where the sum is cut off moves with the count, so the average smooths that out. */
-  const ORD_PRIMES = [2, 3, 5, 7, 11, 13, 17, 19];
-  const micOrders = () => { const o = proj.mic && proj.mic.orders; return Array.isArray(o) && o.length ? ORD_PRIMES.filter((q) => o.includes(q)) : ORD_PRIMES.slice(); };
+  /** Bounces (Mic bar slider, 0 to 10; 0: the direct sound only): an older project's 1-16 setting carries over, up to 10 */
+  const micBounces = () => { const mc = proj.mic || {}, b = mc.bounces != null ? +mc.bounces : mc.order != null ? +mc.order : 10; return Math.max(0, Math.min(10, Math.round(isFinite(b) ? b : 10))); };
+  const micOrders = () => [micBounces()];   // the bounce counts summed (the code can average several; the Mic bar sets one)
   const maxOrder = () => { const o = micOrders(); return o[o.length - 1]; };
   let micPtsMemo = null;
   /** the mic samples to average: each point (the volume's, evenly spread end to end: on the GPU 9 across the room x 9
@@ -6252,7 +6270,7 @@ var<workgroup> red: array<vec4<f32>, 512>;
       ${room && room.wall ? (() => { const into = -(room.side || 1), dv = Math.max(0, into * (mc.x - room.xw)), hi = Math.max(6096, Math.ceil((room.L || 0) + 1524), Math.ceil(dv)); return `<div class="roomsl" title="Out from the back wall toward the listening side (the same as dragging the mic left or right in the drawing).">${sliderRow('micD', 'Mic from back wall', dv, 0, hi, snapMode().step)}</div>`; })() : ''}
       ${room && room.floor ? (() => { const hv = Math.max(0, mc.y - room.yf), hi = room.ceil ? Math.floor(room.H) : Math.max(3048, Math.ceil(hv)); return `<div class="roomsl" title="Above the floor: seated ears are about 3.5–4 ft, standing about 5–5.5 ft (the same as dragging the mic up or down).">${sliderRow('micH', 'Mic height', Math.min(hv, hi), 0, hi, snapMode().step)}</div>`; })() : ''}
 `}
-      <span class="surf bnc" title="The most reflections any one path to the mic takes (each off a wall, the floor, the ceiling or a panel). Tick several to average them: the room is summed once per count and the responses are averaged (the energy mean, each counting the same), which smooths out where each sum is cut off. The GPU traces once, to the highest count, and sums every count in the same pass. The Step and Decay tabs use the highest count ticked."><span>Bounces</span>${(() => { const sel = micOrders(); return ORD_PRIMES.map((o) => `<label class="row" title="Every path with up to ${o} reflections"><input type="checkbox" class="micOrd" data-o="${o}" ${sel.includes(o) ? 'checked' : ''}> ${o}</label>`).join(''); })()}</span>
+      <div class="roomsl" title="The most reflections any one path to the mic takes (each off a wall, the floor, the ceiling or a panel); 0 is the direct sound only. More is more complete and slower; with the room open at the far end the level settles by about 8."><div class="sl volmult"><label for="micBnc">Bounces</label><div class="rw"><input type="range" id="micBnc" min="0" max="10" step="1" value="${micBounces()}"></div><span class="note" id="micBncV">${micBounces()}</span></div></div>
       <span class="surf"><label class="row" title="${GPU.ok ? 'Sum the room on the graphics card (WebGPU): every path at every frequency at once' : 'No WebGPU in this browser' + (GPU.err ? ' (' + esc(GPU.err) + ')' : '') + ': the room is summed on the CPU'}"><input type="checkbox" id="micGpu" ${UI.gpu !== false ? 'checked' : ''} ${GPU.ok ? '' : 'disabled'}> GPU</label><span class="note">${GPU.ok ? (UI.gpu !== false ? `on the GPU${GPU.last ? ': ' + GPU.last : ''}` : 'on the CPU') : GPU.ok === false ? 'CPU (no WebGPU here)' : ''}</span></span>
       <span class="surf"><label class="row" title="How much the room's surfaces scatter sound instead of mirroring it (furniture, trim, uneven walls): each bounce sends that share off in all directions, more at higher frequencies, and it comes back as a smooth background that fills the deepest dips. Bare walls 0.1, furnished 0.3, cluttered 0.5 at the top.">Scattering <select id="micScat">${Object.entries(SCATTER).map(([k2, S]) => `<option value="${k2}" ${((mc.scat || 'furnished') === k2) ? 'selected' : ''}>${S.name}</option>`).join('')}</select></label></span>
       <span class="surf"><label class="row" title="The room's two side walls, across the cabinets (into the screen); the menu sets what they're made of"><input type="checkbox" id="micSides" ${mc.sides ? 'checked' : ''}> Side walls</label><select class="matsel" data-mat="sides" title="What this surface is made of: sets how much it absorbs at each frequency">${Object.entries(MATERIALS).map(([k, M]) => `<option value="${k}" ${((mc.mat || {}).sides || 'sheetrock') === k ? 'selected' : ''} title="${M.tip}">${M.name}</option>`).join('')}</select></span>
@@ -6266,13 +6284,12 @@ var<workgroup> red: array<vec4<f32>, 512>;
     if ($('micFloor')) $('micFloor').onchange = (e) => { proj.mic.floor = e.target.checked; simulate(); saveProject(); draw(); };
     if ($('micWall')) $('micWall').onchange = (e) => { proj.mic.wall = e.target.checked; simulate(); saveProject(); draw(); };
     document.querySelectorAll('#legend2 select.matsel').forEach((el) => { el.onchange = () => { proj.mic.mat = Object.assign({ floor: 'hardwood', ceil: 'sheetrock', wall: 'sheetrock', sides: 'sheetrock' }, proj.mic.mat || {}, { [el.dataset.mat]: el.value }); simulate(); saveProject(); draw(); }; });
-    document.querySelectorAll('#legend2 input.micOrd').forEach((el) => {   // the bounce counts averaged (at least one)
-      el.onchange = () => {
-        const on = [...document.querySelectorAll('#legend2 input.micOrd')].filter((c) => c.checked).map((c) => +c.dataset.o);
-        if (!on.length) { el.checked = true; return; }
-        proj.mic.orders = on; simulate(); saveProject(); draw();
-      };
-    });
+    if ($('micBnc')) {   // the bounces: show the number while dragging, work it out on release
+      const r = $('micBnc');
+      r.onpointerdown = () => { roomHold = true; };
+      r.oninput = () => { $('micBncV').textContent = r.value; };
+      r.onchange = () => { roomHold = false; proj.mic.bounces = +r.value; simulate(); saveProject(); draw(); };
+    }
     if ($('micGpu')) $('micGpu').onchange = (e) => { UI.gpu = e.target.checked; saveUI(); simulate(); refreshLegend(); };
     if ($('micScat')) $('micScat').onchange = (e) => { proj.mic.scat = e.target.value; simulate(); saveProject(); draw(); };
     if ($('micSides')) $('micSides').onchange = (e) => { proj.mic.sides = e.target.checked; simulate(); saveProject(); draw(); };
@@ -6330,6 +6347,18 @@ var<workgroup> red: array<vec4<f32>, 512>;
   }
   /** another cabinet's pressure response (with its own DSP and drive), on the same frequencies as R. Cached. */
   const cabResp = new Map(), lastResp = new WeakMap();
+  /** another cabinet, ready to solve at the mic: its network, DSP, amp scale and radiator positions (null: nothing to hear) */
+  function cabSetup(d) {
+    const keep = design;
+    try {
+      designLive = keep; design = d;   // driver lookups (custom drivers) read the design on screen
+      const A2 = HG.analyse(d, libFn); if (!A2.net || !A2.net.drivers.length) return null;
+      const P2 = HC.prepare(A2.net), dsp = dspOf(d), d0 = A2.net.drivers[0];
+      const Re2 = HC.compositeDriver(d0.d, d0.n || 1, d0.wiring).Re, Z2 = pwrRef === 're' ? Re2 : (nominalZ(d, d0) || Re2);
+      const P = d.power > 0 ? d.power : 1, k = Math.sqrt(P * Z2) / (A2.net.eg || 2.83);   // its own amp: P watts into Z2
+      return { P2, dsp, k, P, geo: micOn() ? radGeo(d, A2, P2) : null };
+    } catch (e) { console.warn('cabinet', d.name, e); return null; } finally { design = keep; designLive = null; }
+  }
   function respOf(d) {
     const key = JSON.stringify(d) + pwrRef + (micOn() ? JSON.stringify([proj.mic, room, micZAbs(), (micPts() || []).length]) : '')   /* every mic and room setting: a change to any of them re-solves the other cabinets */; if (cabResp.has(key)) return cabResp.get(key);
     const keep = design; let out = null;
@@ -6541,7 +6570,7 @@ var<workgroup> red: array<vec4<f32>, 512>;
   gpuInit();
   regenAutoPaths();   // a design saved or shipped without its paths (the default project) gets them before the first solve
   analyse(); resize(); renderCabTabs();
-  window.SHL = { stack: () => stackSeries(), quantizeBuild, quantizeIn, get design() { return design; }, get A() { return A; }, get R() { return R; }, get proj() { return proj; }, get room() { return room; }, roomUpdate, switchCab, addCab, cabGeo, micZAbs, subCab, bounceHits, chain, micPts, volOn, respOf, changed,
+  window.SHL = { stack: () => stackSeries(), get T() { return T; }, quantizeBuild, quantizeIn, get design() { return design; }, get A() { return A; }, get R() { return R; }, get proj() { return proj; }, get room() { return room; }, roomUpdate, switchCab, addCab, cabGeo, micZAbs, subCab, bounceHits, chain, micPts, volOn, respOf, changed,
     /** test: one frequency at some of the volume's points, from the GPU's cache and from the CPU */
     micTest: (f, idxs) => { const Pp = HC.prepare(A.net), s = HC.solveAt(Pp, f), pts = micPts(); return idxs.map((i) => { const pt = pts[i], g = micP(s, curGeo, f, pt), keep = UI.gpu; UI.gpu = false; const c = micP(s, curGeo, f, pt); UI.gpu = keep; return { i, gpu: g, cpu: c }; }); }, w2s, s2w, hit: (x, y) => hit(...s2w(x, y)), moveDriverTo, driverHits, get drag() { return drag; },
     makePreset,   // the built-in designs, for other local tools (the 3D Modeler lists and opens them)
