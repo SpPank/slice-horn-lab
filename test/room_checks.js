@@ -1,7 +1,7 @@
 // Accuracy checks for the room model, the mic pickups, the passive crossover and the room's absorption, run inside the
 // app (they need its room solver, on the GPU and the CPU). Load the app (node serve.js, http://localhost:8765/), then in
 // the page:   await (await fetch('/test/room_checks.js')).text().then(eval);  await roomChecks('all')
-// or one phase at a time: 'wall' 'box' 'modes' 'swap' 'mic' 'xo' 'abs' 'conv'. Each returns { pass, ... } numbers.
+// or one phase at a time: 'wall' 'box' 'modes' 'swap' 'mic' 'xo' 'dir' 'abs' 'conv'. Each returns { pass, ... } numbers.
 // The checks change the project's mic and room while they run and put them back afterwards (use a scratch tab).
 window.roomChecks = async function (phase) {
   const S = window.SHL, T = S._t, HC = T.HC, proj = S.proj, mic0 = JSON.parse(JSON.stringify(proj.mic));
@@ -170,9 +170,37 @@ window.roomChecks = async function (phase) {
         const v = T.pxoFitLadder(kind, 'LR', 4, fc, FIT, (i) => Z(FIT[i]), R0);
         res[name] = { parts: v.map((x, k) => val(x, k, kind)).join(', '), ...dev(kind, 'LR', 4, v, Z) };
       }
+      // the same two loads with a Zobel across the woofer and a trap across the compression driver (both fitted by the app):
+      // how flat the load gets (worst |Z| against Re from fc/2 up, or within 1.5 octaves of the resonance) and the fit after
+      const zf = (Z, a, b, Re) => { let m = 0; for (const f of logF(a, b, 61)) m = Math.max(m, Math.abs(20 * Math.log10(HC.abs(Z(f)) / Re))); return +m.toFixed(2); };
+      const zob = T.pxoZobel(FIT, FIT.map(Zw), fc), Zw2 = (f) => T.pxoComp(zob, Zw(f), 2 * Math.PI * f);
+      const trap = T.pxoTrap(FIT, FIT.map(Zcd), fc), Zcd2 = (f) => T.pxoComp(trap, Zcd(f), 2 * Math.PI * f);
+      for (const [name, kind, Z, R0, q, flat] of [['LR4 lp into 6 ohm + 0.5 mH, with Zobel', 'lp', Zw2, 6, zob, [Zw, Zw2, fc / 2, 8 * fc, 6]], ['LR4 hp into the compression driver, with trap', 'hp', Zcd2, 6, trap, [Zcd, Zcd2, 800 / 2.83, 800 * 2.83, 6]]]) {
+        const v = T.pxoFitLadder(kind, 'LR', 4, fc, FIT, (i) => Z(FIT[i]), R0);
+        res[name] = { comp: Object.fromEntries(Object.entries(q).map(([k, x]) => [k, +(k === 'C' ? x * 1e6 : k === 'L' ? x * 1000 : x).toFixed(3)])), loadDevDb: { before: zf(flat[0], flat[2], flat[3], flat[4]), after: zf(flat[1], flat[2], flat[3], flat[4]) }, parts: v.map((x, k) => val(x, k, kind)).join(', '), ...dev(kind, 'LR', 4, v, Z) };
+      }
       out.xo = res;
     }
     // ---- 9. absorption: does a surface given alpha absorb alpha (random incidence, Paris), with the app's 48 angle bins?
+    // ---- box diffraction: a cone in a 330 x 330 x 270 mm box (the app's piston x sphere-box pattern) against a
+    //      boundary-element solve of that box (Boundary Lab, test/bem_sealed_directivity.json), and the GPU against the CPU
+    if (phase === 'dir' || phase === 'all') {
+      const d = await (await fetch('/test/bem_sealed_directivity.json')).json(), c = d.c, a = d.a_m, R = 1.05 * Math.cbrt(3 * 0.33 * 0.33 * 0.27 / (4 * Math.PI));
+      const er = { sphere: [], old: [] };
+      d.freqs.forEach((f, j) => { if (f > 1600) return; d.angles.forEach((ang, i) => { if (!ang) return;
+        const bem = d.extra.spl_dB_10m_from_box_centre[i][j] - d.extra.spl_dB_10m_from_box_centre[0][j], k = 2 * Math.PI * f / c, ct = Math.cos(ang * Math.PI / 180);
+        er.sphere.push(20 * Math.log10(T.dirOf(k * a, ct, k * R)) - bem); er.old.push(20 * Math.log10(T.dirOf(k * a, ct, 0)) - bem); }); });
+      const st = (v) => ({ rms: +Math.sqrt(v.reduce((s, x) => s + x * x, 0) / v.length).toFixed(2), worst: +Math.max(...v.map(Math.abs)).toFixed(2) });
+      T.TEST.scat0 = true; const rm = setRoom({ floor: true, wall: true, mat: { floor: 'hardwood', wall: 'sheetrock' } }), P = inRoom(rm), F = logF(30, 3000, 30), src = P(800, 400, 0);
+      const g = [{ x: src.x, y: src.y, nx: -(rm.side || 1), ny: 0, S: Math.PI * a * a, br: R }]; g.copies = [0]; g.zc = src.z; g.free = 1;
+      const rows = [];
+      for (const [name, mp] of [['in front', P(3000, 1200, 300)], ['to the side', P(800, 1000, 2000)], ['behind', P(200, 900, -400)]]) {
+        const gg = Object.assign(g.map((q) => ({ ...q })), { copies: [0], zc: src.z, free: 1 }), pt = ptAt(mp, 2);
+        const cpu = F.map((f) => cpuP(gg, f, pt, 2)); await gpuJob(gg, F, [pt]); const gpu = F.map((f) => gpuP(gg, f, pt));
+        rows.push({ mic: name, gpuVsCpu: cmp(gpu, cpu) });
+      }
+      out.dir = { vsBEM_30to180deg_50to1600Hz: { sphereBox: st(er.sphere), oldRule: st(er.old), R: +R.toFixed(3) }, gpuVsCpu: rows };
+    }
     if (phase === 'abs' || phase === 'all') {
       const rows = [];
       for (const a of [0.01, 0.05, 0.1, 0.2, 0.4, 0.6, 0.8, 0.9]) {

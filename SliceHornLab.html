@@ -5531,7 +5531,7 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
   // impedance (from the solve) matches the chosen filter; the HF level is an L-pad in front of the HF driver. Each way is
   // solved on its own (the other one's coil shorted) and the two are added through their networks (the model is linear).
   // Ported from the 3-D Modeler's crossover.
-  const PXO_DEF = () => ({ on: false, f: 1600, type: 'LR', order: 4, hfDb: 0, hfInv: false });
+  const PXO_DEF = () => ({ on: false, f: 1600, type: 'LR', order: 4, hfDb: 0, hfInv: false, zobel: false, trap: false });
   /** the two ways of a list of net drivers: indices of the low (woofer) way and the high way, and their names; null unless
    *  there are exactly two different drivers (the high one: a compression driver, else the one with the higher Fs) */
   function pxoWays(raws, des) {
@@ -5571,6 +5571,28 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
     }
     let bi = 0; val.forEach((v, i) => { if (v < val[bi]) bi = i; }); return { x: pts[bi], v: val[bi] };
   }
+  /** a Zobel across the woofer: series R + C that cancels its coil's rising impedance, fitted to the way's impedance Z[i]
+   *  at FIT[i] (from Rz = Re, Cz = Le / Re^2) so the pair looks like a plain resistor of Re from fc/2 up */
+  function pxoZobel(FIT, Z, fc) {
+    const Re = Math.min(...FIT.map((f, i) => (f >= fc / 8 ? HC.abs(Z[i]) : Infinity))), iT = FIT.length - 1, Le = Math.max(1e-6, Z[iT].i / (2 * Math.PI * FIT[iT]));
+    const l0 = [Math.log(Re), Math.log(Le / (Re * Re))];
+    const cost = (lx) => { const R = Math.exp(lx[0]), C = Math.exp(lx[1]); let e = 0; FIT.forEach((f, i) => { if (f < fc / 2) return; const d = HC.sub(HC.scl(pxoComp({ R, C }, Z[i], 2 * Math.PI * f), 1 / Re), HC.cx(1)); e += d.r * d.r + d.i * d.i; }); lx.forEach((v, j) => { const o = Math.abs(v - l0[j]) - 3; if (o > 0) e += 10 * o * o; }); return e; };
+    let b = pxoNelder(cost, l0, 300); b = pxoNelder(cost, b.x, 300);
+    return { R: Math.exp(b.x[0]), C: Math.exp(b.x[1]) };
+  }
+  /** a resonance trap across the HF driver: series R + L + C tuned to its impedance peak (a compression driver's resonance,
+   *  below about 2 fc), fitted so the peak flattens to the driver's Re over 1.5 octaves either side; null with no peak */
+  function pxoTrap(FIT, Z, fc) {
+    const m = FIT.map((f, i) => HC.abs(Z[i])), Re = Math.min(...m); let ip = -1;
+    FIT.forEach((f, i) => { if (f <= 2 * fc && (ip < 0 || m[i] > m[ip])) ip = i; });
+    if (ip < 0 || m[ip] < 1.5 * Re) return null;
+    const w0 = 2 * Math.PI * FIT[ip], l0 = [Math.log(Re), Math.log(Re / w0), Math.log(1 / (Re * w0))];   // R = Re, Q 1
+    const cost = (lx) => { const [R, L, C] = lx.map(Math.exp); let e = 0; FIT.forEach((f, i) => { if (f < FIT[ip] / 2.83 || f > FIT[ip] * 2.83) return; const v = Math.log(HC.abs(pxoComp({ R, L, C }, Z[i], 2 * Math.PI * f)) / Re); e += v * v; }); lx.forEach((v, j) => { const o = Math.abs(v - l0[j]) - 3; if (o > 0) e += 10 * o * o; }); return e; };
+    let b = pxoNelder(cost, l0, 400); b = pxoNelder(cost, b.x, 400);
+    const [R, L, C] = b.x.map(Math.exp); return { R, L, C, f0: FIT[ip] };
+  }
+  /** a driver's impedance Z with a Zobel or trap q ({ R, C } or { R, L, C }) across it, at w */
+  function pxoComp(q, Z, w) { if (!q) return Z; const Zq = HC.cx(q.R, (q.L ? w * q.L : 0) - 1 / (w * q.C)); return pxoPar(Z, Zq); }
   const PXO_CACHE = new WeakMap();
   /** the fitted networks for cabinet d's crossover on its prepared net P (cached per net): null when it's off or the
    *  cabinet hasn't two different drivers */
@@ -5591,10 +5613,12 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
     const sig = JSON.stringify(x), hit = PXO_CACHE.get(P); if (hit && hit.sig === sig) return hit.net;
     const fc = Math.max(50, +x.f || 1600), n = Math.max(1, Math.min(8, Math.round(+x.order || 4))), w0 = 2 * Math.PI * fc, eg = P.net.eg != null ? P.net.eg : 2.83;
     const FIT = Array.from({ length: 48 }, (_, k) => fc * Math.pow(2, -3 + 6 * k / 47));
-    const Zl = FIT.map((f) => pxoZ(pxoSolveWay(P, f, W.lf), W.lf, eg)), Zh = FIT.map((f) => pxoZ(pxoSolveWay(P, f, W.hf), W.hf, eg));
+    const Zl0 = FIT.map((f) => pxoZ(pxoSolveWay(P, f, W.lf), W.lf, eg)), Zh0 = FIT.map((f) => pxoZ(pxoSolveWay(P, f, W.hf), W.hf, eg));
+    const zob = x.zobel ? pxoZobel(FIT, Zl0, fc) : null, trap = x.trap ? pxoTrap(FIT, Zh0, fc) : null;   // what the networks see: each driver with its Zobel / trap across it
+    const Zl = FIT.map((f, i) => pxoComp(zob, Zl0[i], 2 * Math.PI * f)), Zh = FIT.map((f, i) => pxoComp(trap, Zh0[i], 2 * Math.PI * f));
     const med = (Z, a, b) => { const v = FIT.map((f, i) => (f >= a && f <= b ? HC.abs(Z[i]) : null)).filter((q) => q != null).sort((p, q) => p - q); return v.length ? v[v.length >> 1] : 8; };
     const att = Math.max(0, -(+x.hfDb || 0)), Rh = med(Zh, fc * 1.5, fc * 6), gg = Math.pow(10, -att / 20), Rs = att > 0.01 ? Rh * (1 - gg) : 0, Rp = att > 0.01 ? Rh * gg / (1 - gg) : Infinity;
-    const net = { W, Rs, Rp, eg, inv: !!x.hfInv, hfLimited: (+x.hfDb || 0) > 0.01 };
+    const net = { W, Rs, Rp, eg, inv: !!x.hfInv, hfLimited: (+x.hfDb || 0) > 0.01, zob, trap, trapNone: !!x.trap && !trap };
     net.lf = pxoFitLadder('lp', x.type, n, fc, FIT, (i) => Zl[i], med(Zl, fc / 4, fc));
     net.hf = pxoFitLadder('hp', x.type, n, fc, FIT, (i) => pxoHfLoad(net, Zh[i]), Rh);
     PXO_CACHE.set(P, { sig, net });
@@ -5607,7 +5631,7 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
   function solveCab(P, f, d) {
     const N = pxoNet(P, d); if (!N) return HC.solveAt(P, f);
     const w = 2 * Math.PI * f, a = pxoSolveWay(P, f, N.W.lf), b = pxoSolveWay(P, f, N.W.hf);
-    const Zl = pxoZ(a, N.W.lf, N.eg), Zh = pxoZ(b, N.W.hf, N.eg), la = pxoLadder('lp', N.lf, w, Zl), lb = pxoLadder('hp', N.hf, w, pxoHfLoad(N, Zh));
+    const Zl = pxoComp(N.zob, pxoZ(a, N.W.lf, N.eg), w), Zh = pxoComp(N.trap, pxoZ(b, N.W.hf, N.eg), w), la = pxoLadder('lp', N.lf, w, Zl), lb = pxoLadder('hp', N.hf, w, pxoHfLoad(N, Zh));
     const Ha = la.H, Hb = HC.scl(HC.mul(lb.H, pxoLpad(N, Zh)), N.inv ? -1 : 1), mix = (p, q) => HC.add(HC.mul(p, Ha), HC.mul(q, Hb));
     const Zin = pxoPar(la.Z, lb.Z);
     return {
@@ -5655,8 +5679,10 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
       <span class="dspf"><input type="text" data-x="f" value="${x.f}">Hz</span>
       <span class="dspf" title="The HF driver's level: an L-pad (0 dB or less; a passive network can't add level)">HF<input type="text" data-x="hfDb" value="${+(+x.hfDb).toFixed(2)}">dB</span>
       <label class="row" title="Swap the HF driver's wires"><input type="checkbox" data-x="hfInv" ${x.hfInv ? 'checked' : ''}>HF inverted</label>
+      <label class="row" title="A Zobel (series resistor and capacitor) across the woofer, cancelling its voice coil's rising impedance so its low-pass sees a near-plain resistor"><input type="checkbox" data-x="zobel" ${x.zobel ? 'checked' : ''}>Zobel</label>
+      <label class="row" title="A resonance trap (series resistor, coil and capacitor) across the HF driver, flattening its impedance peak at resonance (a compression driver's, below about twice the crossover) so its high-pass sees a near-plain resistor"><input type="checkbox" data-x="trap" ${x.trap ? 'checked' : ''}>Resonance trap</label>
       <button data-x="best" title="Search the crossover frequency, HF level and polarity for the flattest sum on axis (keeps the type and slope)">Find best</button>
-      <div class="note pxoparts">${P ? `<b>${esc(W.lfName)}</b> ${P.lf.map(pv).join(' → ')} &nbsp;·&nbsp; <b>${esc(W.hfName)}</b> ${P.hf.map(pv).join(' → ')}${N.Rs ? ` → L-pad ${N.Rs.toFixed(2)} Ω series, ${N.Rp.toFixed(2)} Ω shunt` : ''}${N.inv ? ' · HF wired inverted' : ''}` : `${esc(W.lfName)} + ${esc(W.hfName)} in this cabinet: ${x.on ? 'fitting…' : 'off, both get the whole signal.'}`}</div></div>`;
+      <div class="note pxoparts">${P ? `<b>${esc(W.lfName)}</b> ${P.lf.map(pv).join(' → ')} &nbsp;·&nbsp; <b>${esc(W.hfName)}</b> ${P.hf.map(pv).join(' → ')}${N.Rs ? ` → L-pad ${N.Rs.toFixed(2)} Ω series, ${N.Rp.toFixed(2)} Ω shunt` : ''}${N.inv ? ' · HF wired inverted' : ''}${N.zob ? ` · Zobel across ${esc(W.lfName)}: ${N.zob.R.toFixed(2)} Ω + ${(N.zob.C * 1e6).toFixed(2)} µF` : ''}${N.trap ? ` · trap across ${esc(W.hfName)} (${N.trap.f0.toFixed(0)} Hz): ${N.trap.R.toFixed(2)} Ω + ${(N.trap.L * 1000).toFixed(2)} mH + ${(N.trap.C * 1e6).toFixed(1)} µF` : ''}${N.trapNone ? ` · no impedance peak below ${(2 * x.f).toFixed(0)} Hz for a trap` : ''}` : `${esc(W.lfName)} + ${esc(W.hfName)} in this cabinet: ${x.on ? 'fitting…' : 'off, both get the whole signal.'}`}</div></div>`;
   }
   /** Find best: the flattest on-axis sum (1/6-octave smoothed, 2.5 octaves around the crossover), searching the crossover
    *  frequency (1/6 then 1/24 octave), the HF level (0 to -24 dB) and polarity, keeping the type and slope */
@@ -5686,7 +5712,7 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
       el.onchange = () => {
         commit(); const x = design.pxo || (design.pxo = PXO_DEF());
         if (k === 'on') x.on = el.checked;
-        else if (k === 'hfInv') { x.hfInv = el.checked; x.on = true; }
+        else if (k === 'hfInv' || k === 'zobel' || k === 'trap') { x[k] = el.checked; x.on = true; }
         else if (k === 'type') { x.type = el.value; if (x.type === 'LR' && x.order % 2) x.order += 1; x.on = true; }
         else if (k === 'order') { x.order = +el.value; x.on = true; }
         else { const v = parseFloat(el.value); if (!isFinite(v)) { refreshLegend(); return; } if (k === 'f') x.f = Math.round(clamp(v, 100, 15000)); else x.hfDb = +clamp(v, -30, 0).toFixed(2); x.on = true; }
@@ -8090,6 +8116,9 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
   // by 1/r and delayed by r/c. Time zero is sound leaving the anchor (by default the sub's front port), so a mic 1 m out
   // from it reads like the usual 1 m response. Directivity and the floor are not modelled beyond the radiation space.
   const micOn = () => !!(proj.mic && proj.mic.on !== false && isFinite(proj.mic.x));
+  /** the radius (m) of the sphere that stands in for a cabinet when working out how sound bends round it: the sphere of
+   *  the box's outside volume, 5% bigger (fitted to a boundary-element solve of a 330 x 330 x 270 mm box, see README) */
+  const boxR = (d) => { const b = boxOf(d); if (!b) return 0; const V = (b.x1 - b.x0) * (b.y1 - b.y0) * ((d.W || 500) + 2 * (d.t || 18)) / 1e9; return 1.05 * Math.cbrt(3 * V / (4 * Math.PI)); };
   /** where each radiator of a cabinet sits: {x, y, nx, ny} (mm, outward normal), in the solver's radiator order */
   function radGeo(d, A2, Pp, raw) {   // raw: without the cabinet's rotation (where the mic's default spot is measured from)
     const out = Pp.radiators.map((r) => {
@@ -8118,6 +8147,7 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
       if (Rs.some(Boolean)) out.forEach((g) => { if (!g) return; g.cp = Rs.map((R) => (R ? rotPt(R, g.x, g.y) : { x: g.x, y: g.y, z: 0 })); g.cn = Rs.map((R) => (R ? rotPt({ ...R, px: 0, py: 0 }, g.nx, g.ny) : { x: g.nx, y: g.ny, z: 0 }));
         if (g.va) g.cva = Rs.map((R) => (R ? rotPt({ ...R, px: 0, py: 0 }, g.va.x, g.va.y, g.va.z) : g.va)); });   // and a horn's narrow axis
     }
+    const bR = boxR(d); out.forEach((g) => { if (g && !g.hz) g.br = bR; });   // the box a cone or port sits in, for how sound gets round it
     out.free = 1 / (2 * (d.space || 1));
     out.copies = copyOffsets(d);   // sideways offsets of the copies (mm)
     out.zc = cabZ(d);              // the cabinet's own sideways spot in the room   // its pressure in free space (4pi): the floor and wall come back as image sources
@@ -8589,11 +8619,22 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
     return (1 - a) * ((1 - b) * at(i, j) + b * at(i, j + 1)) + a * ((1 - b) * at(i + 1, j) + b * at(i + 1, j + 1));
   }
   function headDif(f) { const x = Math.min(HEAD_NM - 1.001, 2 * Math.PI * f * HEAD_A / HC.AIR.c / HEAD_DMU), i = Math.floor(x), a = x - i; return (1 - a) * HEAD.dif[i] + a * HEAD.dif[i + 1]; }
-  /** how a radiator of radius a (m) sends sound off at angle theta (cos ct) to where it faces, at ka: a piston in front;
-   *  behind the box, the level at 90 degrees fading toward the back as the wavelength gets small next to the radiator */
-  function dirOf(ka, ct) {
-    if (!(ka > 0.05) || ct == null) return 1;
-    const sn = Math.sqrt(Math.max(0, 1 - ct * ct)), x = Math.min(40, ka * (ct >= 0 ? sn : 1)), d = PIST[Math.round(x * 100)];
+  /** the sphere table at mu = k R (any sphere radius R), level toward cos theta from the point on it */
+  function sphMu(mu, cs) {
+    const x = Math.min(HEAD_NM - 1.001, mu / HEAD_DMU), y = (Math.max(-1, Math.min(1, cs)) + 1) / 2 * (HEAD_NC - 1);
+    const i = Math.floor(x), j = Math.min(HEAD_NC - 2, Math.floor(y)), a = x - i, b = y - j, M = HEAD.mag, at = (p, q) => M[p * HEAD_NC + q];
+    return (1 - a) * ((1 - b) * at(i, j) + b * at(i, j + 1)) + a * ((1 - b) * at(i + 1, j) + b * at(i + 1, j + 1));
+  }
+  /** how a radiator of radius a (m) sends sound off at angle theta (cos ct) to where it faces, at ka: a piston in front
+   *  (its pattern frozen past 90 degrees), times how the cabinet bends sound round it: a point on a rigid sphere of
+   *  radius R (kR), against its own on-axis level. kR 0 (no box known): the old rule, the 90-degree level fading
+   *  toward the back as the wavelength gets small next to the radiator. */
+  function dirOf(ka, ct, kR) {
+    if (ct == null) return 1;
+    const sn = Math.sqrt(Math.max(0, 1 - ct * ct));
+    if (kR > 0) { const d = ka > 0.05 ? PIST[Math.round(Math.min(40, ka * (ct >= 0 ? sn : 1)) * 100)] : 1; return d * sphMu(kR, ct) / sphMu(kR, 1); }
+    if (!(ka > 0.05)) return 1;
+    const x = Math.min(40, ka * (ct >= 0 ? sn : 1)), d = PIST[Math.round(x * 100)];
     if (ct >= 0) return d;
     const w = ka * ka / (1 + ka * ka); return d * (1 + ct * w);
   }
@@ -8825,7 +8866,7 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
       const hz = g && g.hz, hg = hz ? hornGain(hz, f, !!rm) : 1;   // a horn: its own pattern, and its forward gain
       tr.fill(0); ti.fill(0); e.fill(0);   // the room's transfer for this radiator (coherent), and its diffuse (scattered) energy
       for (let j = 0; j < L.length; j++) {
-        const im = L[j], n = im.n, ph = -w * (im.d - r0) / c, cs = Math.cos(ph), sn = Math.sin(ph), D = hz ? hg * hornDir(hz, w / c, im.ct, im.cv || 0) : dirOf(ka, im.ct);
+        const im = L[j], n = im.n, ph = -w * (im.d - r0) / c, cs = Math.cos(ph), sn = Math.sin(ph), D = hz ? hg * hornDir(hz, w / c, im.ct, im.cv || 0) : dirOf(ka, im.ct, g && g.br ? w / c * g.br : 0);
         let G = { r: gainOf(im), i: 0 };   // the bare surfaces it bounced off
         if (im.ph && pR) for (const p of im.ph) G = HC.mul(G, pR[p]);   // and the panels it landed on
         if (im.blk) for (const b of im.blk) G = HC.mul(G, tOf(b));   // through an absorber
@@ -9059,9 +9100,17 @@ fn headMag(f: f32, cs: f32) -> f32 {
   return (1.0 - a) * ((1.0 - b) * pist[p] + b * pist[p + 1u]) + a * ((1.0 - b) * pist[q] + b * pist[q + 1u]);
 }
 fn headDif(f: f32) -> f32 { let x = headX(f); let i = u32(floor(x)); let a = x - f32(i); let p = HOFF + HNM * HNC + i; return (1.0 - a) * pist[p] + a * pist[p + 1u]; }
-fn dirOf(ka: f32, ct: f32) -> f32 {
-  if (ka <= 0.05 || ct > 1.5) { return 1.0; }
+fn sphMu(mu: f32, cs: f32) -> f32 {   // the sphere table at mu = k R (see sphMu in the app)
+  let x = min(f32(HNM) - 1.001, mu / ${HEAD_DMU}); let y = (clamp(cs, -1.0, 1.0) + 1.0) * 0.5 * f32(HNC - 1u);
+  let i = u32(floor(x)); let j = min(HNC - 2u, u32(floor(y))); let a = x - f32(i); let b = y - f32(j);
+  let p = HOFF + i * HNC + j; let q = p + HNC;
+  return (1.0 - a) * ((1.0 - b) * pist[p] + b * pist[p + 1u]) + a * ((1.0 - b) * pist[q] + b * pist[q + 1u]);
+}
+fn dirOf(ka: f32, ct: f32, kR: f32) -> f32 {   // a piston times the box (a sphere of radius R) it sits in; see dirOf in the app
+  if (ct > 1.5) { return 1.0; }
   let sn = sqrt(max(0.0, 1.0 - ct * ct));
+  if (kR > 0.0) { var d = 1.0; if (ka > 0.05) { var x = ka; if (ct >= 0.0) { x = ka * sn; } d = pist[u32(floor(min(40.0, x) * 100.0 + 0.5))]; } return d * sphMu(kR, ct) / sphMu(kR, 1.0); }
+  if (ka <= 0.05) { return 1.0; }
   var x = ka; if (ct >= 0.0) { x = ka * sn; }
   x = min(40.0, x);
   let d = pist[u32(floor(x * 100.0 + 0.5))];
@@ -9106,6 +9155,7 @@ var<workgroup> red: array<vec4<f32>, 512>;
     let hN = hornHalf(k0, scene[ro + 4u], scene[ro + 6u]); let hW = hornHalf(k0, scene[ro + 5u], scene[ro + 7u]);
     let fo = fi * 8u; let f = fq[fo]; let sc = fq[fo + 1u];
     let ka = TAU * f / P.c * scene[ro + 2u];
+    let kR = select(TAU * f / P.c * scene[ro + 4u], 0.0, isHorn);   // a cone or port: its box's sphere radius in word 4
     for (var j = li; j < count; j = j + 64u) {
       let o = (mi * P.nRec + start + j) * RS;
       if (recs[o + 13u] == 0u) { continue; }
@@ -9117,7 +9167,7 @@ var<workgroup> red: array<vec4<f32>, 512>;
       for (var q = 0u; q < nph; q = q + 1u) { G = cmul(G, cplx[fi * P.nPanel + recs[o + 14u + q]]); }
       for (var q = 0u; q < nbk; q = q + 1u) { G = cmul(G, blockT(recs[o + 14u + MAXPH + q], bitcast<f32>(recs[o + 14u + MAXPH + MAXB + q]), f)); }
       let nb = recs[o + 10u];
-      var Dr = dirOf(ka, ct); if (isHorn) { Dr = hornDir(ct, bitcast<f32>(recs[o + 55u]), hN, hW); }
+      var Dr = dirOf(ka, ct, kR); if (isHorn) { Dr = hornDir(ct, bitcast<f32>(recs[o + 55u]), hN, hW); }
       let g54 = bitcast<f32>(recs[o + 54u]); var gm = g54; if (g54 > 2.5) { gm = headMag(f, g54 - 4.0); }   // an ear: the sphere head's level
       let ks = pow(max(1.0 - sc, 1e-6), f32(nb)); let a = Dr * sqrt(ks) / d * gm;
       let ph = -TAU * fract(f * (d - P.r0) / P.c); let cs = cos(ph); let sn = sin(ph);
@@ -9166,7 +9216,7 @@ var<workgroup> red: array<vec4<f32>, 512>;
   function tKey(geo) {
     if (geo._tk) return geo._tk;
     const mc = proj.mic;
-    return (geo._tk = JSON.stringify([geo.map((g) => g && [g.x, g.y, g.nx, g.ny, g.S, g.cp, g.cn, g.hz, g.va, g.cva]), geo.copies, geo.zc, geo.free, mc.x, mc.y, mc.ax, mc.ay, mc.z, micZAbs(), room, mc.scat, mc.vol && mc.vol.on ? mc.vol : 0, micAim(), TEST.scat0]));   // not the bounce counts: they're in each sample's key
+    return (geo._tk = JSON.stringify([geo.map((g) => g && [g.x, g.y, g.nx, g.ny, g.S, g.cp, g.cn, g.hz, g.va, g.cva, g.br]), geo.copies, geo.zc, geo.free, mc.x, mc.y, mc.ax, mc.ay, mc.z, micZAbs(), room, mc.scat, mc.vol && mc.vol.on ? mc.vol : 0, micAim(), TEST.scat0]));   // not the bounce counts: they're in each sample's key
   }
   const TCACHE = new Map(), TPEND = new Map();
   /** the GPU's answer for this geo at f, if it has one: { d: Float32Array, i: offset of radiator 0, nF } */
@@ -9238,7 +9288,7 @@ var<workgroup> red: array<vec4<f32>, 512>;
           const q = g.cp ? g.cp[k] : { x: g.x, y: g.y, z: 0 }, nn = g.cn ? g.cn[k] : { x: g.nx || 0, y: g.ny || 0, z: 0 }, va = (g.cva ? g.cva[k] : g.va) || { x: 0, y: 0, z: 0 };
           srcL.push([q.x, q.y, zc + (q.z || 0), nn.x || 0, nn.y || 0, nn.z || 0, i, nRec, va.x || 0, va.y || 0, va.z || 0]); nRec += per;
         });
-        radL.push([start, nRec - start, g && g.S ? Math.sqrt(g.S / Math.PI) : 0, g && g.hz]);
+        radL.push([start, nRec - start, g && g.S ? Math.sqrt(g.S / Math.PI) : 0, g && g.hz, g && g.br]);
       }
       if (!nRec) return null;
       const nSrc = srcL.length, sb = new ArrayBuffer(nSrc * 64), sF = new Float32Array(sb), sU = new Uint32Array(sb);
@@ -9246,8 +9296,9 @@ var<workgroup> red: array<vec4<f32>, 512>;
       // the scene: radiators, flat panels, absorber boxes (each with its own frame)
       const panels = rm.panels || [], blocks = rm.blocks || [], SC = { floor: 0, ceil: 1, back: 2, left: 3, right: 4 };
       const radOff = 0, panOff = nR * 8, blkOff = panOff + panels.length * 8, scene = new ArrayBuffer(Math.max(16, (blkOff + blocks.length * 24) * 4)), eF = new Float32Array(scene), eU = new Uint32Array(scene);
-      radL.forEach(([st, cn, a, hz], i) => {   // 8 words each: start, count, radius, then a horn's mouth across its narrow / wide axis (m) and half-coverages (rad)
+      radL.forEach(([st, cn, a, hz, br], i) => {   // 8 words each: start, count, radius, then a horn's mouth across its narrow / wide axis (m) and half-coverages (rad); anything else: its box's sphere radius (m) in word 4
         const o = radOff + i * 8; eU[o] = st; eU[o + 1] = cn; eF[o + 2] = a;
+        if (!hz && br) eF[o + 4] = br;
         if (hz) { eF[o + 3] = 1; eF[o + 4] = hz.dn; eF[o + 5] = hz.dw; eF[o + 6] = hz.tn; eF[o + 7] = hz.tw; }
       });
       panels.forEach((q, i) => { const o = panOff + i * 8; eF[o] = SC[q.surf] != null ? SC[q.surf] : 9; eF[o + 1] = q.u; eF[o + 2] = q.v; eF[o + 3] = q.w; eF[o + 4] = q.h; eF[o + 5] = !q.pan && !q.tilt && !q.nolayer ? 1 : 0; eF[o + 6] = q.blk != null ? q.blk : -1; });
@@ -9643,7 +9694,7 @@ var<workgroup> red: array<vec4<f32>, 512>;
   analyse(); resize(); renderCabTabs(); npcKick();
   window.SHL = { stack: () => stackSeries(), get T() { return T; }, headMag, headDif,
     /** test internals (test/room_checks.js) */
-    _t: { micP, micImgs, gpuRoom, ptKey, posKey, sKey, alphaOf, zOf, surfTabs, RNB, RNP, Z_TAB, scatOf, TEST, earQuant, earDir, pxoLadder, pxoFitLadder, solveCab, personA, surfAlpha, micAim, maxOrder, HC, FREQS, get room() { return room; } },quantizeBuild, quantizeIn, get design() { return design; }, get A() { return A; }, get R() { return R; }, get proj() { return proj; }, get room() { return room; }, roomUpdate, switchCab, addCab, cabGeo, micZAbs, subCab, bounceHits, chain, micPts, volOn, respOf, changed,
+    _t: { micP, micImgs, gpuRoom, ptKey, posKey, sKey, alphaOf, zOf, surfTabs, RNB, RNP, Z_TAB, scatOf, TEST, earQuant, earDir, dirOf, boxR, sphMu, pxoLadder, pxoFitLadder, pxoZobel, pxoTrap, pxoComp, get curP() { return curP; }, solveCab, personA, surfAlpha, micAim, maxOrder, HC, FREQS, get room() { return room; } },quantizeBuild, quantizeIn, get design() { return design; }, get A() { return A; }, get R() { return R; }, get proj() { return proj; }, get room() { return room; }, roomUpdate, switchCab, addCab, cabGeo, micZAbs, subCab, bounceHits, chain, micPts, volOn, respOf, changed,
     /** test: one frequency at some of the volume's points, from the GPU's cache and from the CPU */
     micTest: (f, idxs) => { const Pp = HC.prepare(A.net), s = HC.solveAt(Pp, f), pts = micPts(); return idxs.map((i) => { const pt = pts[i], g = micP(s, curGeo, f, pt), keep = UI.gpu; UI.gpu = false; const c = micP(s, curGeo, f, pt); UI.gpu = keep; return { i, gpu: g, cpu: c }; }); }, w2s, s2w, hit: (x, y) => hit(...s2w(x, y)), moveDriverTo, driverHits, get drag() { return drag; },
     makePreset,   // the built-in designs, for other local tools (the 3D Modeler lists and opens them)
