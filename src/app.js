@@ -669,6 +669,7 @@
     ghost = null;
     const F = R.f.map((f) => xoverH(f));
     R.H = R.Hraw.map((h, i) => HC.mul(h, F[i]));
+    if (R.HptsRaw) R.Hpts = R.HptsRaw.map((a, i) => mulF(a, F[i]));   // the volume's points through the new filters too (the stack averages them)
     R.spl = R.H.map((h) => 20 * Math.log10(HC.abs(h) / 2e-5 + 1e-20));
     R.x = R.xRaw.map((v, i) => v * HC.abs(F[i]));
     R.vel = R.velRaw.map((a, i) => a.map((v) => v * HC.abs(F[i])));
@@ -707,7 +708,7 @@
       const F = xoverH(f), aF = HC.abs(F);
       const p = HC.mul(s.pff, F);
       out.H.push(p); out.Hraw.push(s.pff);
-      if (ps) (out.Hpts || (out.Hpts = [])).push(mulF(ps, F));
+      if (ps) { (out.HptsRaw || (out.HptsRaw = [])).push(ps); (out.Hpts || (out.Hpts = [])).push(mulF(ps, F)); }   // the volume's points, before and after the DSP
       out.splRaw.push(20 * Math.log10(HC.abs(s.pff) / 2e-5 + 1e-20));
       out.spl.push(20 * Math.log10(HC.abs(p) / 2e-5 + 1e-20));
       out.ze.push(HC.abs(s.Zin)); out.zePh.push(HC.arg(s.Zin) * 180 / Math.PI);
@@ -776,6 +777,7 @@
     const dB = 20 * Math.log10(k);
     R.spl = R.spl.map((v) => v + dB); R.splRaw = R.splRaw.map((v) => v + dB); R.H = R.H.map((h) => HC.scl(h, k)); if (R.Hraw) R.Hraw = R.Hraw.map((h) => HC.scl(h, k)); if (R.velRaw) R.velRaw = R.velRaw.map((a) => a.map((v) => v * k));
     R.x = R.x.map((v) => v * k); R.xRaw = R.xRaw.map((v) => v * k); R.vel = R.vel.map((a) => a.map((v) => v * k)); R.eg *= k;
+    if (R.Hpts) R.Hpts = R.Hpts.map((a) => a.map((v) => v * k)); if (R.HptsRaw) R.HptsRaw = R.HptsRaw.map((a) => a.map((v) => v * k));   // and the volume's points
   }
   // ---- port noise ("chuffing") limit, one per port.
   // Air peels off a port's edges once its stroke per cycle (v / ω) gets long compared with the port's size
