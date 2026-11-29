@@ -5585,53 +5585,247 @@
   // ---------------------------------------------------------------- the room on the GPU
   // The room's transfer for each radiator (every path to the mic: delay, 1/r, bounces, panels, absorbers in the way,
   // directivity, scattering) doesn't depend on the drive or the DSP. It's worked out once per room / mic / geometry, for a
-  // whole frequency list at once, on the GPU (WebGPU) when there is one: one thread per radiator and frequency, summing
-  // that radiator's paths. The small per-frequency tables (surface reflections by angle, panel reflections, absorber
-  // transmissions) are made on the CPU. Without WebGPU (or with it switched off) the same sums run on the CPU, per frequency.
-  const GPU = { ok: null, dev: null, pipe: null, busy: 0, last: '' };
+  // whole frequency list at once, on the GPU (WebGPU) when there is one, in two passes:
+  //   trace: one thread per image source (each radiator copy x each mirror image): where the path goes, how many times it
+  //          bounces off each surface and at what angle, which panels its bounces land on, which absorbers it crosses;
+  //   sum:   64 threads per radiator and frequency share that radiator's paths: surface reflections, panel reflections,
+  //          absorber transmission (Miki, limp frame), directivity, scattering, delay and 1/r, then add up.
+  // The CPU only describes the room, the panels, the absorber boxes and the sources, plus a few numbers per frequency
+  // (each surface's impedance, the scattering, the panels' reflections). Without WebGPU (or with it switched off) the same
+  // sums run on the CPU (micImgs / micP), per frequency.
+  const GPU = { ok: null, dev: null, trace: null, sum: null, bgl: null, last: '' };
+  const GPU_RS = 56, GPU_MAXPH = 16, GPU_MAXB = 12;   // words per traced path; panels and absorbers kept per path
   const WGSL = `
-struct Params { nRad: u32, nFreq: u32, nCplx: u32, nPanel: u32, c: f32, r0: f32, kfree: f32, pad: f32 };
-struct Rad { start: u32, count: u32, a: f32, pad: f32 };
-struct Path { d: f32, ct: f32, cb0: u32, cb1: u32, cb2: u32, n0: u32, n1: u32, n2: u32, n3: u32, n4: u32, lst: u32, nPan: u32, nBlk: u32, nb: u32, p0: u32, p1: u32 };
+struct Params {
+  nRad: u32, nF: u32, nSrc: u32, nPanel: u32, nBlock: u32, panOff: u32, blkOff: u32, radOff: u32,
+  nRec: u32, N: u32, order: u32, flags: u32,
+  xw: f32, side: f32, yf: f32, yc: f32, H: f32, Wr: f32, mx: f32, my: f32, mz: f32, r0: f32, c: f32, kfree: f32,
+};
 @group(0) @binding(0) var<uniform> P: Params;
-@group(0) @binding(1) var<storage, read> fs: array<vec2<f32>>;
-@group(0) @binding(2) var<storage, read> rads: array<Rad>;
-@group(0) @binding(3) var<storage, read> paths: array<Path>;
-@group(0) @binding(4) var<storage, read> lists: array<u32>;
-@group(0) @binding(5) var<storage, read> surf: array<f32>;
-@group(0) @binding(6) var<storage, read> cplx: array<vec2<f32>>;
-@group(0) @binding(7) var<storage, read> pist: array<f32>;
-@group(0) @binding(8) var<storage, read_write> outv: array<vec4<f32>>;
-const RNB: u32 = ${48}u; const RNP: u32 = ${24}u;
+@group(0) @binding(1) var<storage, read> fq: array<f32>;          // per frequency: f, scatter, z floor/ceiling/back/sides, -, -
+@group(0) @binding(2) var<storage, read> srcs: array<f32>;        // per source (radiator copy): 16 words
+@group(0) @binding(3) var<storage, read> scene: array<f32>;       // radiators, panels, absorber boxes
+@group(0) @binding(4) var<storage, read> cplx: array<vec2<f32>>;  // per frequency: each panel's reflection
+@group(0) @binding(5) var<storage, read> pist: array<f32>;        // 2 J1(x) / x
+@group(0) @binding(6) var<storage, read_write> recs: array<u32>;  // traced paths
+@group(0) @binding(7) var<storage, read_write> outv: array<vec4<f32>>;
+const RNB: u32 = 48u; const RS: u32 = ${56}u; const MAXPH: u32 = ${16}u; const MAXB: u32 = ${12}u;
+const TAU: f32 = 6.28318530718; const RHO: f32 = 1.205;
+
 fn cmul(a: vec2<f32>, b: vec2<f32>) -> vec2<f32> { return vec2<f32>(a.x * b.x - a.y * b.y, a.x * b.y + a.y * b.x); }
+fn cinv(a: vec2<f32>) -> vec2<f32> { let m = dot(a, a); return vec2<f32>(a.x / m, -a.y / m); }
+fn cdiv(a: vec2<f32>, b: vec2<f32>) -> vec2<f32> { return cmul(a, cinv(b)); }
+fn csqrt(a: vec2<f32>) -> vec2<f32> {
+  let m = length(a); if (m == 0.0) { return vec2<f32>(0.0, 0.0); }
+  var s = 1.0; if (a.y < 0.0) { s = -1.0; }
+  return vec2<f32>(sqrt((m + a.x) * 0.5), s * sqrt(max(0.0, (m - a.x) * 0.5)));
+}
+fn ccos(a: vec2<f32>) -> vec2<f32> { let b = clamp(a.y, -80.0, 80.0); return vec2<f32>(cos(a.x) * cosh(b), -sin(a.x) * sinh(b)); }
+fn csin(a: vec2<f32>) -> vec2<f32> { let b = clamp(a.y, -80.0, 80.0); return vec2<f32>(sin(a.x) * cosh(b), cos(a.x) * sinh(b)); }
+
+// ---- trace
+fn chainItem(i: u32, u: f32, L: f32, has0: bool, has1: bool, N: u32) -> vec3<f32> {   // (position, hits on wall 0, on wall 1)
+  if (i == 0u) { return vec3<f32>(u, 0.0, 0.0); }
+  if (has0 && has1) {
+    let Ni = i32(N); let ii = i32(i);
+    if (ii <= 2 * Ni) { let j = ii - 1; var n = j - Ni; if (j >= Ni) { n = j - Ni + 1; } let m = f32(abs(n)); return vec3<f32>(2.0 * f32(n) * L + u, m, m); }
+    if (ii <= 3 * Ni) { let n = ii - 2 * Ni; return vec3<f32>(2.0 * f32(n) * L - u, f32(n - 1), f32(n)); }
+    let n = (ii - 3 * Ni - 1) - Ni; let m = f32(abs(n)); return vec3<f32>(2.0 * f32(n) * L - u, m + 1.0, m);
+  }
+  if (has0) { return vec3<f32>(-u, 1.0, 0.0); }
+  return vec3<f32>(2.0 * L - u, 0.0, 1.0);
+}
+fn fold(v: f32, base: f32, L: f32) -> f32 { let r = (v - base) - floor((v - base) / (2.0 * L)) * 2.0 * L; if (r > L) { return base + 2.0 * L - r; } return base + r; }
+fn panelOn(sf: u32, p: vec3<f32>) -> i32 {   // the first flat panel on surface sf covering p (floor 0, ceiling 1, back 2, left 3, right 4)
+  let outd = abs(p.x - P.xw); let up = p.y - P.yf;
+  var u = outd; if (sf <= 2u) { u = p.z; }
+  var v = up; if (sf <= 1u) { v = outd; }
+  for (var q = 0u; q < P.nPanel; q = q + 1u) {
+    let o = P.panOff + q * 8u;
+    if (scene[o + 5u] < 0.5 || u32(scene[o] + 0.5) != sf) { continue; }
+    if (abs(u - scene[o + 1u]) <= scene[o + 3u] * 0.5 && abs(v - scene[o + 2u]) <= scene[o + 4u] * 0.5) { return i32(q); }
+  }
+  return -1;
+}
+fn roomExit(A: vec3<f32>, B: vec3<f32>) -> vec3<f32> {
+  var t = 1.0; let D = B - A;
+  if ((P.flags & 1u) != 0u && abs(D.x) > 1e-6) { let u = (P.xw - A.x) / D.x; if (u > 1e-6 && u < t) { t = u; } }
+  if ((P.flags & 2u) != 0u && abs(D.y) > 1e-6) { let u = (P.yf - A.y) / D.y; if (u > 1e-6 && u < t) { t = u; } }
+  if ((P.flags & 4u) != 0u && abs(D.y) > 1e-6) { let u = (P.yc - A.y) / D.y; if (u > 1e-6 && u < t) { t = u; } }
+  if ((P.flags & 8u) != 0u && abs(D.z) > 1e-6) {
+    let u1 = (-0.5 * P.Wr - A.z) / D.z; if (u1 > 1e-6 && u1 < t) { t = u1; }
+    let u2 = (0.5 * P.Wr - A.z) / D.z; if (u2 > 1e-6 && u2 < t) { t = u2; }
+  }
+  return A + t * D;
+}
+fn segInBox(A: vec3<f32>, B: vec3<f32>, lo: vec3<f32>, hi: vec3<f32>) -> f32 {
+  var t0 = 0.0; var t1 = 1.0; let D = B - A;
+  for (var k = 0; k < 3; k = k + 1) {
+    if (abs(D[k]) < 1e-6) { if (A[k] < lo[k] || A[k] > hi[k]) { return 0.0; } continue; }
+    var ta = (lo[k] - A[k]) / D[k]; var tb = (hi[k] - A[k]) / D[k]; if (ta > tb) { let s = ta; ta = tb; tb = s; }
+    t0 = max(t0, ta); t1 = min(t1, tb); if (t0 >= t1) { return 0.0; }
+  }
+  return (t1 - t0) * length(D);
+}
+fn boxLoc(bo: u32, p: vec3<f32>) -> vec3<f32> {   // into the box's own (unrotated) frame
+  let c = vec3<f32>(scene[bo + 6u], scene[bo + 7u], scene[bo + 8u]); let d = p - c;
+  return c + vec3<f32>(scene[bo + 9u] * d.x + scene[bo + 10u] * d.y + scene[bo + 11u] * d.z,
+                       scene[bo + 12u] * d.x + scene[bo + 13u] * d.y + scene[bo + 14u] * d.z,
+                       scene[bo + 15u] * d.x + scene[bo + 16u] * d.y + scene[bo + 17u] * d.z);
+}
+@compute @workgroup_size(64) fn trace(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let s = gid.y; if (s >= P.nSrc) { return; }
+  let so = s * 16u;
+  let nxI = bitcast<u32>(srcs[so + 8u]); let nyI = bitcast<u32>(srcs[so + 9u]); let nzI = bitcast<u32>(srcs[so + 10u]);
+  let idx = gid.x; if (idx >= nxI * nyI * nzI) { return; }
+  let o = (bitcast<u32>(srcs[so + 7u]) + idx) * RS;
+  let S = vec3<f32>(srcs[so], srcs[so + 1u], srcs[so + 2u]); let nrm = vec3<f32>(srcs[so + 3u], srcs[so + 4u], srcs[so + 5u]);
+  let ix = idx / (nyI * nzI); let rem = idx % (nyI * nzI); let iy = rem / nzI; let iz = rem % nzI;
+  let a0 = -0.5 * P.Wr;
+  var x = S.x; var nw = 0u; if (ix == 1u) { x = 2.0 * P.xw - S.x; nw = 1u; }
+  let cy = chainItem(iy, S.y - P.yf, P.H, (P.flags & 2u) != 0u, (P.flags & 4u) != 0u, P.N);
+  var cz = vec3<f32>(S.z - a0, 0.0, 0.0); if ((P.flags & 8u) != 0u) { cz = chainItem(iz, S.z - a0, P.Wr, true, true, P.N); }
+  let nf = u32(cy.y + 0.5); let nc = u32(cy.z + 0.5); let nl = u32(cz.y + 0.5); let nr = u32(cz.z + 0.5);
+  let tot = nw + nf + nc + nl + nr;
+  if (tot > P.order) { recs[o + 13u] = 0u; return; }   // more bounces than asked for
+  let ex = P.mx - x; let ey = P.my - P.yf - cy.x; let ez = a0 + cz.x - P.mz;
+  var D = sqrt(ex * ex + ey * ey + ez * ez); if (D == 0.0) { D = 1.0; }
+  var sx = 1.0; if ((nw % 2u) == 1u) { sx = -1.0; }
+  var sy = 1.0; if (((nf + nc) % 2u) == 1u) { sy = -1.0; }
+  var sz = 1.0; if (((nl + nr) % 2u) == 1u) { sz = -1.0; }
+  recs[o] = bitcast<u32>(max(0.05, D / 1000.0));
+  recs[o + 1u] = bitcast<u32>((sx * nrm.x * ex + sy * nrm.y * ey - sz * nrm.z * ez) / D);
+  recs[o + 2u] = min(RNB - 1u, u32(floor(abs(ey) / D * f32(RNB))));
+  recs[o + 3u] = min(RNB - 1u, u32(floor(abs(ex) / D * f32(RNB))));
+  recs[o + 4u] = min(RNB - 1u, u32(floor(abs(ez) / D * f32(RNB))));
+  var nn = array<u32, 5>(nf, nc, nw, nl, nr);
+  var ph: array<u32, ${16}>; var nph = 0u;
+  let I = vec3<f32>(x, P.yf + cy.x, a0 + cz.x); let M = vec3<f32>(P.mx, P.my, P.mz); let dd = M - I;
+  if (P.nPanel > 0u && tot > 0u) {   // every bounce: where it lands (the line through the mirrored rooms, folded back), and the panel there
+    for (var ev = 0u; ev < 3u; ev = ev + 1u) {
+      var lo = 0; var hi = -1; var base = 0.0; var L = 1.0; var k = 0;
+      if (ev == 0u) {
+        if ((P.flags & 1u) == 0u || (I.x - P.xw) * (M.x - P.xw) >= 0.0) { continue; }
+        lo = 0; hi = 0;
+      } else if (ev == 1u) {
+        k = 1; base = P.yf; L = P.H; if (abs(dd.y) < 1e-6) { continue; }
+        let a = (I.y - base) / L; let b = (M.y - base) / L;
+        lo = i32(ceil(min(a, b) - 1e-5)); hi = i32(floor(max(a, b) + 1e-5));
+      } else {
+        if ((P.flags & 8u) == 0u) { continue; }
+        k = 2; base = a0; L = P.Wr; if (abs(dd.z) < 1e-6) { continue; }
+        let a = (I.z - base) / L; let b = (M.z - base) / L;
+        lo = i32(ceil(min(a, b) - 1e-5)); hi = i32(floor(max(a, b) + 1e-5));
+      }
+      for (var m = lo; m <= hi; m = m + 1) {
+        var t = 0.0; var sf = 2u;
+        if (ev == 0u) { t = (P.xw - I.x) / dd.x; }
+        else {
+          let a = (I[k] - base) / L; let b = (M[k] - base) / L;
+          if (abs(f32(m) - a) < 1e-5 || abs(f32(m) - b) < 1e-5) { continue; }
+          t = (base + f32(m) * L - I[k]) / dd[k];
+          let even = ((m % 2) + 2) % 2 == 0;
+          if (ev == 1u) { sf = select(1u, 0u, even); } else { sf = select(4u, 3u, even); }
+        }
+        if (!(t > 0.0 && t < 1.0)) { continue; }
+        var p = I + t * dd;
+        if ((P.flags & 1u) != 0u && (p.x - P.xw) * (M.x - P.xw) < 0.0) { p.x = 2.0 * P.xw - p.x; }
+        p.y = fold(p.y, P.yf, P.H); if ((P.flags & 8u) != 0u) { p.z = fold(p.z, a0, P.Wr); }
+        let pi = panelOn(sf, p);
+        if (pi >= 0 && nn[sf] > 0u && nph < MAXPH) { ph[nph] = u32(pi); nph = nph + 1u; nn[sf] = nn[sf] - 1u; }
+      }
+    }
+  }
+  for (var q = 0u; q < 5u; q = q + 1u) { recs[o + 5u + q] = nn[q]; }
+  recs[o + 10u] = tot; recs[o + 11u] = nph;
+  for (var q = 0u; q < nph; q = q + 1u) { recs[o + 14u + q] = ph[q]; }
+  var nb = 0u;
+  if (P.nBlock > 0u) {   // absorbers in the way: the first leg (from the source) and the last (to the mic)
+    var A1 = S; var B1 = M; var A2 = S; var B2 = S; var two = false;
+    if (tot > 0u) {
+      A1 = M; B1 = roomExit(M, I);
+      var Mi = vec3<f32>(0.0);
+      Mi.x = select(M.x - I.x + S.x, I.x + S.x - M.x, (nw % 2u) == 1u);
+      Mi.y = select(M.y - I.y + S.y, I.y + S.y - M.y, ((nf + nc) % 2u) == 1u);
+      Mi.z = select(M.z - I.z + S.z, I.z + S.z - M.z, ((nl + nr) % 2u) == 1u);
+      A2 = S; B2 = roomExit(S, Mi); two = true;
+    }
+    for (var j = 0u; j < P.nBlock; j = j + 1u) {
+      var skip = false;
+      for (var q = 0u; q < nph; q = q + 1u) { if (i32(scene[P.panOff + ph[q] * 8u + 6u]) == i32(j)) { skip = true; } }
+      if (skip) { continue; }
+      let bo = P.blkOff + j * 24u;
+      let lo3 = vec3<f32>(scene[bo], scene[bo + 2u], scene[bo + 4u]); let hi3 = vec3<f32>(scene[bo + 1u], scene[bo + 3u], scene[bo + 5u]);
+      var Lt = segInBox(boxLoc(bo, A1), boxLoc(bo, B1), lo3, hi3);
+      if (two) { Lt = Lt + segInBox(boxLoc(bo, A2), boxLoc(bo, B2), lo3, hi3); }
+      if (Lt > 1.0 && nb < MAXB) { recs[o + 14u + MAXPH + nb] = j; recs[o + 14u + MAXPH + MAXB + nb] = bitcast<u32>(Lt * scene[bo + 18u]); nb = nb + 1u; }
+    }
+  }
+  recs[o + 12u] = nb; recs[o + 13u] = 1u;
+}
+
+// ---- sum
 fn dirOf(ka: f32, ct: f32) -> f32 {
   if (ka <= 0.05 || ct > 1.5) { return 1.0; }
   let sn = sqrt(max(0.0, 1.0 - ct * ct));
   var x = ka; if (ct >= 0.0) { x = ka * sn; }
   x = min(40.0, x);
-  let d = pist[u32(round(x * 100.0))];
+  let d = pist[u32(floor(x * 100.0 + 0.5))];
   if (ct >= 0.0) { return d; }
   let w = ka * ka / (1.0 + ka * ka); return d * (1.0 + ct * w);
 }
-@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3<u32>) {
-  let idx = id.x; if (idx >= P.nRad * P.nFreq) { return; }
-  let ri = idx / P.nFreq; let fi = idx % P.nFreq;
-  let f = fs[fi].x; let sc = fs[fi].y; let R = rads[ri]; let ka = 6.2831853 * f / P.c * R.a;
-  let sb = fi * 4u * RNB * RNP; let cb = fi * P.nCplx;
-  var tr = 0.0; var ti = 0.0; var e = 0.0;
-  for (var j = 0u; j < R.count; j = j + 1u) {
-    let p = paths[R.start + j];
-    let ph = -6.2831853 * fract(f * (p.d - P.r0) / P.c);
-    var G = vec2<f32>(surf[sb + (0u * RNB + p.cb0) * RNP + p.n0] * surf[sb + (1u * RNB + p.cb0) * RNP + p.n1]
-      * surf[sb + (2u * RNB + p.cb1) * RNP + p.n2] * surf[sb + (3u * RNB + p.cb2) * RNP + p.n3 + p.n4], 0.0);
-    for (var q = 0u; q < p.nPan; q = q + 1u) { G = cmul(G, cplx[cb + lists[p.lst + q]]); }
-    for (var q = 0u; q < p.nBlk; q = q + 1u) { G = cmul(G, cplx[cb + P.nPanel + lists[p.lst + p.nPan + q]]); }
-    let D = dirOf(ka, p.ct); let ks = pow(max(1.0 - sc, 1e-6), f32(p.nb)); let a = D * sqrt(ks) / p.d;
-    let cs = cos(ph); let sn = sin(ph);
-    tr = tr + (G.x * cs - G.y * sn) * a; ti = ti + (G.x * sn + G.y * cs) * a;
-    if (p.nb > 0u && sc > 0.0) { e = e + (G.x * G.x + G.y * G.y) * D * D * (1.0 - ks) / (p.d * p.d); }
+fn surfR(z: f32, b: u32) -> f32 { let cs = (f32(b) + 0.5) / f32(RNB); return (z * cs - 1.0) / (z * cs + 1.0); }
+fn powi(R: f32, n: u32) -> f32 { if (n == 0u) { return 1.0; } let m = pow(abs(R), f32(n)); if (R < 0.0 && (n & 1u) == 1u) { return -m; } return m; }
+fn layerT(w: f32, d: f32, sigma: f32, bulk: f32) -> vec2<f32> {   // a free-standing fibrous slab (Miki, limp frame), relative to plain air
+  if (!(d > 0.0)) { return vec2<f32>(1.0, 0.0); }
+  let c = P.c; let rc = RHO * c;
+  let f = w / TAU; let X = max(1e-5, f / sigma); let a = pow(X, -0.632); let b = pow(X, -0.618);
+  let Z0 = vec2<f32>(rc * (1.0 + 0.070 * a), -rc * 0.107 * a);
+  let k0m = vec2<f32>(w / c * (1.0 + 0.109 * b), -w / c * 0.160 * b);
+  let re = cmul(Z0, k0m) / w; let K = cdiv(Z0, k0m) * w; let rb = bulk + RHO;
+  let rl = cdiv(re * rb - vec2<f32>(RHO * RHO, 0.0), re + vec2<f32>(rb - 2.0 * RHO, 0.0));
+  let Zm = csqrt(cmul(rl, K)); let km = csqrt(cdiv(rl, K)) * w;
+  let kd = km * d; let z = Zm / rc;
+  let den = ccos(kd) + cmul(vec2<f32>(0.0, 0.5), cmul(z + cinv(z), csin(kd)));
+  return cmul(cinv(den), vec2<f32>(cos(w / c * d), sin(w / c * d)));
+}
+fn blockT(j: u32, L: f32, f: f32) -> vec2<f32> {
+  let bo = P.blkOff + j * 24u; let kind = u32(scene[bo + 19u] + 0.5);
+  var T = vec2<f32>(0.2, 0.0);
+  if (kind == 1u) { T = vec2<f32>(1.0 - 0.9 * clamp(scene[bo + 20u], 0.0, 1.0), 0.0); }
+  else if (kind == 0u) { T = layerT(TAU * f, floor(L / 5.0 + 0.5) * 0.005, scene[bo + 22u], scene[bo + 23u]); }
+  let x = scene[bo + 21u] / 1000.0 * f / P.c; let sh = x * x / (1.0 + x * x);
+  return vec2<f32>(1.0 + (T.x - 1.0) * sh, T.y * sh);
+}
+var<workgroup> red: array<vec4<f32>, 64>;
+@compute @workgroup_size(64) fn sumMain(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) li: u32) {
+  let idx = wg.x + wg.y * 65535u; let valid = idx < P.nRad * P.nF;
+  var acc = vec4<f32>(0.0);
+  if (valid) {
+    let ri = idx / P.nF; let fi = idx % P.nF;
+    let ro = P.radOff + ri * 4u; let start = bitcast<u32>(scene[ro]); let count = bitcast<u32>(scene[ro + 1u]);
+    let fo = fi * 8u; let f = fq[fo]; let sc = fq[fo + 1u];
+    let ka = TAU * f / P.c * scene[ro + 2u];
+    for (var j = li; j < count; j = j + 64u) {
+      let o = (start + j) * RS;
+      if (recs[o + 13u] == 0u) { continue; }
+      let d = bitcast<f32>(recs[o]); let ct = bitcast<f32>(recs[o + 1u]);
+      let b0 = recs[o + 2u]; let b1 = recs[o + 3u]; let b2 = recs[o + 4u];
+      var G = vec2<f32>(powi(surfR(fq[fo + 2u], b0), recs[o + 5u]) * powi(surfR(fq[fo + 3u], b0), recs[o + 6u])
+        * powi(surfR(fq[fo + 4u], b1), recs[o + 7u]) * powi(surfR(fq[fo + 5u], b2), recs[o + 8u] + recs[o + 9u]), 0.0);
+      let nph = recs[o + 11u]; let nbk = recs[o + 12u];
+      for (var q = 0u; q < nph; q = q + 1u) { G = cmul(G, cplx[fi * P.nPanel + recs[o + 14u + q]]); }
+      for (var q = 0u; q < nbk; q = q + 1u) { G = cmul(G, blockT(recs[o + 14u + MAXPH + q], bitcast<f32>(recs[o + 14u + MAXPH + MAXB + q]), f)); }
+      let nb = recs[o + 10u];
+      let Dr = dirOf(ka, ct); let ks = pow(max(1.0 - sc, 1e-6), f32(nb)); let a = Dr * sqrt(ks) / d;
+      let ph = -TAU * fract(f * (d - P.r0) / P.c); let cs = cos(ph); let sn = sin(ph);
+      acc.x = acc.x + (G.x * cs - G.y * sn) * a; acc.y = acc.y + (G.x * sn + G.y * cs) * a;
+      if (nb > 0u && sc > 0.0) { acc.z = acc.z + dot(G, G) * Dr * Dr * (1.0 - ks) / (d * d); }
+    }
   }
-  outv[idx] = vec4<f32>(tr * P.kfree, ti * P.kfree, e * P.kfree * P.kfree, 0.0);
+  red[li] = acc; workgroupBarrier();
+  for (var s = 32u; s > 0u; s = s >> 1u) { if (li < s) { red[li] = red[li] + red[li + s]; } workgroupBarrier(); }
+  if (li == 0u && valid) { let k = P.kfree; outv[idx] = vec4<f32>(red[0].x * k, red[0].y * k, red[0].z * k * k, 0.0); }
 }`;
   async function gpuInit() {
     if (GPU.ok !== null) return GPU.ok;
@@ -5639,11 +5833,20 @@ fn dirOf(ka: f32, ct: f32) -> f32 {
     try {
       if (!navigator.gpu) throw new Error('no WebGPU');
       const ad = await navigator.gpu.requestAdapter(); if (!ad) throw new Error('no adapter');
-      GPU.dev = await ad.requestDevice();
-      GPU.dev.lost.then(() => { GPU.ok = false; });
-      GPU.pipe = GPU.dev.createComputePipeline({ layout: 'auto', compute: { module: GPU.dev.createShaderModule({ code: WGSL }), entryPoint: 'main' } });
+      const dev = GPU.dev = await ad.requestDevice();
+      dev.lost.then(() => { GPU.ok = false; });
+      const mod = dev.createShaderModule({ code: WGSL });
+      const info = mod.getCompilationInfo ? await mod.getCompilationInfo() : null;
+      const errs = info ? info.messages.filter((m) => m.type === 'error') : [];
+      if (errs.length) throw new Error('WGSL: ' + errs.map((m) => `${m.lineNum}:${m.linePos} ${m.message}`).join('; '));
+      const st = (type) => ({ visibility: GPUShaderStage.COMPUTE, buffer: { type } });
+      GPU.bgl = dev.createBindGroupLayout({ entries: [st('uniform'), st('read-only-storage'), st('read-only-storage'), st('read-only-storage'), st('read-only-storage'), st('read-only-storage'), st('storage'), st('storage')].map((e, i) => ({ binding: i, ...e })) });
+      const layout = dev.createPipelineLayout({ bindGroupLayouts: [GPU.bgl] });
+      [GPU.trace, GPU.sum] = await Promise.all([
+        dev.createComputePipelineAsync({ layout, compute: { module: mod, entryPoint: 'trace' } }),
+        dev.createComputePipelineAsync({ layout, compute: { module: mod, entryPoint: 'sumMain' } })]);
       GPU.ok = true;
-    } catch (e) { GPU.ok = false; GPU.err = String(e && e.message || e); }
+    } catch (e) { GPU.ok = false; GPU.err = String(e && e.message || e); console.warn('GPU room off:', GPU.err); }
     if (GPU.ok) { simulate(); refreshLegend(); }
     return GPU.ok;
   }
@@ -5699,44 +5902,59 @@ fn dirOf(ka: f32, ct: f32) -> f32 {
   }
   async function gpuRun(geo, freqs) {
     try {
-      const rm = room, mc = proj.mic, imgs = micImgs(geo), c = HC.AIR.c, nF = freqs.length, nR = geo.length;
+      const rm = room, mc = proj.mic, c = HC.AIR.c, nF = freqs.length, nR = geo.length, mz = micZAbs();
+      const order = +mc.order || 16, N = Math.ceil(order / 2), a0 = -rm.Wr / 2;
       const r0 = Math.hypot(mc.x - mc.ax, mc.y - mc.ay, mc.z || 0) / 1000;
-      // paths, packed 16 words each; the panels / absorbers each one meets in a list
-      const pairs = new Map(), pairL = [], lists = [], recs = [], rads = new ArrayBuffer(Math.max(1, nR) * 16), rU = new Uint32Array(rads), rF = new Float32Array(rads);
+      // sources: every copy of every radiator; each traces nx x ny x nz mirror images (the same set micImgs walks)
+      const nyI = rm.floor && rm.ceil ? 4 * N + 2 : rm.floor || rm.ceil ? 2 : 1, nzI = rm.sides ? 4 * N + 2 : 1, nxI = rm.wall ? 2 : 1, per = nxI * nyI * nzI;
+      const cps = (geo.copies || [0]).map((v) => v + (geo.zc || 0)), srcL = [], radL = [];
+      let nRec = 0;
       for (let i = 0; i < nR; i++) {
-        const L = imgs[i], g = geo[i]; rU[i * 4] = recs.length; rU[i * 4 + 1] = L ? L.length : 0; rF[i * 4 + 2] = g && g.S ? Math.sqrt(g.S / Math.PI) : 0;
-        if (!L) continue;
-        for (const im of L) {
-          const pans = im.ph || [], blks = (im.blk || []).map((b) => { const Lb = Math.round(b.L / 5), k2 = b.j + ':' + Lb; if (!pairs.has(k2)) { pairs.set(k2, pairL.length); pairL.push([b.j, Lb]); } return pairs.get(k2); });
-          recs.push([im, lists.length, pans.length, blks.length]); lists.push(...pans, ...blks);
-        }
+        const g = geo[i], start = nRec;
+        if (g) cps.forEach((zc, k) => {
+          const q = g.cp ? g.cp[k] : { x: g.x, y: g.y, z: 0 }, nn = g.cn ? g.cn[k] : { x: g.nx || 0, y: g.ny || 0, z: 0 };
+          srcL.push([q.x, q.y, zc + (q.z || 0), nn.x || 0, nn.y || 0, nn.z || 0, i, nRec]); nRec += per;
+        });
+        radL.push([start, nRec - start, g && g.S ? Math.sqrt(g.S / Math.PI) : 0]);
       }
-      const nP = recs.length; if (!nP) return null;
-      const pb = new ArrayBuffer(nP * 64), pF = new Float32Array(pb), pU = new Uint32Array(pb);
-      recs.forEach(([im, lst, nPan, nBlk], j) => {
-        const o = j * 16, n = im.n, cb = im.cb || [0, 0, 0];
-        pF[o] = im.d; pF[o + 1] = im.ct == null ? 9 : im.ct; pU[o + 2] = cb[0]; pU[o + 3] = cb[1]; pU[o + 4] = cb[2];
-        pU[o + 5] = n[0]; pU[o + 6] = n[1]; pU[o + 7] = n[2]; pU[o + 8] = n[3]; pU[o + 9] = n[4];
-        pU[o + 10] = lst; pU[o + 11] = nPan; pU[o + 12] = nBlk; pU[o + 13] = n[0] + n[1] + n[2] + n[3] + n[4] + nPan;
+      if (!nRec) return null;
+      const nSrc = srcL.length, sb = new ArrayBuffer(nSrc * 64), sF = new Float32Array(sb), sU = new Uint32Array(sb);
+      srcL.forEach((v, s) => { const o = s * 16; for (let k = 0; k < 6; k++) sF[o + k] = v[k]; sU[o + 6] = v[6]; sU[o + 7] = v[7]; sU[o + 8] = nxI; sU[o + 9] = nyI; sU[o + 10] = nzI; });
+      // the scene: radiators, flat panels, absorber boxes (each with its own frame)
+      const panels = rm.panels || [], blocks = rm.blocks || [], SC = { floor: 0, ceil: 1, back: 2, left: 3, right: 4 };
+      const radOff = 0, panOff = nR * 4, blkOff = panOff + panels.length * 8, scene = new ArrayBuffer(Math.max(16, (blkOff + blocks.length * 24) * 4)), eF = new Float32Array(scene), eU = new Uint32Array(scene);
+      radL.forEach(([st, cn, a], i) => { eU[radOff + i * 4] = st; eU[radOff + i * 4 + 1] = cn; eF[radOff + i * 4 + 2] = a; });
+      panels.forEach((q, i) => { const o = panOff + i * 8; eF[o] = SC[q.surf] != null ? SC[q.surf] : 9; eF[o + 1] = q.u; eF[o + 2] = q.v; eF[o + 3] = q.w; eF[o + 4] = q.h; eF[o + 5] = !q.pan && !q.tilt && !q.nolayer ? 1 : 0; eF[o + 6] = q.blk != null ? q.blk : -1; });
+      blocks.forEach((bx, j) => {
+        const o = blkOff + j * 24;
+        [bx.x0, bx.x1, bx.y0, bx.y1, bx.z0, bx.z1].forEach((v, k) => { eF[o + k] = v; });
+        let cc = [0, 0, 0], L = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+        if (bx.M) { cc = bx.c; L = [0, 1, 2].map((r) => [0, 1, 2].map((k) => bx.M[k][r])); }   // the inverse turn: M transposed
+        else if (bx.rot) { const R = bx.rot; cc = [R.px, R.py, bx.zc]; L = [[R.ct * R.cp, R.st, R.ct * R.sp], [-R.st * R.cp, R.ct, -R.st * R.sp], [-R.sp, 0, R.cp]]; }   // unrotPt as a matrix
+        eF[o + 6] = cc[0]; eF[o + 7] = cc[1]; eF[o + 8] = cc[2]; L.forEach((row, r) => row.forEach((v, k) => { eF[o + 9 + r * 3 + k] = v; }));
+        eF[o + 18] = bx.frac != null ? bx.frac : 1; eF[o + 19] = bx.kind === 'shelf' ? 1 : bx.kind === 'couch' ? 2 : 0;
+        eF[o + 20] = bx.full != null ? bx.full : 0.9; eF[o + 21] = bx.face || 600; eF[o + 22] = HG.fiberProps(bx.dens || 48).sigma; eF[o + 23] = bx.dens || 48;
       });
-      // per frequency tables
-      const nPanel = rm.panels.length, nCplx = Math.max(1, nPanel + pairL.length);
-      const fsA = new Float32Array(nF * 2), surf = new Float32Array(nF * 4 * RNB * RNP), cplx = new Float32Array(nF * nCplx * 2);
+      // per frequency: the scattering, each surface's impedance, each panel's reflection
+      const nPanel = panels.length, fq = new Float32Array(nF * 8), cplx = new Float32Array(Math.max(2, nF * nPanel * 2));
       freqs.forEach((f, fi) => {
-        fsA[fi * 2] = f; fsA[fi * 2 + 1] = scatOf(f);
-        surfTabs(rm, f).forEach((t, s) => surf.set(t, (fi * 4 + s) * RNB * RNP));
-        const pr = panelRs(rm, f); pr.forEach((z, q) => { cplx[(fi * nCplx + q) * 2] = z.r; cplx[(fi * nCplx + q) * 2 + 1] = z.i; });
-        pairL.forEach(([j, Lb], q) => { const z = blockT(rm, j, Lb, f), o = (fi * nCplx + nPanel + q) * 2; cplx[o] = z.r; cplx[o + 1] = z.i; });
+        const o = fi * 8; fq[o] = f; fq[o + 1] = scatOf(f);
+        ['floor', 'ceil', 'wall', 'sides'].forEach((sf, s) => { fq[o + 2 + s] = zOf(alphaOf(rm.mat[sf], f)); });
+        if (nPanel) panelRs(rm, f).forEach((z, q) => { cplx[(fi * nPanel + q) * 2] = z.r; cplx[(fi * nPanel + q) * 2 + 1] = z.i; });
       });
+      const par = new ArrayBuffer(96), pU = new Uint32Array(par), pF = new Float32Array(par);
+      [nR, nF, nSrc, nPanel, blocks.length, panOff, blkOff, radOff, nRec, N, order, (rm.wall ? 1 : 0) | (rm.floor ? 2 : 0) | (rm.ceil ? 4 : 0) | (rm.sides ? 8 : 0)].forEach((v, k) => { pU[k] = v; });
+      [rm.xw, rm.side || 1, rm.yf, rm.yc, rm.H, rm.Wr, mc.x, mc.y, mz, r0, c, geo.free].forEach((v, k) => { pF[12 + k] = v; });
       const dev = GPU.dev, U = GPUBufferUsage;
       const buf = (arr, usage = U.STORAGE) => { const b = dev.createBuffer({ size: Math.max(16, Math.ceil(arr.byteLength / 16) * 16), usage: usage | U.COPY_DST }); dev.queue.writeBuffer(b, 0, arr); return b; };
-      const par = new ArrayBuffer(32), parU = new Uint32Array(par), parF = new Float32Array(par);
-      parU[0] = nR; parU[1] = nF; parU[2] = nCplx; parU[3] = nPanel; parF[4] = c; parF[5] = r0; parF[6] = geo.free; parF[7] = 0;
-      const outSize = nR * nF * 16, out = dev.createBuffer({ size: outSize, usage: U.STORAGE | U.COPY_SRC }), read = dev.createBuffer({ size: outSize, usage: U.MAP_READ | U.COPY_DST });
-      const bufs = [buf(par, U.UNIFORM), buf(fsA), buf(rF), buf(pF), buf(new Uint32Array(lists.length ? lists : [0])), buf(surf), buf(cplx), buf(PIST32 || (PIST32 = Float32Array.from(PIST))), out];
-      const bg = dev.createBindGroup({ layout: GPU.pipe.getBindGroupLayout(0), entries: bufs.map((b, i) => ({ binding: i, resource: { buffer: b } })) });
-      const enc = dev.createCommandEncoder(), pass = enc.beginComputePass();
-      pass.setPipeline(GPU.pipe); pass.setBindGroup(0, bg); pass.dispatchWorkgroups(Math.ceil(nR * nF / 64)); pass.end();
+      const outSize = nR * nF * 16;
+      const recs = dev.createBuffer({ size: nRec * GPU_RS * 4, usage: U.STORAGE });
+      const out = dev.createBuffer({ size: outSize, usage: U.STORAGE | U.COPY_SRC }), read = dev.createBuffer({ size: outSize, usage: U.MAP_READ | U.COPY_DST });
+      const bufs = [buf(par, U.UNIFORM), buf(fq), buf(sb), buf(scene), buf(cplx), buf(PIST32 || (PIST32 = Float32Array.from(PIST))), recs, out];
+      const bg = dev.createBindGroup({ layout: GPU.bgl, entries: bufs.map((b, i) => ({ binding: i, resource: { buffer: b } })) });
+      const enc = dev.createCommandEncoder();
+      let pass = enc.beginComputePass(); pass.setPipeline(GPU.trace); pass.setBindGroup(0, bg); pass.dispatchWorkgroups(Math.ceil(per / 64), nSrc); pass.end();
+      const nWG = nR * nF; pass = enc.beginComputePass(); pass.setPipeline(GPU.sum); pass.setBindGroup(0, bg); pass.dispatchWorkgroups(Math.min(nWG, 65535), Math.ceil(nWG / 65535)); pass.end();
       enc.copyBufferToBuffer(out, 0, read, 0, outSize); dev.queue.submit([enc.finish()]);
       await read.mapAsync(GPUMapMode.READ); const data = new Float32Array(read.getMappedRange().slice(0)); read.unmap();
       bufs.forEach((b) => b.destroy()); read.destroy();
