@@ -1228,7 +1228,10 @@
     if (!A || !A.net || !A.net.drivers.length) return;
     const myGen = gen;
     tTimer = setTimeout(() => {
-      const N = 8192, fs = 4096, df = fs / N, half = N / 2, fTop = 1200;
+      // as far up as the SPL graph's range (and a quarter past it, faded out): 0.5 Hz steps up to 1 kHz, 1 Hz beyond
+      const fEnd = Math.min(20000, fRange()[1]), fTop = Math.min(24000, fEnd * 1.25);
+      let fs = 4096; while (fs < 2.2 * fTop) fs *= 2;
+      const N = fEnd <= 1000 ? 2 * fs : fs, df = fs / N, half = N / 2, fFade = fEnd <= 1000 ? Math.min(800, fEnd) : fEnd;
       const Pp = HC.prepare(A.net);
       const Hre = new Float64Array(N), Him = new Float64Array(N);
       // the Decay tab: every cabinet together at the mic (each with its own DSP and amp, in the room with its panels)
@@ -1245,7 +1248,7 @@
           if (f > fTop) break;
           const s = solveCab(Pp, f, design);
           let p = HC.mul(curGeo ? micP(s, curGeo, f) : HC.scl(s.pff, copiesOf(design)), xoverH(f));
-          const taper = f > 800 ? 0.5 * (1 + Math.cos(Math.PI * (f - 800) / (fTop - 800))) : 1;
+          const taper = f > fFade ? 0.5 * (1 + Math.cos(Math.PI * (f - fFade) / (fTop - fFade))) : 1;
           Hre[k] = p.r * taper; Him[k] = p.i * taper;
           if (all) {
             let sr = mainOn ? p.r * ka : 0, si = mainOn ? p.i * ka : 0;
@@ -1276,7 +1279,8 @@
   }
   const decayMs = () => Math.max(20, Math.min(1000, +UI.decayMs || 120));   // the Decay tab's time range
   function computeCSD(ir, fs, rangeMs = decayMs()) {
-    const NF = 8192, slices = [], nSl = 60, tStep = rangeMs / 1000 / (nSl - 1), win = Math.round(0.4 * fs);   // 60 slices over the range
+    const win = Math.round(0.4 * fs); let NF = 8192; while (NF < win) NF *= 2;   // a 0.4 s window, whatever the sample rate
+    const slices = [], nSl = 60, tStep = rangeMs / 1000 / (nSl - 1);   // 60 slices over the range
     let ref = 0;
     for (let s = 0; s < nSl; s++) {
       const t0 = Math.round(s * tStep * fs);
@@ -1291,7 +1295,7 @@
       if (s === 0) ref = Math.max(...mag.slice(1, Math.round(400 / (fs / NF))));
       slices.push(mag);
     }
-    return { slices, ref, df: fs / NF, tStep };
+    return { slices, ref, df: fs / NF, tStep, fMax: fs / 2.2 };
   }
 
   // ---------------------------------------------------------------- tools / interaction state
@@ -3202,7 +3206,7 @@
   }
   function drawDecay(c, W, H) {
     const csd = T.csd, L = 46, Rr = 14, Tp = 12, B = 30, pw = W - L - Rr, ph = H - Tp - B;
-    const f0 = Math.max(10, fRange()[0]), f1 = Math.min(500, fRange()[1]);
+    const f0 = Math.max(10, fRange()[0]), f1 = Math.min(fRange()[1], csd.fMax || 1e9);   // the SPL graph's range (as far as the time response reaches)
     const nT = csd.slices.length, img = c.createImageData(Math.max(1, Math.floor(pw * view.dpr)), Math.max(1, Math.floor(ph * view.dpr)));
     const ramp = (v) => { // v 0..1 -> perceptual-ish blue-teal-yellow
       const stops = [[16, 24, 48], [33, 84, 160], [31, 143, 134], [214, 196, 72], [252, 245, 210]];
@@ -3581,7 +3585,7 @@
       A.onchange = B.onchange = () => saveUI();
       paint();
     }
-    const fr = $('fRangeSel'); fr.value = fRange().join(','); fr.onchange = () => { design.fRange = fr.value.split(',').map(Number); drawChart(); };
+    const fr = $('fRangeSel'); fr.value = fRange().join(','); fr.onchange = () => { design.fRange = fr.value.split(',').map(Number); drawChart(); scheduleTransient(); };   // the Step and Decay tabs reach as far up as this
     $('pinBtn').onclick = () => { if (!R) return; pins.push({ name: `${design.name} #${pins.length + 1}`, f: R.f, spl: R.spl.slice(), ze: R.ze.slice(), x: R.x.slice(), gd: R.gd.slice(), max: R.maxSpl.slice() }); if (pins.length > 5) pins.shift(); drawChart(); refreshLegend(); };
     if ($('clrPins')) $('clrPins').onclick = () => { pins = []; ghost = null; drawChart(); refreshLegend(); widthNote(); };
   }
