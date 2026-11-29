@@ -9,4 +9,4 @@ http.createServer((req, res) => {
   const type = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.json': 'application/json' }[path.extname(f)] || 'application/octet-stream';
   res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-store' });
   fs.createReadStream(f).pipe(res);
-}).listen(8765, () => console.log('Slice Horn Lab at http://localhost:8765/'));
+}).listen(+process.env.PORT || 8765, () => console.log('Slice Horn Lab at http://localhost:' + (+process.env.PORT || 8765) + '/'));

@@ -1,0 +1,26 @@
+{
+  "_about": "High-frequency horns and the compression drivers that screw onto them. Lengths in mm, areas in cm2. Horn: throat (diameter), mouth opening inside the flange (W x H), flange (W x H), L = flare length from the driver's exit to the mouth plane, depth = overall depth behind the flange face, covH x covV = rated -6 dB coverage (degrees), cut = baffle cutout (front mount), disp = volume it displaces behind the baffle (L). Compression driver: the Hornresp set (Re, Le mH, Bl T*m, Sd cm2, Mmd g, Cms m/N, Rms N*s/m) plus Vtc (front chamber, cm3) and the exit it screws on with (Exit diameter, ExitL its length).",
+  "horns": [
+    {
+      "k": "Selenium HC23-25", "b": "Selenium", "m": "HC23-25",
+      "src": "Selenium HC23-25 spec sheet (rev 02, 06/10)", "url": "https://www.parts-express.com/pedocs/specs/264-318--hc23-25-spec-sheet.pdf",
+      "throat": 25, "thread": "1-3/8\"-18 TPI screw-on",
+      "mouthW": 220, "mouthH": 95, "flangeW": 254, "flangeH": 128, "flangeT": 6,
+      "L": 126, "depth": 145, "collar": 50, "collarL": 40, "flare": "exp",
+      "covH": 100, "covV": 40, "Q": 12, "DI": 11, "fLow": 600,
+      "cutW": 220, "cutH": 85, "disp": 0.6,
+      "notes": "Plastic exponential horn. Mouth opening 220 x 95 inside its 254 x 128 flange (the 95 and 220 on the front-view drawing, and the 220 x 85 cutout the body passes through); 145 mm deep, of which the driver's 19 mm threaded nose sits in the collar, so about 126 mm of flare from the driver's exit to the mouth. 100 x 40 degrees, Q 12, DI 11 dB, 106 dB 1 W / 1 m with a DT150 OEM driver (2-8 kHz), -6 dB 1.5-15 kHz, 600 Hz lowest crossover (with a D250)."
+    }
+  ],
+  "drivers": [
+    {
+      "k": "CD:Selenium D220Ti", "b": "Selenium", "m": "D220Ti", "type": "cd", "size": 1,
+      "src": "Selenium datasheet (fitted)", "url": "https://www.parts-express.com/pedocs/specs/264-270-d220ti-spec-sheet.pdf",
+      "Re": 6.0, "Le": 0.068, "Bl": 4.16, "Sd": 15.5, "Mmd": 0.59, "Cms": 3.73e-5, "Rms": 1.2, "Vtc": 0.5,
+      "Exit": 25, "ExitL": 19, "Z": 8, "Pe": 23,
+      "dims": { "outer_dia": 115, "depth_total": 71, "nose": 19, "body": 52 },
+      "fit": "The sheet gives Re 6.0, 1.60 T gap flux, a 44 mm coil wound with 2.6 m of wire, and plane-wave-tube curves (116 dB at 1 mW referenced to a 25 mm tube, impedance peak about 12 ohm near 850 Hz). Bl = 1.60 T x 2.6 m; Sd for a 44 mm dome; Mmd, Cms (with its own back chamber), Rms, Le and the front chamber fitted to the tube curves: within about 1.5 dB from 200 Hz to 7 kHz. Its second impedance bump near 2.5 kHz (phase plug / tube) is not in this lumped model.",
+      "notes": "1 inch exit, 44 mm titanium dome, ferrite. 109 dB 1 W / 1 m on the HL14-25 horn (1.2-15 kHz). 23 W AES with a 1.5 kHz 12 dB/oct high-pass (27 W at 2 kHz), 1.5 kHz lowest crossover. 115 mm across, 52 mm body plus a 19 mm 1-3/8\"-18 nose."
+    }
+  ]
+}

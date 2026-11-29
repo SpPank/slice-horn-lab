@@ -136,7 +136,7 @@ Every curve in the legend under the graph has a tick box: untick it to hide that
 
 ### The microphone
 
-One microphone serves every cabinet in the project. It's the purple mic in the drawing, and it starts **1 m out from the sub's front port or mouth** (the sub is the cabinet with the most cone area). The SPL graph, the stack, group delay and the step / decay tabs all show what that mic hears. Each mouth, port and open cone (a sealed box, a vented box's woofer, a direct-radiating top) counts from where it really is, with its own distance and arrival time. So moving a driver, a port or a whole cabinet changes the response the way it would on a real measurement: path differences between cone and port, sub and top, cabinet and cabinet.
+One microphone serves every cabinet in the project. It's the purple mic in the drawing, and it starts **1 m out from the sub's front port or mouth** (the sub is the cabinet with the most cone area). Only the mic curves hear the room: on the SPL graph each cabinet's curve and the stack stay as they are with the mic off (Hornresp's 1 m response, the copies in phase), and the room shows in the **Mic** curve (Omni or Cardioid), in the **volume average** and its spread (Spatial average), or in each NPC's ears (Dancing sim). Every cabinet that isn't hidden plays into the mic curves; a measurement is lined up with the mic curve. The step and decay tabs show what the mic hears. Each mouth, port and open cone (a sealed box, a vented box's woofer, a direct-radiating top) counts from where it really is, with its own distance and arrival time. So moving a driver, a port or a whole cabinet changes the response the way it would on a real measurement: path differences between cone and port, sub and top, cabinet and cabinet.
 
 - **Drag the mic** anywhere in the side view (it sits on the cabinets' middle plane). The **Mic** bar above the DSP says where it is; **Back to 1 m from the sub** puts it back, and from then on it follows the sub's port as you edit.
 - Time zero is sound leaving the sub's port, so a mic 1 m out reads like the usual 1 m response.
@@ -244,6 +244,41 @@ You review every value before saving. Imported drivers appear under **Brand → 
 
 **Driver panel**: select a driver to see and edit its T/S parameters, the number of drivers and wiring, and the **Advanced driver model (Hornresp)** section (semi-inductance voice coil and frequency-dependent damping). Editing makes a copy of the driver inside your design, so the library stays untouched.
 
+### Horns and compression drivers
+
+Compression drivers are in the same library (Size → **Compression drivers**, or Brand → Selenium). Each one screws onto a horn from the horn library (`data/horns.json`). The first pair is the **Selenium D220Ti** on the **Selenium HC23-25**. **Start from → Horn + compression driver** gives you a small box with the pair on its baffle and a 1.5 kHz Linkwitz-Riley high-pass. To stack it on a sub or a top, use **+ Cabinet → preset**.
+
+**How it is simulated.** The chain runs from the diaphragm to its front chamber (Vtc), then the driver's exit (25 mm × 19 mm for the D220Ti), then the horn (an exponential flare from its throat to its mouth), then the mouth radiating from the board's front face. That is the same chain you would type into Hornresp. The back is sealed in the driver's own cover, so the box behind the baffle doesn't load it. The horn and driver take up their displaced volume in whatever chamber they sit in.
+
+**Driver panel** for a compression driver shows:
+- the horn (or none: the bare exit),
+- **Turned 90°** (wide side up and down),
+- the horn's mouth, flare, cutoff, coverage and cutout,
+- the Hornresp set: Re, Le, Bl, Sd, Mmd, Cms (with its back chamber), Rms, the front chamber, and the exit.
+
+**Directivity at the mic.** A horn is not a piston. Its pattern comes from its rated coverage: the HC23-25 is 100° wide and 40° tall, with −6 dB at the edge of coverage and −24 dB at twice the angle. Where the mouth is too small to hold that angle, the pattern widens to what the mouth can hold (Keele's rule, sin a = 3.79/kD across each side of the mouth). So the HC23-25 holds 100° wide from about 1.2 kHz, but only reaches 40° tall above about 6.4 kHz. Below that it is wider.
+
+The on-axis level includes the horn's forward gain: p² = ρcWQ/4πr², with Q from that pattern, which works out to about 12 for the HC23-25 (DI 11 dB, as its sheet says). The SPL chart with the mic off is still Hornresp's power response, with no forward gain. All of this runs on the GPU too, and the GPU agrees with the CPU to 0.001 dB.
+
+**Where the numbers come from.**
+
+*HC23-25*: from its spec sheet.
+- The mouth is the 220 × 95 mm opening inside the 254 × 128 mm flange.
+- The flare is 126 mm, from the driver's exit to the mouth plane: the horn is 145 mm deep, less the 19 mm nose that screws into its collar.
+- That gives an exponential flare with a cutoff of about 815 Hz. Its internal volume (0.68 L) is close to the 0.6 L the sheet says the horn displaces.
+
+*D220Ti*: the sheet has no T/S table.
+- Bl = 1.60 T gap flux × 2.6 m of wire = 4.16 T·m, both from the sheet. Sd = 15.5 cm² for its 44 mm dome.
+- Mmd 0.59 g, Cms 3.73e-5 m/N (diaphragm resonance about 1.07 kHz with its back chamber), Rms 1.2, Le 0.068 mH and a 0.5 cm³ front chamber were fitted to its plane-wave-tube curves.
+- The fit is within about 1.5 dB from 200 Hz to 7 kHz. The tube impedance's second bump near 2.5 kHz (phase plug or tube) is not in this lumped model.
+
+**Check.** On the HC23-25 at 1 W / 1 m into 8 Ω (2.83 V), the sim gives about 108–110 dB on axis from 1.5 to 3 kHz, falling to about 98 dB at 10 kHz. The sheets give 109 dB for the D220Ti on its own HL14-25 horn, and 106 dB for the HC23-25 with a DT150.
+
+**Limits.**
+- An exponential horn keeps narrowing at the top of its range. The sim holds the rated coverage there instead, so on-axis above about 6 kHz reads a little low.
+- Diaphragm break-up above about 7 kHz is not modelled.
+- More horns and drivers go in `data/horns.json`.
+
 ---
 
 ## Design settings
@@ -323,7 +358,7 @@ Room surfaces absorb according to how they're built, down through the bass. Gyps
 
 ### Directivity and scattering
 
-Each radiator (cone, port, mouth) sends sound off like a flat piston of its own area: the same in every direction while it is small next to the wavelength, narrowing as the frequency rises (2·J₁(ka·sinθ)/(ka·sinθ) in front; behind the box the level fades as ka grows). Every path to the mic, reflections included, gets the level for the direction it leaves the source in (a reflection's image faces the mirrored way), and each copy faces where its tilt and pan point it.
+Each radiator (cone, port, mouth) sends sound off like a flat piston of its own area (a horn on a compression driver uses its rated coverage instead: see **Horns and compression drivers**): the same in every direction while it is small next to the wavelength, narrowing as the frequency rises (2·J₁(ka·sinθ)/(ka·sinθ) in front; behind the box the level fades as ka grows). Every path to the mic, reflections included, gets the level for the direction it leaves the source in (a reflection's image faces the mirrored way), and each copy faces where its tilt and pan point it.
 
 Room surfaces also **scatter**: each bounce sends a share of its energy off in all directions instead of the mirror one, rising with frequency (s_max·x²/(1+x²), x = f/500 Hz). That share leaves the mirror path and comes back as diffuse energy with no phase of its own, so it fills the deepest interference dips the way furniture, trim and uneven walls do in a real room. The Mic bar's **Scattering** sets s_max: bare walls 0.1, a furnished room 0.3 (default), cluttered 0.5. At bass it hardly acts; above a few hundred hertz it takes the sim's 30 dB slots down to what a measurement shows. (When cabinets are stacked, each cabinet's diffuse part is folded into its own level, so between cabinets it is summed with their phase: a small approximation.)
 
@@ -341,7 +376,7 @@ The room's effect on each radiator (all paths, delays, bounces, panels, absorber
 
 ### Room sim 6th order (the starting project)
 
-A first visit opens **Room sim 6th order**: a 6th-order bandpass sub pair and a pair of tops in a furnished room (bookshelf, corner traps, a cloud, wall panels and a couch) with two NPC Mics, one dancing and one on the couch, heard through **Dancing sim**, from data/default_design.json; the sub's paths have rounded ends, and a first visit opens with the side view stacked above the 3-D view. Pick it again from **Start from** at any time; it replaces the whole project. The previous starting design is listed as **18in Tapped Horn**.
+A first visit opens **Room sim 6th order**: a 6th-order bandpass sub pair and a pair of 2-way tops (an Eminence Deltalite II 2510 with a Selenium D220Ti on an HC23-25 horn above it, on a 1.6 kHz passive crossover) in a furnished room (bookshelf, corner traps, a cloud, wall panels and a couch) with two NPC Mics, one dancing and one on the couch, heard through **Dancing sim**, from data/default_design.json; the sub's paths have rounded ends, and a first visit opens with the side view stacked above the 3-D view. Pick it again from **Start from** at any time; it replaces the whole project. The previous starting design is listed as **18in Tapped Horn**.
 
 ### Room depth
 

@@ -680,9 +680,9 @@
         const pj = projectToChannel(P, pr.x, pr.y);
         return { kind: 'path', path: P.src.id, s: pj.s, x: pj.x, y: pj.y };
       };
-      const info = { d, spec, front: side(f), rear: side(r), nx, ny };
+      const info = { d, spec, front: side(f), rear: side(r), nx, ny, horn: spec && spec.cd && lib.horn ? lib.horn(d) : null };
       if (!spec) warnings.push(`Driver ${d.id}: no driver selected.`);
-      if (info.front.kind === 'blocked' || info.rear.kind === 'blocked') warnings.push(`Driver ${d.id}: one side is blocked by a panel.`);
+      if (info.front.kind === 'blocked' || (info.rear.kind === 'blocked' && !(spec && spec.cd))) warnings.push(`Driver ${d.id}: ${spec && spec.cd ? 'its horn mouth' : 'one side'} is blocked by a panel.`);   // a compression driver's back is sealed
       if (spec && d.disp == null && spec.disp) d._disp = spec.disp;
       return info;
     });
@@ -814,6 +814,25 @@
     driverInfo.forEach((di) => {
       if (!di.spec) return;
       const side = (sd) => sd.kind === 'air' ? 'air' : sd.kind === 'chamber' ? chamberNode(sd.label) : sd.kind === 'path' ? nodeAt(sd.path, sd.s) : null;
+      if (di.spec.cd) {   // a compression driver: diaphragm -> front chamber -> its exit -> the horn -> the mouth on the board's front face
+        const cd = di.spec.cd, hn = di.horn, id = di.d.id, St = Math.PI * Math.pow(cd.exit / 2000, 2);
+        const F = mk(`D${id}f`), T = mk(`D${id}t`), M = mk(`D${id}m`), Rn = mk(`D${id}r`);
+        if (cd.Vtc > 0) net.chambers.push({ node: F, V: cd.Vtc * 1e-6 });
+        if (cd.exitL > 0) net.ducts.push({ a: F, b: T, pieces: [{ type: 'cyl', S1: St, S2: St, L: cd.exitL / 1000, P1: Math.PI * cd.exit / 1000, P2: Math.PI * cd.exit / 1000 }], loss: lossMul });
+        else unite(F, T);
+        let Sm = St;
+        if (hn) {
+          const S1 = Math.PI * Math.pow(hn.throat / 2000, 2); Sm = hn.mouthW * hn.mouthH / 1e6;
+          net.ducts.push({ a: T, b: M, pieces: [{ type: hn.flare === 'con' ? 'con' : 'exp', S1, S2: Sm, L: hn.L / 1000, P1: Math.PI * hn.throat / 1000, P2: 2 * (hn.mouthW + hn.mouthH) / 1000 }], loss: lossMul, horn: id });
+        } else unite(T, M);
+        net.lumped.push({ a: Rn, b: 'gnd', Z: () => ({ r: 1e-3, i: 0 }) });   // its back is sealed in its own cover (part of Cms): no load
+        if (di.front.kind === 'air') net.radiators.push({ node: M, S: Sm, label: hn ? 'horn mouth' : 'driver exit', did: id, horn: hn ? { w: hn.mouthW, h: hn.mouthH, cH: hn.covH, cV: hn.covV, rot: !!di.d.hrot } : null });
+        else { const fN = side(di.front); if (fN) unite(M, fN); }
+        net.drivers.push({ front: F, rear: Rn, d: di.spec, n: di.d.n || 1, wiring: di.d.wiring || 'parallel', id });
+        const disp = di.d.disp != null ? di.d.disp : (hn ? hn.disp || 0 : 0) + (cd.disp || 0);
+        if (di.rear.kind === 'chamber' && disp) dispByChamber.set(di.rear.label, (dispByChamber.get(di.rear.label) || 0) + disp * (di.d.n || 1));
+        return;
+      }
       const fN = side(di.front), rN = side(di.rear);
       if (!fN || !rN) return;
       net.drivers.push({ front: fN, rear: rN, d: di.spec, n: di.d.n || 1, wiring: di.d.wiring || 'parallel', id: di.d.id });

@@ -229,6 +229,13 @@
   /** Convert published T/S parameters to the Hornresp-style set.
    *  in: {Fs, Qes, Qms, Vas(L), Re, Le(mH), Sd(cm2), Mms(g)?, Bl?, Xmax(mm)}  */
   function tsToDriver(t, air = AIR) {
+    // a compression driver comes as the Hornresp set itself (its diaphragm's own mass: no free-air load to take off),
+    // with its front chamber and the exit it screws on with
+    if (t.Mmd > 0 && t.Cms > 0 && t.Bl > 0 && t.Rms > 0) {
+      const o = { Sd: t.Sd, Bl: t.Bl, Cms: t.Cms, Rms: t.Rms, Mmd: t.Mmd, Le: t.Le || 0, Re: t.Re, Xmax: t.Xmax || 0, Pmax: t.Pmax || 0, adv: t.adv };
+      if (t.type === 'cd') o.cd = { Vtc: t.Vtc || 0, exit: t.Exit || 25, exitL: t.ExitL || 0 };
+      return o;
+    }
     const Sd = t.Sd / 1e4, ws = 2 * Math.PI * t.Fs;
     let Cms, Mms;
     // Published Mms is usually the most reliable mass figure (Hornresp's driver tool uses it too)
@@ -247,7 +254,7 @@
   /** Inverse: Hornresp set -> T/S for display. */
   function driverToTS(d, air = AIR) {
     const Sd = d.Sd / 1e4, a = Math.sqrt(Sd / Math.PI);
-    const Mms = d.Mmd / 1000 + 2 * (8 / 3) * air.rho * a * a * a;
+    const Mms = d.Mmd / 1000 + (d.cd ? 0 : 2 * (8 / 3) * air.rho * a * a * a);   // a compression driver's diaphragm has no free-air load
     const ws = 1 / Math.sqrt(Mms * d.Cms);
     return {
       Fs: ws / (2 * Math.PI), Qms: ws * Mms / d.Rms, Qes: ws * Mms * d.Re / (d.Bl * d.Bl),

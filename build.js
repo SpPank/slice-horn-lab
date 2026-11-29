@@ -85,6 +85,13 @@ try {
   for (const d of lib) if (!d.prof) { const sib = (withProf.get(base(d)) || []).find((q) => fit(d, q)); if (sib) { d.prof = sib.prof; shared++; } }
   console.log(`outlines shared between impedance variants: ${shared}`);
 }
+// horns and compression drivers (data/horns.json): the drivers join the library, the horns go in a list of their own
+let hornJs = '', cdCount = 0;
+try {
+  const hj = JSON.parse(fs.readFileSync(path.join(root, 'data', 'horns.json'), 'utf8'));
+  for (const d of hj.drivers || []) { lib.push(d); cdCount++; }
+  hornJs = 'window.HORN_LIB=' + JSON.stringify(hj.horns || []) + ';';
+} catch (e) { console.warn('no horns.json:', e.message); }
 for (const d of lib) for (const k of Object.keys(d)) if (d[k] === undefined) delete d[k];
 let defJs = '';
 try { const dd = JSON.parse(fs.readFileSync(path.join(root, 'data', 'default_design.json'), 'utf8')); defJs = 'window.DEFAULT_PROJECT=' + JSON.stringify(dd) + ';'; } catch (e) { console.warn('no default_design.json:', e.message); }
@@ -93,7 +100,7 @@ try {
   const rdc = (f) => JSON.parse(fs.readFileSync(path.join(root, 'data', f), 'utf8'));
   npcJs = 'window.NPC_CLIPS=' + JSON.stringify({ dance01f03: rdc('npc_dance01_flavor03.json'), dance01f01: rdc('npc_dance01_flavor01.json'), couchM01: rdc('npc_couch_m01.json'), couchM02: rdc('npc_couch_m02.json') }) + ';';
 } catch (e) { console.warn('no NPC clip:', e.message); }
-const libJs = 'window.DRIVER_LIB=' + JSON.stringify(lib) + ';' + defJs + npcJs;
+const libJs = 'window.DRIVER_LIB=' + JSON.stringify(lib) + ';' + hornJs + defJs + npcJs;
 
 const page = rd('src/template.html')
   .replace('/*LIB*/', () => libJs)
@@ -109,4 +116,4 @@ const full = '<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\
 fs.writeFileSync(path.join(root, 'SliceHornLab.html'), full);
 fs.writeFileSync(path.join(root, 'index.html'), full);   // GitHub Pages entry point
 console.log(`drawing profiles: ${lib.filter((d) => d.prof).length}`);
-console.log(`built: ${lib.length} drivers (${peCount} from Parts Express, ${mfrCount} from manufacturer sites), ${(full.length / 1024).toFixed(0)} KB`);
+console.log(`built: ${lib.length} drivers (${peCount} from Parts Express, ${mfrCount} from manufacturer sites, ${cdCount} compression drivers), ${(full.length / 1024).toFixed(0)} KB`);

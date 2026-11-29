@@ -24,7 +24,12 @@
     return m;
   }
 
-  /** A rectangle (s0..s1 along the board, x0..x1 across the width) with round holes, as triangles. P(s, x) -> world point. */
+  /** a hole's edge at angle a from its centre: a circle of radius r, or (rect) a rectangle rs along the board by rx across */
+  const holeR = (h, a) => { if (!h.rect) return h.r; const c = Math.abs(Math.cos(a)), s = Math.abs(Math.sin(a)); return Math.min(c > 1e-9 ? h.rs / c : Infinity, s > 1e-9 ? h.rx / s : Infinity); };
+  const ext = (h, k) => (h.rect ? (k === 's' ? h.rs : h.rx) : h.r);   // its half-size along the board (s) or across (x)
+  /** the angles round a hole: N even steps, plus a rectangle's corners */
+  const holeAngs = (h, N) => { const a = []; for (let i = 0; i < N; i++) a.push(i / N * 2 * Math.PI); if (h.rect) for (const [cs, sn] of [[1, 1], [-1, 1], [-1, -1], [1, -1]]) { let q = Math.atan2(sn * h.rx, cs * h.rs); if (q < 0) q += 2 * Math.PI; a.push(q); } return a.sort((p, q) => p - q); };
+  /** A rectangle (s0..s1 along the board, x0..x1 across the width) with holes (round, or rect), as triangles. P(s, x) -> world point. */
   function rectWithHoles(m, P, s0, s1, x0, x1, hs) {
     const plain = () => m.quad(P(s0, x0), P(s1, x0), P(s1, x1), P(s0, x1));
     if (!hs.length) { plain(); return; }
@@ -32,7 +37,7 @@
       for (const k of ['s', 'x']) {
         const srt = hs.slice().sort((a, b) => a[k] - b[k]);
         for (let i = 0; i < srt.length - 1; i++) {
-          const lo = Math.max(...srt.slice(0, i + 1).map((h) => h[k] + h.r)), hi = Math.min(...srt.slice(i + 1).map((h) => h[k] - h.r));
+          const lo = Math.max(...srt.slice(0, i + 1).map((h) => h[k] + ext(h, k))), hi = Math.min(...srt.slice(i + 1).map((h) => h[k] - ext(h, k)));
           if (hi <= lo) continue;
           const cut = (lo + hi) / 2, a = srt.slice(0, i + 1), b = srt.slice(i + 1);
           if (k === 's') { rectWithHoles(m, P, s0, cut, x0, x1, a); rectWithHoles(m, P, cut, s1, x0, x1, b); }
@@ -42,8 +47,7 @@
       }
       plain(); return;
     }
-    const h = hs[0], N = 48, angs = [];
-    for (let i = 0; i < N; i++) angs.push(i / N * 2 * Math.PI);
+    const h = hs[0], N = 48, angs = holeAngs(h, N);
     for (const [cs, cx] of [[s0, x0], [s1, x0], [s1, x1], [s0, x1]]) { let a = Math.atan2(cx - h.x, cs - h.s); if (a < 0) a += 2 * Math.PI; angs.push(a); }
     angs.sort((a, b) => a - b);
     const edge = (a) => {
@@ -52,7 +56,7 @@
       if (s > 1e-9) t = Math.min(t, (x1 - h.x) / s); if (s < -1e-9) t = Math.min(t, (x0 - h.x) / s);
       return P(h.s + c * t, h.x + s * t);
     };
-    const circ = (a) => P(h.s + h.r * Math.cos(a), h.x + h.r * Math.sin(a));
+    const circ = (a) => { const r = holeR(h, a); return P(h.s + r * Math.cos(a), h.x + r * Math.sin(a)); };
     for (let i = 0; i < angs.length; i++) {
       const a0 = angs[i], a1 = angs[(i + 1) % angs.length];
       if (Math.abs(a1 - a0) < 1e-9) continue;
@@ -70,18 +74,18 @@
     const hs = [], pad = 2;
     for (const h of holes) {
       const s = faces.map((f) => (h.x - f.a[0]) * ux + (h.y - f.a[1]) * uy);
-      if (s.every((v, i) => v - h.r > pad && v + h.r < faces[i].len - pad) && h.cx - h.r > x0 + pad && h.cx + h.r < x1 - pad) hs.push({ s, cx: h.cx, r: h.r });
+      const hh = { r: h.r, rect: !!h.rect, rs: h.rs || h.r, rx: h.rx || h.r };
+      if (s.every((v, i) => v - ext(hh, 's') > pad && v + ext(hh, 's') < faces[i].len - pad) && h.cx - ext(hh, 'x') > x0 + pad && h.cx + ext(hh, 'x') < x1 - pad) hs.push({ s, cx: h.cx, ...hh });
     }
     if (!hs.length) return prism(q, x0, x1);
     const m = new Mesh();
-    faces.forEach((f, fi) => rectWithHoles(m, (s, x) => P(f, s, x), 0, f.len, x0, x1, hs.map((h) => ({ s: h.s[fi], x: h.cx, r: h.r }))));
-    const N = 48;
-    for (const h of hs) for (let i = 0; i < N; i++) {   // the cutout's wall and its two rims
-      const a0 = i / N * 2 * Math.PI, a1 = (i + 1) / N * 2 * Math.PI;
-      const at = (fi, a) => P(faces[fi], h.s[fi] + h.r * Math.cos(a), h.cx + h.r * Math.sin(a));
+    faces.forEach((f, fi) => rectWithHoles(m, (s, x) => P(f, s, x), 0, f.len, x0, x1, hs.map((h) => ({ s: h.s[fi], x: h.cx, r: h.r, rect: h.rect, rs: h.rs, rx: h.rx }))));
+    for (const h of hs) { const A = holeAngs(h, 48); for (let i = 0; i < A.length; i++) {   // the cutout's wall and its two rims
+      const a0 = A[i], a1 = A[(i + 1) % A.length]; if (Math.abs(a1 - a0) < 1e-9) continue;
+      const at = (fi, a) => { const r = holeR(h, a); return P(faces[fi], h.s[fi] + r * Math.cos(a), h.cx + r * Math.sin(a)); };
       const pa0 = at(0, a0), pa1 = at(0, a1), pb0 = at(1, a0), pb1 = at(1, a1);
       m.quad(pa0, pa1, pb1, pb0); m.line(pa0, pa1); m.line(pb0, pb1);
-    }
+    } }
     const A = q.map((p) => [x0, p[0], p[1]]), B = q.map((p) => [x1, p[0], p[1]]);
     m.quad(A[0], A[3], B[3], B[0]); m.quad(A[1], A[2], B[2], B[1]);
     m.quad(A[0], A[1], A[2], A[3]); m.quad(B[0], B[1], B[2], B[3]);
