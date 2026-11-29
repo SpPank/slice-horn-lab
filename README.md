@@ -246,7 +246,7 @@ You review every value before saving. Imported drivers appear under **Brand → 
 
 ### Horns and compression drivers
 
-Each compression driver on a horn is a driver of its own in the library (Size → **Compression drivers**, or Brand → Selenium): **Selenium D220Ti + HC23-25** and **Selenium D220Ti + Dayton H6512** so far. The horns and the pairings live in `data/horns.json` (`combos`); a new pairing is one line there. The bare driver isn't listed, but older designs that used it still open (on the horn they had). **Start from → Horn + compression driver** gives you a small box with the pair on its baffle and a 1.5 kHz Linkwitz-Riley high-pass. To stack it on a sub or a top, use **+ Cabinet → preset**.
+Each compression driver on a horn is a driver of its own in the library (Size → **Compression drivers**, or Brand → Selenium): the **Selenium D220Ti**, **Lavoce DN10.172KS** (neodymium) and **Lavoce DF10.172KS** (ferrite), each on the **Selenium HC23-25** and on the **Dayton H6512**: six so far. The horns and the pairings live in `data/horns.json` (`combos`); a new pairing is one line there. The bare driver isn't listed, but older designs that used it still open (on the horn they had). **Start from → Horn + compression driver** gives you a small box with the pair on its baffle and a 1.5 kHz Linkwitz-Riley high-pass. To stack it on a sub or a top, use **+ Cabinet → preset**.
 
 **How it is simulated.** The chain runs from the diaphragm to its front chamber (Vtc), then the driver's exit (25 mm × 19 mm for the D220Ti), then the horn (the HC23-25 as an exponential flare; the H6512 as a waveguide, short conical pieces following an oblate-spheroidal curve in each plane), then the mouth radiating from the board's front face. That is the same chain you would type into Hornresp. The back is sealed in the driver's own cover, so the box behind the baffle doesn't load it. The horn and driver take up their displaced volume in whatever chamber they sit in.
 
@@ -277,6 +277,12 @@ The on-axis level includes the horn's forward gain: p² = ρcWQ/4πr², with Q f
 - Bl = 1.60 T gap flux × 2.6 m of wire = 4.16 T·m, both from the sheet. Sd = 15.5 cm² for its 44 mm dome.
 - Mmd 0.59 g, Cms 3.73e-5 m/N (diaphragm resonance about 1.07 kHz with its back chamber), Rms 1.2, Le 0.068 mH and a 0.5 cm³ front chamber were fitted to its plane-wave-tube curves.
 - The fit is within about 1.5 dB from 200 Hz to 7 kHz. The tube impedance's second bump near 2.5 kHz (phase plug or tube) is not in this lumped model.
+
+*Lavoce DN10.172KS and DF10.172KS*: from Lavoce's datasheets. Neither sheet gives Bl or moving mass. They give the coil (44.4 mm edgewound CCA), the gap flux (1.95 T neo, 1.75 T ferrite), Le 0.08 mH, and response and impedance curves measured on Lavoce's HD1003 horn.
+- Re comes from each impedance curve's low end: 6.2 Ω (DN) and 6.6 Ω (DF). Sd is 15.5 cm² for the 44 mm dome.
+- The polyimide diaphragm is assumed to be about 0.45 g, resonating near 950 Hz with its back chamber.
+- Rms and Bl were set so the model, on the HD1003 (243 × 109 mm mouth, exponential, 1 kHz cutoff, from its sheet), matches each sheet's impedance peak and its 2–6 kHz level: Bl 3.80, Rms 0.48 (DN); Bl 3.83, Rms 1.26 (DF).
+- The model is within about 2 dB of each sheet from 1.5 to 5 kHz. Each sheet's own curve falls more steeply below 900 Hz, and stays flatter above 6 kHz where the HD1003 beams.
 
 **Check.** On the HC23-25 at 1 W / 1 m into 8 Ω (2.83 V), the sim gives about 108–110 dB on axis from 1.5 to 3 kHz, falling to about 98 dB at 10 kHz. The sheets give 109 dB for the D220Ti on its own HL14-25 horn, and 106 dB for the HC23-25 with a DT150.
 
