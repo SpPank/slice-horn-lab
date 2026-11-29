@@ -154,15 +154,15 @@
      "on": true,
      "type": "pk",
      "f": 3200,
-     "g": -9,
+     "g": -12,
      "q": 1
     },
     {
      "on": true,
      "type": "hs",
-     "f": 15000,
+     "f": 14000,
      "g": 12,
-     "q": 1
+     "q": 0.6
     }
    ],
    "gain": 0,
@@ -170,7 +170,7 @@
    "delay": 0,
    "v": 2
   },
-  "power": 200,
+  "power": 190,
   "fRange": [
    20,
    2000
@@ -188,7 +188,7 @@
    "f": 1600,
    "type": "LR",
    "order": 4,
-   "hfDb": -9,
+   "hfDb": -6,
    "hfInv": false,
    "zobel": true,
    "trap": true
@@ -560,15 +560,15 @@
        "on": true,
        "type": "pk",
        "f": 3200,
-       "g": -9,
+       "g": -12,
        "q": 1
       },
       {
        "on": true,
        "type": "hs",
-       "f": 15000,
+       "f": 14000,
        "g": 12,
-       "q": 1
+       "q": 0.6
       }
      ],
      "gain": 0,
@@ -576,7 +576,7 @@
      "delay": 0,
      "v": 2
     },
-    "power": 200,
+    "power": 190,
     "fRange": [
      20,
      2000
@@ -594,7 +594,7 @@
      "f": 1600,
      "type": "LR",
      "order": 4,
-     "hfDb": -9,
+     "hfDb": -6,
      "hfInv": false,
      "zobel": true,
      "trap": true
@@ -608,12 +608,12 @@
    "on": true,
    "floor": true,
    "wall": true,
-   "gap": 0,
+   "gap": 355.59999999999997,
    "ceil": true,
    "ceilH": 3657.6,
    "sides": true,
    "roomW": 6096,
-   "z": 1409.3000000000002,
+   "z": 1701.4,
    "mat": {
     "floor": "hardwood",
     "ceil": "sheetrock",
@@ -699,8 +699,8 @@
      "gap": 25.4
     }
    ],
-   "x": 2147.46,
-   "y": 1755.341523988788,
+   "x": 2287.16,
+   "y": 1710.5800000000002,
    "ax": 344.78485348802093,
    "ay": 49.52613591894686,
    "cab": "Sub",
@@ -721,9 +721,9 @@
     "on": false,
     "mult": 1
    },
-   "bounces": 10,
+   "bounces": 20,
    "mode": "dance",
-   "pan": 21,
+   "pan": 58,
    "side": -1,
    "scat": "cluttered"
   },
@@ -734,7 +734,7 @@
     "clip": "dance01f03",
     "d": 2336.8,
     "z": 1777.74,
-    "face": -22,
+    "face": -13,
     "kind": "dance",
     "lift": 0,
     "seat": 1
