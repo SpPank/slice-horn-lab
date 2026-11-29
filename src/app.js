@@ -3524,7 +3524,7 @@
     }
     if (tab === 'spl') parts.push(`<span style="flex:1"></span><select id="smoothSel" aria-label="Smoothing" title="Fractional-octave smoothing of the SPL curves, as in REW: the sim and any measurement alike">${[[0, 'No smoothing'], [48, '1/48 oct'], [24, '1/24 oct'], [12, '1/12 oct'], [6, '1/6 oct'], [3, '1/3 oct']].map(([v, t]) => `<option value="${v}" ${+(UI.smooth || 0) === v ? 'selected' : ''}>${t}</option>`).join('')}</select><button id="measBtn" title="Import a REW measurement to compare with the sim">Measurements${(proj.meas || []).length ? ` (${proj.meas.length})` : ''}…</button>`);
     parts.push(`<span style="flex:1"></span><button id="pinBtn" title="Keep this curve as a grey overlay to compare against">Pin curve</button>${pins.length || ghostOn() ? `<button id="clrPins">${pins.length ? 'Clear pins' : 'Clear before'}</button>` : ''}`);
-    if (tab === 'spl') parts.push(`<span class="row noise" title="Pink noise shaped by one of the curves, through your sound card: a flat response sounds like plain pink noise. Only the curve's shape is heard; the level is set by Volume. It follows the curve as it changes."><button id="noiseBtn" class="${NZ && NZ.on ? 'on' : ''}" aria-pressed="${!!(NZ && NZ.on)}">${NZ && NZ.on ? '■ Stop noise' : '▶ Pink noise'}</button><select id="noiseSel" aria-label="Curve the noise plays through"></select><span class="sl noisesl"><span class="rw"><input type="range" id="noiseVol" min="-48" max="0" step="1" value="${NZ ? NZ.vol : -18}" aria-label="Noise volume (dB)"></span></span></span>`);
+    if (tab === 'spl') parts.push(`<span class="row noise" title="Pink noise shaped by one of the curves, through your sound card: a flat response sounds like plain pink noise. An NPC's &quot;both ears (stereo)&quot; plays its left ear in your left channel and its right ear in your right (the same noise, so the difference between the ears is what you hear; use headphones). Only the curve's shape is heard; the level is set by Volume. It follows the curve as it changes."><button id="noiseBtn" class="${NZ && NZ.on ? 'on' : ''}" aria-pressed="${!!(NZ && NZ.on)}">${NZ && NZ.on ? '■ Stop noise' : '▶ Pink noise'}</button><select id="noiseSel" aria-label="Curve the noise plays through"></select><span class="sl noisesl"><span class="rw"><input type="range" id="noiseVol" min="-48" max="0" step="1" value="${NZ ? NZ.vol : -18}" aria-label="Noise volume (dB)"></span></span></span>`);
     const dspTabs = ['spl', 'exc', 'gd', 'step', 'decay', 'vel'];
     if (tab === 'spl') { const [lo, hi] = dbLimits(); parts.push(`<span class="row dbrng" title="The SPL graph's bottom and top, anywhere from 60 to 150 dB. They stay put, so the graph doesn't jump while the ears' live curves move."><span>Range</span><span class="sl dbsl"><span class="rw dual"><span class="fill"></span><input type="range" id="dbLo" min="60" max="150" step="1" value="${lo}" aria-label="Graph bottom (dB)"><input type="range" id="dbHi" min="60" max="150" step="1" value="${hi}" aria-label="Graph top (dB)"></span></span><span id="dbV">${lo}–${hi} dB</span></span>`); }
     parts.push(`<select id="fRangeSel" aria-label="Frequency range"><option value="20,500">20–500 Hz</option><option value="20,1000">20–1k Hz</option><option value="20,20000">20–20k Hz</option></select>`);
@@ -3633,29 +3633,46 @@
       for (let i = 0; i < n; i += len) { let cr = 1, ci = 0; for (let k = 0; k < h; k++) { const p = i + k, q = p + h, tr = re[q] * cr - im[q] * ci, ti = re[q] * ci + im[q] * cr; re[q] = re[p] - tr; im[q] = im[p] - ti; re[p] += tr; im[p] += ti; const t = cr * wr - ci * wi; ci = cr * wi + ci * wr; cr = t; } }
     }
   }
-  /** the curve to play: the chosen one, else the stack sum, else the mic, else the first */
+  /** what the noise can play: every SPL curve on its own (both channels alike), and each NPC's two ears as a stereo
+   *  pair (left ear in the left channel, right ear in the right): [{ label, L, R }] */
+  function noiseChoices() {
+    const all = (chartCfg && tab === 'spl' && (chartCfg.all || chartCfg.series)) || [];
+    const ok = all.filter((q) => q.x && q.y && q.y.length > 4 && q.label && !/^Target|^Unfiltered/.test(q.label));
+    const out = [];
+    ok.forEach((q) => {
+      const m = /^(.*) · left ear(.*)$/.exec(q.label), r = m && ok.find((p) => p.label === `${m[1]} · right ear${m[2]}`);
+      if (r) out.push({ label: `${m[1]} · both ears${m[2].replace(/\)$/, ', stereo)') || ' (stereo)'}`, L: q, R: r });
+    });
+    return ok.map((q) => ({ label: q.label, L: q, R: q })).concat(out);
+  }
+  /** the one to play: the chosen one, else the stack sum, else the mic, else the first */
   function noiseCurve() {
-    const L = (chartCfg && tab === 'spl' && (chartCfg.all || chartCfg.series)) || [];
-    const ok = L.filter((q) => q.x && q.y && q.y.length > 4 && q.label && !/^Target|^Unfiltered/.test(q.label));
+    const ok = noiseChoices();
     return ok.find((q) => q.label === NZ.label) || ok.find((q) => /^Stack/.test(q.label)) || ok.find((q) => /^Mic|ear/.test(q.label)) || ok[0] || null;
   }
-  /** one loop of pink noise through curve q (x: Hz, y: dB) at sample rate fs: about 2.7 s, its rms at -18 dBFS */
+  /** one loop of pink noise through choice q (its L and R curves, x: Hz, y: dB) at sample rate fs: about 2.7 s, the
+   *  louder channel's rms at -18 dBFS. Both channels share the noise (the same random phases), so a pair differs only
+   *  by its two curves, as the same sound reaching two ears. */
   function noiseBuffer(q, fs) {
-    const N = 1 << 17, re = new Float64Array(N), im = new Float64Array(N), X = q.x, Y = q.y, top = Math.max(...Y.filter(isFinite));
-    const lx = X.map(Math.log), at = (f) => { const l = Math.log(f); if (l <= lx[0]) return Y[0]; if (l >= lx[lx.length - 1]) return Y[Y.length - 1]; let a = 0, b = lx.length - 1; while (b - a > 1) { const m = (a + b) >> 1; if (lx[m] > l) b = m; else a = m; } const t = (l - lx[a]) / (lx[b] - lx[a]); return Y[a] + t * (Y[b] - Y[a]); };
-    for (let k = 1; k < N / 2; k++) {
-      const f = k * fs / N; if (f < 10 || f > 20000) continue;
-      const lo = f < 15 ? (f - 10) / 5 : 1, hi = f > 18000 ? (20000 - f) / 2000 : 1;   // fade out below 15 Hz and above 18 kHz
-      const v = isFinite(at(f)) ? at(f) : -200, m = lo * hi * Math.pow(10, (Math.max(v, top - 80) - top) / 20) / Math.sqrt(f), ph = 2 * Math.PI * Math.random();
-      re[k] = m * Math.cos(ph); im[k] = m * Math.sin(ph); re[N - k] = re[k]; im[N - k] = -im[k];
-    }
-    for (let k = 0; k < N; k++) im[k] = -im[k];
-    fftIn(re, im);   // the inverse (real, as the spectrum is Hermitian)
-    let s = 0; for (let k = 0; k < N; k++) s += re[k] * re[k];
-    const g = Math.pow(10, -18 / 20) / Math.sqrt(s / N || 1), buf = NZ.ctx.createBuffer(2, N, fs), L0 = buf.getChannelData(0);
-    let pk = 0; for (let k = 0; k < N; k++) { L0[k] = re[k] * g; pk = Math.max(pk, Math.abs(L0[k])); }
-    if (pk > 0.98) for (let k = 0; k < N; k++) L0[k] *= 0.98 / pk;   // never clip
-    buf.getChannelData(1).set(L0);
+    const N = 1 << 17, top = Math.max(...[q.L, q.R].flatMap((c) => c.y.filter(isFinite)));
+    const interp = (c) => { const X = c.x, Y = c.y, lx = X.map(Math.log); return (f) => { const l = Math.log(f); if (l <= lx[0]) return Y[0]; if (l >= lx[lx.length - 1]) return Y[Y.length - 1]; let a = 0, b = lx.length - 1; while (b - a > 1) { const m = (a + b) >> 1; if (lx[m] > l) b = m; else a = m; } const t = (l - lx[a]) / (lx[b] - lx[a]); return Y[a] + t * (Y[b] - Y[a]); }; };
+    const ph = new Float64Array(N / 2); for (let k = 0; k < N / 2; k++) ph[k] = 2 * Math.PI * Math.random();
+    const chan = (c) => {
+      const re = new Float64Array(N), im = new Float64Array(N), at = interp(c);
+      for (let k = 1; k < N / 2; k++) {
+        const f = k * fs / N; if (f < 10 || f > 20000) continue;
+        const lo = f < 15 ? (f - 10) / 5 : 1, hi = f > 18000 ? (20000 - f) / 2000 : 1;   // fade out below 15 Hz and above 18 kHz
+        const v0 = at(f), v = isFinite(v0) ? v0 : -200, m = lo * hi * Math.pow(10, (Math.max(v, top - 80) - top) / 20) / Math.sqrt(f);
+        re[k] = m * Math.cos(ph[k]); im[k] = -m * Math.sin(ph[k]); re[N - k] = re[k]; im[N - k] = -im[k];   // conjugated: the forward FFT then gives the inverse
+      }
+      fftIn(re, im); return re;   // real, as the spectrum is Hermitian
+    };
+    const xs = q.L === q.R ? [chan(q.L)] : [chan(q.L), chan(q.R)];
+    const rms = Math.max(...xs.map((x) => { let s = 0; for (let k = 0; k < N; k++) s += x[k] * x[k]; return Math.sqrt(s / N); }));
+    let g = Math.pow(10, -18 / 20) / (rms || 1), pk = 0; xs.forEach((x) => { for (let k = 0; k < N; k++) pk = Math.max(pk, Math.abs(x[k] * g)); });
+    if (pk > 0.98) g *= 0.98 / pk;   // never clip
+    const buf = NZ.ctx.createBuffer(2, N, fs);
+    [0, 1].forEach((ch) => { const x = xs[Math.min(ch, xs.length - 1)], D = buf.getChannelData(ch); for (let k = 0; k < N; k++) D[k] = x[k] * g; });
     return buf;
   }
   function noisePlay(q) {
@@ -3665,11 +3682,12 @@
     if (NZ.src) { const o = NZ.src; o.g.gain.setValueAtTime(o.g.gain.value, t); o.g.gain.linearRampToValueAtTime(0, t + X); o.s.stop(t + X + 0.02); }   // crossfade from the last loop
     NZ.src = { s: src, g };
   }
-  const noiseSig = (q) => q.label + ':' + q.y.length + ':' + q.y.reduce((a, v, i) => a + (isFinite(v) ? v * ((i % 7) + 1) : 0), 0).toFixed(2);
+  const curveSig = (c) => c.y.length + ':' + c.y.reduce((a, v, i) => a + (isFinite(v) ? v * ((i % 7) + 1) : 0), 0).toFixed(2);
+  const noiseSig = (q) => q.label + ':' + curveSig(q.L) + (q.R !== q.L ? '|' + curveSig(q.R) : '');
   /** after each chart draw: rebuild the noise when its curve changed (at most 4 times a second), refresh the menu */
   function noiseSync() {
-    const sel = $('noiseSel'), L = (chartCfg && tab === 'spl' && (chartCfg.all || chartCfg.series)) || [];
-    if (sel && document.activeElement !== sel) { const labs = L.filter((q) => q.x && q.y && q.y.length > 4 && q.label && !/^Target|^Unfiltered/.test(q.label)).map((q) => q.label), cur = noiseCurve(); const want = labs.join('\n'); if (sel.dataset.l !== want) { sel.innerHTML = labs.map((l) => `<option>${esc(l)}</option>`).join(''); sel.dataset.l = want; } if (cur) sel.value = cur.label; }
+    const sel = $('noiseSel');
+    if (sel && document.activeElement !== sel) { const labs = noiseChoices().map((q) => q.label), cur = noiseCurve(); const want = labs.join('\n'); if (sel.dataset.l !== want) { sel.innerHTML = labs.map((l) => `<option>${esc(l)}</option>`).join(''); sel.dataset.l = want; } if (cur) sel.value = cur.label; }
     if (!NZ.on) return;
     const q = noiseCurve(); if (!q) return; const sg = noiseSig(q); if (sg === NZ.sig) return;
     const now = performance.now(); if (now - NZ.t < 250) { clearTimeout(NZ.tm); NZ.tm = setTimeout(noiseSync, 260); return; }
@@ -7555,7 +7573,7 @@ var<workgroup> red: array<vec4<f32>, 512>;
   analyse(); resize(); renderCabTabs(); npcKick();
   window.SHL = { stack: () => stackSeries(), get T() { return T; }, headMag, headDif,
     /** test internals (test/room_checks.js) */
-    _t: { micP, micImgs, gpuRoom, ptKey, posKey, sKey, alphaOf, zOf, surfTabs, RNB, RNP, Z_TAB, scatOf, TEST, NZ, noiseBuffer, noiseCurve, fftIn, earQuant, earDir, earUp, pinna, pinnaDb, PINNA, dirOf, boxR, sphMu, pxoLadder, pxoFitLadder, pxoZobel, pxoTrap, pxoComp, get curP() { return curP; }, solveCab, personA, surfAlpha, micAim, maxOrder, HC, FREQS, get room() { return room; } },quantizeBuild, quantizeIn, get design() { return design; }, get A() { return A; }, get R() { return R; }, get proj() { return proj; }, get room() { return room; }, roomUpdate, switchCab, addCab, cabGeo, micZAbs, subCab, bounceHits, chain, micPts, volOn, respOf, changed,
+    _t: { micP, micImgs, gpuRoom, ptKey, posKey, sKey, alphaOf, zOf, surfTabs, RNB, RNP, Z_TAB, scatOf, TEST, NZ, noiseBuffer, noiseCurve, noiseChoices, fftIn, earQuant, earDir, earUp, pinna, pinnaDb, PINNA, dirOf, boxR, sphMu, pxoLadder, pxoFitLadder, pxoZobel, pxoTrap, pxoComp, get curP() { return curP; }, solveCab, personA, surfAlpha, micAim, maxOrder, HC, FREQS, get room() { return room; } },quantizeBuild, quantizeIn, get design() { return design; }, get A() { return A; }, get R() { return R; }, get proj() { return proj; }, get room() { return room; }, roomUpdate, switchCab, addCab, cabGeo, micZAbs, subCab, bounceHits, chain, micPts, volOn, respOf, changed,
     /** test: one frequency at some of the volume's points, from the GPU's cache and from the CPU */
     micTest: (f, idxs) => { const Pp = HC.prepare(A.net), s = HC.solveAt(Pp, f), pts = micPts(); return idxs.map((i) => { const pt = pts[i], g = micP(s, curGeo, f, pt), keep = UI.gpu; UI.gpu = false; const c = micP(s, curGeo, f, pt); UI.gpu = keep; return { i, gpu: g, cpu: c }; }); }, w2s, s2w, hit: (x, y) => hit(...s2w(x, y)), moveDriverTo, driverHits, get drag() { return drag; },
     makePreset,   // the built-in designs, for other local tools (the 3D Modeler lists and opens them)
