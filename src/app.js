@@ -3007,6 +3007,7 @@
       overlays().forEach((p) => base.series.unshift({ x: p.f, y: up(p.spl), color: p.col, dash: p.dash, width: 1.4, label: p.name }));
       base.series.push(...measSeries());
       base.series.push(...micSeries());   // the mics: the only curves that hear the room
+      base.series.push(...liveSeries());   // live audio playing through a curve: its spectrum in and out
       if (UI.smooth) { base.series.forEach((q) => smoothSeries(q, UI.smooth)); base.yLabel += `, 1/${UI.smooth} octave smoothed`; }
       if (design.target && design.target.pts.length >= 2) {
         const [tl, th] = targetBand(), tf = HC.logFreqs(tl, th, 60);
@@ -3637,7 +3638,7 @@
    *  pair (left ear in the left channel, right ear in the right): [{ label, L, R }] */
   function noiseChoices() {
     const all = (chartCfg && tab === 'spl' && (chartCfg.all || chartCfg.series)) || [];
-    const ok = all.filter((q) => q.x && q.y && q.y.length > 4 && q.label && !/^Target|^Unfiltered/.test(q.label));
+    const ok = all.filter((q) => q.x && q.y && q.y.length > 4 && q.label && !/^Target|^Unfiltered|^Live (in|out)/.test(q.label));
     const out = [];
     ok.forEach((q) => {
       const m = /^(.*) · left ear(.*)$/.exec(q.label), r = m && ok.find((p) => p.label === `${m[1]} · right ear${m[2]}`);
@@ -3716,6 +3717,7 @@
   function liveBuffer(q, fs) {
     const top = Math.max(...[q.L, q.R].flatMap((c) => c.y.filter(isFinite)));
     const a = liveIR(q.L, fs, top), b = q.R === q.L ? a : liveIR(q.R, fs, top, a.norm);
+    NZ.ref = top + 20 * Math.log10(a.norm);   // the curve's pink-weighted mean level (where pink noise at -18 dBFS lands, for the live spectra)
     const buf = NZ.ctx.createBuffer(2, LIVE_T, fs); buf.getChannelData(0).set(a.h); buf.getChannelData(1).set(b.h); return buf;
   }
   /** start a live source: 'tab' (the browser asks which tab, with its audio) or an input device id */
@@ -3729,8 +3731,11 @@
     } else st = await md.getUserMedia({ audio: { deviceId: { exact: NZ.mode.slice(4) }, echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 2 } });
     const c = NZ.ctx; NZ.stream = st; NZ.in = c.createMediaStreamSource(st);
     NZ.cv = [0, 1].map(() => { const v = c.createConvolver(), g = c.createGain(); v.normalize = false; NZ.in.connect(v); v.connect(g); g.connect(NZ.g); g.gain.value = 0; return { v, g }; });
+    const mkAn = () => { const a = c.createAnalyser(); a.fftSize = 16384; a.smoothingTimeConstant = 0.8; a.minDecibels = -160; a.maxDecibels = 0; return a; };
+    NZ.anIn = mkAn(); NZ.in.connect(NZ.anIn); NZ.anOut = mkAn(); NZ.cv.forEach((o) => o.g.connect(NZ.anOut));   // what comes in, and what comes out of the filters (before Volume)
+    clearInterval(NZ.rta); NZ.lg = false; NZ.rta = setInterval(() => { if (NZ.on && NZ.anIn && tab === 'spl') { drawChart(); if (!NZ.lg) { NZ.lg = true; refreshLegend(); } } }, 100);   // the legend once, when the live curves first appear
     NZ.ci = 0; NZ.cv[0].v.buffer = liveBuffer(q, c.sampleRate); NZ.cv[0].g.gain.setValueCurveAtTime(NZ_UP, c.currentTime + 0.01, 0.1);
-    st.getAudioTracks().forEach((t) => { t.onended = () => { if (NZ.stream === st) { noiseStop(); refreshLegend(); flash('Live input ended.'); } }; });
+    st.getAudioTracks().forEach((t) => { t.onended = () => { if (NZ.stream === st) { noiseStop(); drawChart(); refreshLegend(); flash('Live input ended.'); } }; });
   }
   function liveUpdate(q) {
     const c = NZ.ctx, k = 1 - NZ.ci, a = NZ.cv[NZ.ci], b = NZ.cv[k], t = c.currentTime + 0.01;
@@ -3741,6 +3746,28 @@
   }
   const liveMode = () => NZ.mode !== 'noise';
   const nzVol = () => (liveMode() ? NZ.lvol : NZ.vol);
+  /** the live audio's spectrum in and out (1/6-octave bands, 20 Hz to 20 kHz, from the analysers' running average),
+   *  placed so pink noise at -18 dBFS would put Live in flat at the curve's mean level and Live out on the curve itself */
+  let RTA_W2 = 0;
+  function liveSeries() {
+    if (!NZ || !NZ.on || !NZ.anIn || !NZ.anOut || NZ.ref == null) return [];
+    const an = [NZ.anIn, NZ.anOut], n = an[0].frequencyBinCount, N = 2 * n, fs = NZ.ctx.sampleRate, df = fs / N;
+    if (!RTA_W2) { for (let i = 0; i < N; i++) { const w = 0.42 - 0.5 * Math.cos(2 * Math.PI * i / N) + 0.08 * Math.cos(4 * Math.PI * i / N); RTA_W2 += w * w; } }   // the analyser's Blackman window
+    const S = 2 * N * N / RTA_W2, K = NZ.ref + 18 + 10 * Math.log10(60) + 20 * Math.log10(2 / Math.sqrt(Math.PI));   // bin power to band power (dBFS), then onto the graph; the analyser averages amplitude, which reads noise 1.05 dB low
+    const fc = Array.from({ length: 60 }, (_, i) => 20 * Math.pow(2, (i + 0.5) / 6));
+    const one = (a) => {
+      const d = new Float32Array(n); a.getFloatFrequencyData(d);
+      return fc.map((f) => {
+        const lo = f * Math.pow(2, -1 / 12), hi = f * Math.pow(2, 1 / 12); let s = 0, c = 0;
+        for (let k = Math.ceil(lo / df); k <= Math.floor(hi / df) && k < n; k++) { s += Math.pow(10, d[k] / 10); c++; }
+        if (!c) { const k = Math.min(n - 1, Math.round(f / df)); s = Math.pow(10, d[k] / 10); c = 1; }
+        const v = 10 * Math.log10(S * s / c * (hi - lo) / df / N) + K; return isFinite(v) && v > K - 100 ? v : NaN;
+      });
+    };
+    const src = NZ.mode === 'tab' ? 'tab audio' : 'audio input', cur = noiseCurve();
+    return [{ x: fc, y: one(an[0]), color: C.muted, width: 1.4, dash: [5, 3], label: 'Live in (' + src + ')', key: 'live:in' },
+      { x: fc, y: one(an[1]), color: C.ok || C.accent, width: 2, label: 'Live out (through ' + (cur ? cur.label : 'the curve') + ')', key: 'live:out' }];
+  }
   /** after each chart draw: rebuild the noise or the live filter when its curve changed (at most about 4 times a second), refresh the menu */
   function noiseSync() {
     const sel = $('noiseSel');
@@ -3755,6 +3782,7 @@
     const fade = (gp) => { const v = gp.value; gp.cancelScheduledValues(t); gp.setValueAtTime(v, t); gp.linearRampToValueAtTime(0, t + 0.1); };
     if (NZ.src) { fade(NZ.src.g.gain); NZ.src.s.stop(t + 0.12); NZ.src = null; }
     if (NZ.cv) { const cv = NZ.cv, inp = NZ.in, st = NZ.stream; cv.forEach((o) => fade(o.g.gain)); setTimeout(() => { try { inp.disconnect(); cv.forEach((o) => { o.v.disconnect(); o.g.disconnect(); }); } catch (e) { /* gone */ } st.getTracks().forEach((tr) => tr.stop()); }, 150); NZ.cv = NZ.in = NZ.stream = null; }
+    clearInterval(NZ.rta); NZ.rta = null; NZ.anIn = NZ.anOut = null;
   }
   /** the audio inputs and outputs, by name once the browser has been allowed to name them */
   async function audioDevs() {
@@ -3773,7 +3801,7 @@
   function bindNoise() {
     const b = $('noiseBtn'); if (!b) return;
     b.onclick = async () => {
-      if (NZ.on) { noiseStop(); refreshLegend(); return; }
+      if (NZ.on) { const live = !!NZ.anIn; noiseStop(); if (live) drawChart(); refreshLegend(); return; }
       const q = noiseCurve(); if (!q) { flash('No SPL curve to play.'); return; }
       if (!NZ.ctx) { const c = NZ.ctx = new (window.AudioContext || window.webkitAudioContext)(), lim = c.createDynamicsCompressor(); NZ.g = c.createGain(); lim.threshold.value = -2; lim.knee.value = 0; lim.ratio.value = 20; lim.attack.value = 0.002; lim.release.value = 0.15; NZ.g.connect(lim); lim.connect(c.destination); }   // a safety limiter: acts only near full scale (music through a bass boost)
       if (NZ.ctx.state === 'suspended') await NZ.ctx.resume();
@@ -7670,7 +7698,7 @@ var<workgroup> red: array<vec4<f32>, 512>;
   analyse(); resize(); renderCabTabs(); npcKick();
   window.SHL = { stack: () => stackSeries(), get T() { return T; }, headMag, headDif,
     /** test internals (test/room_checks.js) */
-    _t: { micP, micImgs, gpuRoom, ptKey, posKey, sKey, alphaOf, zOf, surfTabs, RNB, RNP, Z_TAB, scatOf, TEST, NZ, noiseBuffer, noiseCurve, noiseChoices, liveIR, fftIn, earQuant, earDir, earUp, pinna, pinnaDb, PINNA, dirOf, boxR, sphMu, pxoLadder, pxoFitLadder, pxoZobel, pxoTrap, pxoComp, get curP() { return curP; }, solveCab, personA, surfAlpha, micAim, maxOrder, HC, FREQS, get room() { return room; } },quantizeBuild, quantizeIn, get design() { return design; }, get A() { return A; }, get R() { return R; }, get proj() { return proj; }, get room() { return room; }, roomUpdate, switchCab, addCab, cabGeo, micZAbs, subCab, bounceHits, chain, micPts, volOn, respOf, changed,
+    _t: { micP, micImgs, gpuRoom, ptKey, posKey, sKey, alphaOf, zOf, surfTabs, RNB, RNP, Z_TAB, scatOf, TEST, NZ, noiseBuffer, noiseCurve, noiseChoices, liveIR, liveSeries, fftIn, earQuant, earDir, earUp, pinna, pinnaDb, PINNA, dirOf, boxR, sphMu, pxoLadder, pxoFitLadder, pxoZobel, pxoTrap, pxoComp, get curP() { return curP; }, solveCab, personA, surfAlpha, micAim, maxOrder, HC, FREQS, get room() { return room; } },quantizeBuild, quantizeIn, get design() { return design; }, get A() { return A; }, get R() { return R; }, get proj() { return proj; }, get room() { return room; }, roomUpdate, switchCab, addCab, cabGeo, micZAbs, subCab, bounceHits, chain, micPts, volOn, respOf, changed,
     /** test: one frequency at some of the volume's points, from the GPU's cache and from the CPU */
     micTest: (f, idxs) => { const Pp = HC.prepare(A.net), s = HC.solveAt(Pp, f), pts = micPts(); return idxs.map((i) => { const pt = pts[i], g = micP(s, curGeo, f, pt), keep = UI.gpu; UI.gpu = false; const c = micP(s, curGeo, f, pt); UI.gpu = keep; return { i, gpu: g, cpu: c }; }); }, w2s, s2w, hit: (x, y) => hit(...s2w(x, y)), moveDriverTo, driverHits, get drag() { return drag; },
     makePreset,   // the built-in designs, for other local tools (the 3D Modeler lists and opens them)
