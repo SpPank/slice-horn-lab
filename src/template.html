@@ -253,8 +253,11 @@ table.ts input { width: 70px; padding: 1px 4px; }
 .sl .num { width: 100%; box-sizing: border-box; }
 .sl .rw { position: relative; min-width: 0; }
 .sl .rw:has(.ticks) { padding-bottom: 9px; }
-.sl.volmult { grid-template-columns: minmax(0, 7.5em) minmax(80px, 1fr) minmax(0, 14em); }
-.tunebar .roomsl .sl.volmult, .barpair.beside .roomsl .sl.volmult { grid-template-columns: 10em minmax(80px, 1fr) minmax(0, 14em); }
+.sl.volprimes { grid-template-columns: minmax(0, 7.5em) minmax(80px, 1fr); }
+.tunebar .roomsl .sl.volprimes, .barpair.beside .roomsl .sl.volprimes { grid-template-columns: 10em minmax(80px, 1fr); }
+.sl.volprimes .primes { display: flex; flex-wrap: wrap; gap: 2px 9px; align-items: center; }
+.sl.volprimes .primes .note { margin-left: auto; }
+.sl.volprimes .primes label.row { gap: 3px; white-space: nowrap; }
 .decayrng { gap: 6px; } .decayrng input[type=range] { width: 160px; accent-color: var(--accent); }
 .sl.sl2 { grid-template-columns: minmax(0, 7.5em) minmax(0, 1fr) 4.6em 4.6em 1.4em; }
 .tunebar .roomsl .sl.sl2 { grid-template-columns: 10em minmax(80px, 1fr) 4.6em 4.6em 1.4em; }
