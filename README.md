@@ -172,6 +172,8 @@ The **Port edges** bar on the Air velocity tab sets how each port's ends are fin
 | **Rounded** | about a ¾" roundover on both ends | 17 m/s (the common guide) |
 | **Flared** | a smooth flare at both ends | about 32 m/s (~10 dB more than straight; Bezzola et al. measured 10–16 dB) |
 
+The side view draws the choice at every open end of that path (a mouth, or a port into a chamber): **Rounded** cuts both board corners to a ¾" roundover; **Flared** adds a curved lip on each wall that carries it out past the opening, with a radius about the slot height (1 to 6"), a board thick, the way a flared port end is built (too big to cut into one board). Square-cut ends stay plain. Hovering an end also names its edges.
+
 Short paths and vents into a chamber are judged at their narrowest point, because the same air passes all along them; long horn paths are judged at the mouth. It's a rule of thumb for where noise starts, not a flow simulation.
 
 ---

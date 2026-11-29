@@ -2441,7 +2441,39 @@
     ctx.strokeStyle = col; ctx.lineWidth = 2; if (dashed) ctx.setLineDash([7, 5]);
     ctx.beginPath(); pts.forEach((v, i) => { const [x, y] = w2s(v.x, v.y); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }); ctx.stroke(); ctx.setLineDash([]);
   }
+  /** the chosen port edges at each open end of a path (a mouth, or a port into a chamber). Rounded: both board corners
+   *  cut to a 3/4" roundover. Flared: a curved lip on each wall carrying it out past the opening, radius about the slot
+   *  height (1 to 6"), the way a flared port end is built (too big to cut into one board). Square-cut ends stay plain. */
+  function drawEdges(P, pi) {
+    const p = P.src, ek = EDGES[p.edge] ? p.edge : 'square', S = P.m && P.m.samples;
+    if (ek === 'square' || !P.ends || !S || !S.length) return;
+    const col = pathColor(pi), mat = design.material === 'mdf' ? { f: C.mdf, e: C['mdf-edge'] } : { f: C.birch, e: C['birch-edge'] };
+    P.ends.forEach((e, k) => {
+      if (e.kind !== 'open' && e.kind !== 'chamber') return;
+      const sm = k ? S[S.length - 1] : S[0], tl = Math.hypot(sm.tx || 0, sm.ty || 0) || 1;
+      const ox = (k ? 1 : -1) * (sm.tx || 0) / tl, oy = (k ? 1 : -1) * (sm.ty || 0) / tl;   // out of the airway, through the opening
+      const h = (sm.dL || 0) + (sm.dR || 0); if (!(h > 0)) return;
+      for (const [sg, dist] of [[1, sm.dL || 0], [-1, sm.dR || 0]]) {
+        const wx = sm.x + sg * sm.nx * dist, wy = sm.y + sg * sm.ny * dist, ux = sg * sm.nx, uy = sg * sm.ny;   // the wall at the opening; away from the airway
+        const arc = [];
+        if (ek === 'round') {   // cut into the corner: from r back along the wall, round to r along the board's end
+          const r = 19.05, cx = wx - ox * r + ux * r, cy = wy - oy * r + uy * r;
+          for (let i = 0; i <= 18; i++) { const a = i / 18 * Math.PI / 2; arc.push(w2s(cx + (-ux * Math.cos(a) + ox * Math.sin(a)) * r, cy + (-uy * Math.cos(a) + oy * Math.sin(a)) * r)); }
+          const [Wx, Wy] = w2s(wx, wy);
+          ctx.beginPath(); ctx.moveTo(Wx, Wy); arc.forEach(([x, y]) => ctx.lineTo(x, y)); ctx.closePath(); ctx.fillStyle = C.bg; ctx.fill();   // the wood taken off
+        } else {   // a lip: the wall carries on through the opening and curves away from the airway
+          const r = Math.max(25.4, Math.min(152.4, h)), cx = wx + ux * r, cy = wy + uy * r, t = Math.min(design.t || 18, r * 0.5);
+          for (let i = 0; i <= 24; i++) { const a = i / 24 * Math.PI / 2; arc.push(w2s(cx + (-ux * Math.cos(a) + ox * Math.sin(a)) * r, cy + (-uy * Math.cos(a) + oy * Math.sin(a)) * r)); }
+          const back = []; for (let i = 24; i >= 0; i--) { const a = i / 24 * Math.PI / 2, rr = r - t; back.push(w2s(cx + (-ux * Math.cos(a) + ox * Math.sin(a)) * rr - ux * 0, cy + (-uy * Math.cos(a) + oy * Math.sin(a)) * rr)); }
+          ctx.beginPath(); [...arc, ...back].forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.closePath();
+          ctx.fillStyle = mat.f; ctx.fill(); ctx.strokeStyle = mat.e; ctx.lineWidth = 1; ctx.stroke();   // the lip's wood, a board thick
+        }
+        ctx.beginPath(); arc.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.strokeStyle = col; ctx.lineWidth = 2.2; ctx.stroke();   // the surface the air follows
+      }
+    });
+  }
   function drawPath(P, pi) {
+    drawEdges(P, pi);
     const p = P.src, col = pathColor(pi), S = P.m.samples, selected = isSel('path', p.id);
     // cross-section ticks
     ctx.strokeStyle = rgba(col, selected ? 0.55 : 0.32); ctx.lineWidth = 1;
@@ -2462,7 +2494,8 @@
     if (P.ends) P.ends.forEach((e, k) => {
       const [x, y] = w2s(e.x, e.y);
       const word = e.kind === 'open' ? 'mouth' : e.kind === 'closed' ? 'closed' : e.kind === 'chamber' ? (e.endCorr ? 'port → chamber' : '→ chamber') : '→ joins ' + nameOf(e.path);
-      const txt = `${p.name}${k ? ' end' : ' start'} · ${word} · ${(e.S * 1e4).toFixed(0)} cm²`;
+      const ek = EDGES[p.edge] ? p.edge : 'square', edgeTxt = (e.kind === 'open' || e.kind === 'chamber') && ek !== 'square' ? ` · ${EDGES[ek].name.toLowerCase()} edges` : '';
+      const txt = `${p.name}${k ? ' end' : ' start'} · ${word} · ${(e.S * 1e4).toFixed(0)} cm²${edgeTxt}`;
       const near = !mouse.out && Math.hypot(mouse.x - x, mouse.y - y) < 40;   // shown only while the pointer is at that end
       if (near || hotVert(p, k === 0 ? 0 : p.pts.length - 1)) tag(txt, x + 8, y + (k ? -14 : 14), col);
     });
