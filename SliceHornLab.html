@@ -5917,18 +5917,20 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
   function noiseBuffer(q, fs) {
     const N = 1 << 17, top = Math.max(...[q.L, q.R].flatMap((c) => c.y.filter(isFinite)));
     const interp = (c) => { const X = c.x, Y = c.y, lx = X.map(Math.log); return (f) => { const l = Math.log(f); if (l <= lx[0]) return Y[0]; if (l >= lx[lx.length - 1]) return Y[Y.length - 1]; let a = 0, b = lx.length - 1; while (b - a > 1) { const m = (a + b) >> 1; if (lx[m] > l) b = m; else a = m; } const t = (l - lx[a]) / (lx[b] - lx[a]); return Y[a] + t * (Y[b] - Y[a]); }; };
-    const ph = new Float64Array(N / 2); for (let k = 0; k < N / 2; k++) ph[k] = 2 * Math.PI * Math.random();
-    const chan = (c) => {
-      const re = new Float64Array(N), im = new Float64Array(N), at = interp(c);
-      for (let k = 1; k < N / 2; k++) {
-        const f = k * fs / N; if (f < 10 || f > 20000) continue;
-        const lo = f < 15 ? (f - 10) / 5 : 1, hi = f > 18000 ? (20000 - f) / 2000 : 1;   // fade out below 15 Hz and above 18 kHz
-        const v0 = at(f), v = isFinite(v0) ? v0 : -200, m = lo * hi * Math.pow(10, (Math.max(v, top - 80) - top) / 20) / Math.sqrt(f);
-        re[k] = m * Math.cos(ph[k]); im[k] = -m * Math.sin(ph[k]); re[N - k] = re[k]; im[N - k] = -im[k];   // conjugated: the forward FFT then gives the inverse
-      }
-      fftIn(re, im); return re;   // real, as the spectrum is Hermitian
-    };
-    const xs = q.L === q.R ? [chan(q.L)] : [chan(q.L), chan(q.R)];
+    const aL = interp(q.L), aR = q.R === q.L ? aL : interp(q.R), mag = (at, f, w) => { const v0 = at(f), v = isFinite(v0) ? v0 : -200; return w * Math.pow(10, (Math.max(v, top - 80) - top) / 20) / Math.sqrt(f); };
+    // both channels in one complex FFT: Z = L + i R (each Hermitian, sharing the random phases), conjugated so the
+    // forward transform gives the inverse; then the real part is L and minus the imaginary part is R
+    const re = new Float64Array(N), im = new Float64Array(N);
+    for (let k = 1; k < N / 2; k++) {
+      const f = k * fs / N; if (f < 10 || f > 20000) continue;
+      const w = (f < 15 ? (f - 10) / 5 : 1) * (f > 18000 ? (20000 - f) / 2000 : 1);   // fade out below 15 Hz and above 18 kHz
+      const ph = 2 * Math.PI * Math.random(), c = Math.cos(ph), s = Math.sin(ph), mL = mag(aL, f, w), mR = aR === aL ? mL : mag(aR, f, w);
+      // L[k] = mL e^{i ph}, R[k] = mR e^{i ph}; Z[k] = L[k] + i R[k], Z[N-k] = conj(L[k]) + i conj(R[k]); store conj(Z)
+      re[k] = mL * c - mR * s; im[k] = -(mL * s + mR * c);
+      re[N - k] = mL * c + mR * s; im[N - k] = -(-mL * s + mR * c);
+    }
+    fftIn(re, im);
+    const xs = aR === aL ? [re] : [re, im.map((v) => -v)];
     const rms = Math.max(...xs.map((x) => { let s = 0; for (let k = 0; k < N; k++) s += x[k] * x[k]; return Math.sqrt(s / N); }));
     let g = Math.pow(10, -18 / 20) / (rms || 1), pk = 0; xs.forEach((x) => { for (let k = 0; k < N; k++) pk = Math.max(pk, Math.abs(x[k] * g)); });
     if (pk > 0.98) g *= 0.98 / pk;   // never clip
@@ -5936,11 +5938,14 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
     [0, 1].forEach((ch) => { const x = xs[Math.min(ch, xs.length - 1)], D = buf.getChannelData(ch); for (let k = 0; k < N; k++) D[k] = x[k] * g; });
     return buf;
   }
+  /** equal-power fades (sin / cos): two unrelated noises crossfaded this way keep a steady level, no dip midway */
+  const NZ_UP = Float32Array.from({ length: 64 }, (_, i) => Math.sin(i / 63 * Math.PI / 2)), NZ_DN = Float32Array.from({ length: 64 }, (_, i) => Math.cos(i / 63 * Math.PI / 2));
+  const NZ_X = 0.26;   // each crossfade lasts as long as the gap between rebuilds, so a moving curve morphs continuously
   function noisePlay(q) {
-    const c = NZ.ctx, src = c.createBufferSource(), g = c.createGain(), t = c.currentTime, X = 0.15;
+    const c = NZ.ctx, src = c.createBufferSource(), g = c.createGain(), t = c.currentTime + 0.01;
     src.buffer = noiseBuffer(q, c.sampleRate); src.loop = true; src.connect(g); g.connect(NZ.g);
-    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(1, t + X); src.start(t);
-    if (NZ.src) { const o = NZ.src; o.g.gain.setValueAtTime(o.g.gain.value, t); o.g.gain.linearRampToValueAtTime(0, t + X); o.s.stop(t + X + 0.02); }   // crossfade from the last loop
+    g.gain.setValueAtTime(0, c.currentTime); g.gain.setValueCurveAtTime(NZ_UP, t, NZ_X); src.start(c.currentTime);
+    if (NZ.src) { const o = NZ.src; o.g.gain.cancelScheduledValues(c.currentTime); o.g.gain.setValueAtTime(1, c.currentTime); o.g.gain.setValueCurveAtTime(NZ_DN, t, NZ_X); o.s.stop(t + NZ_X + 0.02); }   // crossfade from the last loop
     NZ.src = { s: src, g };
   }
   const curveSig = (c) => c.y.length + ':' + c.y.reduce((a, v, i) => a + (isFinite(v) ? v * ((i % 7) + 1) : 0), 0).toFixed(2);
@@ -5951,10 +5956,10 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
     if (sel && document.activeElement !== sel) { const labs = noiseChoices().map((q) => q.label), cur = noiseCurve(); const want = labs.join('\n'); if (sel.dataset.l !== want) { sel.innerHTML = labs.map((l) => `<option>${esc(l)}</option>`).join(''); sel.dataset.l = want; } if (cur) sel.value = cur.label; }
     if (!NZ.on) return;
     const q = noiseCurve(); if (!q) return; const sg = noiseSig(q); if (sg === NZ.sig) return;
-    const now = performance.now(); if (now - NZ.t < 250) { clearTimeout(NZ.tm); NZ.tm = setTimeout(noiseSync, 260); return; }
+    const now = performance.now(); if (now - NZ.t < NZ_X * 1000) { clearTimeout(NZ.tm); NZ.tm = setTimeout(noiseSync, NZ_X * 1000 + 10); return; }
     NZ.t = now; NZ.sig = sg; noisePlay(q);
   }
-  function noiseStop() { NZ.on = false; NZ.sig = ''; if (NZ.src && NZ.ctx) { const t = NZ.ctx.currentTime; NZ.src.g.gain.setValueAtTime(NZ.src.g.gain.value, t); NZ.src.g.gain.linearRampToValueAtTime(0, t + 0.1); NZ.src.s.stop(t + 0.12); NZ.src = null; } }
+  function noiseStop() { NZ.on = false; NZ.sig = ''; if (NZ.src && NZ.ctx) { const t = NZ.ctx.currentTime, gg = NZ.src.g.gain, v = gg.value; gg.cancelScheduledValues(t); gg.setValueAtTime(v, t); gg.linearRampToValueAtTime(0, t + 0.1); NZ.src.s.stop(t + 0.12); NZ.src = null; } }
   function bindNoise() {
     const b = $('noiseBtn'); if (!b) return;
     b.onclick = async () => {
