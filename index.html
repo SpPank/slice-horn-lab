@@ -268,7 +268,7 @@ table.ts input { width: 70px; padding: 1px 4px; }
 .barpair.beside .roomsl .sl.sl2 { grid-template-columns: 7.5em minmax(60px, 1fr) 4.4em 4.4em 1.4em; }
 .sl .rw.dual { height: 20px; }
 .dspc.pxo { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; } .dspc.pxo .pxoparts { flex-basis: 100%; }
-.noise { gap: 6px; align-items: center; } .noise #noiseSel { max-width: 190px; } .sl.noisesl { display: inline-block; width: 90px; } #noiseBtn.on { background: var(--accent); color: var(--accent-ink); } .dbrng { gap: 6px; align-items: center; } .sl.dbsl { display: inline-block; width: 200px; } .sl.dbsl .rw.dual { display: block; }
+.noise { gap: 6px; align-items: center; } .noise #noiseSel { max-width: 190px; } .noise #noiseSrc, .noise #noiseOut { max-width: 150px; } .sl.noisesl { display: inline-block; width: 90px; } #noiseBtn.on { background: var(--accent); color: var(--accent-ink); } .dbrng { gap: 6px; align-items: center; } .sl.dbsl { display: inline-block; width: 200px; } .sl.dbsl .rw.dual { display: block; }
 .sl .rw.dual::before { content: ''; position: absolute; left: 0; right: 0; top: 8px; height: 4px; border-radius: 2px; background: var(--line); }
 .sl .rw.dual .fill { position: absolute; top: 8px; height: 4px; border-radius: 2px; background: var(--accent); pointer-events: none; }
 .sl .rw.dual input[type=range] { -webkit-appearance: none; appearance: none; position: absolute; left: 0; top: 0; width: 100%; height: 20px; margin: 0; background: transparent; pointer-events: none; }
@@ -5785,7 +5785,7 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
     }
     if (tab === 'spl') parts.push(`<span style="flex:1"></span><select id="smoothSel" aria-label="Smoothing" title="Fractional-octave smoothing of the SPL curves, as in REW: the sim and any measurement alike">${[[0, 'No smoothing'], [48, '1/48 oct'], [24, '1/24 oct'], [12, '1/12 oct'], [6, '1/6 oct'], [3, '1/3 oct']].map(([v, t]) => `<option value="${v}" ${+(UI.smooth || 0) === v ? 'selected' : ''}>${t}</option>`).join('')}</select><button id="measBtn" title="Import a REW measurement to compare with the sim">Measurements${(proj.meas || []).length ? ` (${proj.meas.length})` : ''}…</button>`);
     parts.push(`<span style="flex:1"></span><button id="pinBtn" title="Keep this curve as a grey overlay to compare against">Pin curve</button>${pins.length || ghostOn() ? `<button id="clrPins">${pins.length ? 'Clear pins' : 'Clear before'}</button>` : ''}`);
-    if (tab === 'spl') parts.push(`<span class="row noise" title="Pink noise shaped by one of the curves, through your sound card: a flat response sounds like plain pink noise. An NPC's &quot;both ears (stereo)&quot; plays its left ear in your left channel and its right ear in your right (the same noise, so the difference between the ears is what you hear; use headphones). Only the curve's shape is heard; the level is set by Volume. It follows the curve as it changes."><button id="noiseBtn" class="${NZ && NZ.on ? 'on' : ''}" aria-pressed="${!!(NZ && NZ.on)}">${NZ && NZ.on ? '■ Stop noise' : '▶ Pink noise'}</button><select id="noiseSel" aria-label="Curve the noise plays through"></select><span class="sl noisesl"><span class="rw"><input type="range" id="noiseVol" min="-48" max="0" step="1" value="${NZ ? NZ.vol : -18}" aria-label="Noise volume (dB)"></span></span></span>`);
+    if (tab === 'spl') parts.push(`<span class="row noise" title="Play through one of the curves, on your sound card. Pink noise: a flat response sounds like plain pink noise. Tab audio: share a browser tab with its sound (Chrome or Edge mute the tab itself). In: an audio input, such as a virtual cable carrying everything this computer plays. An NPC's &quot;both ears (stereo)&quot; plays its left ear in your left channel and its right ear in your right (use headphones). Only the curve's shape is applied; Volume sets the level. It follows the curve as it changes."><button id="noiseBtn" class="${NZ && NZ.on ? 'on' : ''}" aria-pressed="${!!(NZ && NZ.on)}">${NZ && NZ.on ? '■ Stop' : '▶ Play'}</button><select id="noiseSrc" aria-label="What to play">${NZ ? noiseSrcHtml() : ''}</select><select id="noiseSel" aria-label="Curve it plays through"></select><span class="sl noisesl"><span class="rw"><input type="range" id="noiseVol" min="-48" max="${NZ && NZ.mode !== 'noise' ? 12 : 0}" step="1" value="${NZ ? (NZ.mode !== 'noise' ? NZ.lvol : NZ.vol) : -18}" aria-label="Volume (dB)"></span></span>${NZ ? noiseOutHtml() : ''}</span>`);
     const dspTabs = ['spl', 'exc', 'gd', 'step', 'decay', 'vel'];
     if (tab === 'spl') { const [lo, hi] = dbLimits(); parts.push(`<span class="row dbrng" title="The SPL graph's bottom and top, anywhere from 60 to 150 dB. They stay put, so the graph doesn't jump while the ears' live curves move."><span>Range</span><span class="sl dbsl"><span class="rw dual"><span class="fill"></span><input type="range" id="dbLo" min="60" max="150" step="1" value="${lo}" aria-label="Graph bottom (dB)"><input type="range" id="dbHi" min="60" max="150" step="1" value="${hi}" aria-label="Graph top (dB)"></span></span><span id="dbV">${lo}–${hi} dB</span></span>`); }
     parts.push(`<select id="fRangeSel" aria-label="Frequency range"><option value="20,500">20–500 Hz</option><option value="20,1000">20–1k Hz</option><option value="20,20000">20–20k Hz</option></select>`);
@@ -5885,7 +5885,7 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
   // flat response sounds like plain pink noise. Each loop is one period of noise built in the frequency domain (random
   // phases, magnitude = pink x the curve), so it repeats with no seam. Only the curve's shape is heard: the level is
   // set by the Volume slider, not the curve's dB SPL. It follows the curve as it changes (crossfading).
-  var NZ = { ctx: null, src: null, g: null, on: false, sig: '', label: LS.get('shl.noiseCurve') || '', vol: +(LS.get('shl.noiseVol') || -18), t: 0, busy: false };
+  var NZ = { ctx: null, src: null, g: null, on: false, sig: '', label: LS.get('shl.noiseCurve') || '', vol: +(LS.get('shl.noiseVol') || -18), lvol: +(LS.get('shl.liveVol') || 0), mode: LS.get('shl.noiseSrc') || 'noise', out: LS.get('shl.noiseOut') || '', t: 0, busy: false };   // mode: 'noise', 'tab' or 'dev:<input id>'
   function fftIn(re, im) {   // in-place radix-2 complex FFT (inverse when called on the conjugate)
     const n = re.length;
     for (let i = 1, j = 0; i < n; i++) { let b = n >> 1; for (; j & b; b >>= 1) j ^= b; j ^= b; if (i < j) { [re[i], re[j]] = [re[j], re[i]]; [im[i], im[j]] = [im[j], im[i]]; } }
@@ -5950,27 +5950,119 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
   }
   const curveSig = (c) => c.y.length + ':' + c.y.reduce((a, v, i) => a + (isFinite(v) ? v * ((i % 7) + 1) : 0), 0).toFixed(2);
   const noiseSig = (q) => q.label + ':' + curveSig(q.L) + (q.R !== q.L ? '|' + curveSig(q.R) : '');
-  /** after each chart draw: rebuild the noise when its curve changed (at most 4 times a second), refresh the menu */
+  // ---- live audio through the same curves: a browser tab's sound (screen-share a tab with its audio), or any audio
+  // input (a virtual cable such as VB-Audio's, carrying everything the computer plays). Each curve becomes a
+  // minimum-phase filter (no added delay), 8192 taps, levelled so pink-ish music keeps its loudness; two convolvers take
+  // turns, crossfading at equal power as the curve changes (as the noise does).
+  const LIVE_M = 1 << 15, LIVE_T = 8192;
+  /** the minimum-phase impulse response of one curve c at sample rate fs, its gain set by norm (or worked out: the
+   *  pink-weighted mean power over 20 Hz to 20 kHz at 1); returns { h, norm } */
+  function liveIR(c, fs, top, norm) {
+    const M = LIVE_M, X = c.x, Y = c.y, lx = X.map(Math.log);
+    const at = (f) => { const l = Math.log(f); if (l <= lx[0]) return Y[0]; if (l >= lx[lx.length - 1]) return Y[Y.length - 1]; let a = 0, b = lx.length - 1; while (b - a > 1) { const m = (a + b) >> 1; if (lx[m] > l) b = m; else a = m; } const t = (l - lx[a]) / (lx[b] - lx[a]); return Y[a] + t * (Y[b] - Y[a]); };
+    const H = new Float64Array(M / 2 + 1);
+    for (let k = 0; k <= M / 2; k++) { const f = Math.max(1, k * fs / M), v0 = at(f), v = isFinite(v0) ? v0 : -200, w = f < 10 ? 1e-4 : f < 15 ? Math.max(1e-4, (f - 10) / 5) : 1; H[k] = Math.max(1e-4, w * Math.pow(10, (Math.max(v, top - 80) - top) / 20)); }
+    if (!norm) { let s = 0, n = 0; for (let k = 1; k <= M / 2; k++) { const f = k * fs / M; if (f < 20 || f > 20000) continue; s += H[k] * H[k] / f; n += 1 / f; } norm = Math.sqrt(s / n) || 1; }
+    const re = new Float64Array(M), im = new Float64Array(M);
+    for (let k = 0; k <= M / 2; k++) { re[k] = Math.log(H[k] / norm); if (k > 0 && k < M / 2) re[M - k] = re[k]; }
+    fftIn(re, im);   // the real cepstrum (x M: the log spectrum is real and even, so forward = M x inverse)
+    for (let n = 0; n < M; n++) { re[n] = (n === 0 || n === M / 2 ? re[n] : n < M / 2 ? 2 * re[n] : 0) / M; im[n] = 0; }   // folded: the minimum-phase cepstrum
+    fftIn(re, im);   // its spectrum's log: exp of it is the minimum-phase response
+    for (let k = 0; k < M; k++) { const e = Math.exp(re[k]), p = im[k]; re[k] = e * Math.cos(p); im[k] = -e * Math.sin(p); }   // conjugated, so the forward FFT gives the inverse
+    fftIn(re, im);
+    const h = new Float32Array(LIVE_T), F = 1024; for (let n = 0; n < LIVE_T; n++) h[n] = re[n] / M * (n < LIVE_T - F ? 1 : 0.5 + 0.5 * Math.cos(Math.PI * (n - LIVE_T + F) / F));   // the tail faded out
+    return { h, norm };
+  }
+  /** the convolver buffer for choice q (an NPC pair: left and right ears, levelled together) */
+  function liveBuffer(q, fs) {
+    const top = Math.max(...[q.L, q.R].flatMap((c) => c.y.filter(isFinite)));
+    const a = liveIR(q.L, fs, top), b = q.R === q.L ? a : liveIR(q.R, fs, top, a.norm);
+    const buf = NZ.ctx.createBuffer(2, LIVE_T, fs); buf.getChannelData(0).set(a.h); buf.getChannelData(1).set(b.h); return buf;
+  }
+  /** start a live source: 'tab' (the browser asks which tab, with its audio) or an input device id */
+  async function liveStart(q) {
+    const md = navigator.mediaDevices; if (!md) throw new Error('This page has no access to audio devices (open the app from GitHub Pages or locally, in Chrome or Edge).');
+    let st;
+    if (NZ.mode === 'tab') {
+      st = await md.getDisplayMedia({ video: true, audio: { suppressLocalAudioPlayback: true, echoCancellation: false, noiseSuppression: false, autoGainControl: false }, preferCurrentTab: false, selfBrowserSurface: 'exclude', systemAudio: 'exclude', surfaceSwitching: 'include' });
+      st.getVideoTracks().forEach((t) => t.stop());
+      if (!st.getAudioTracks().length) throw new Error('No sound came with that share: pick a tab and tick "Share tab audio".');
+    } else st = await md.getUserMedia({ audio: { deviceId: { exact: NZ.mode.slice(4) }, echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 2 } });
+    const c = NZ.ctx; NZ.stream = st; NZ.in = c.createMediaStreamSource(st);
+    NZ.cv = [0, 1].map(() => { const v = c.createConvolver(), g = c.createGain(); v.normalize = false; NZ.in.connect(v); v.connect(g); g.connect(NZ.g); g.gain.value = 0; return { v, g }; });
+    NZ.ci = 0; NZ.cv[0].v.buffer = liveBuffer(q, c.sampleRate); NZ.cv[0].g.gain.setValueCurveAtTime(NZ_UP, c.currentTime + 0.01, 0.1);
+    st.getAudioTracks().forEach((t) => { t.onended = () => { if (NZ.stream === st) { noiseStop(); refreshLegend(); flash('Live input ended.'); } }; });
+  }
+  function liveUpdate(q) {
+    const c = NZ.ctx, k = 1 - NZ.ci, a = NZ.cv[NZ.ci], b = NZ.cv[k], t = c.currentTime + 0.01;
+    b.v.buffer = liveBuffer(q, c.sampleRate);
+    b.g.gain.cancelScheduledValues(c.currentTime); b.g.gain.setValueAtTime(0, c.currentTime); b.g.gain.setValueCurveAtTime(NZ_UP, t, NZ_X);
+    a.g.gain.cancelScheduledValues(c.currentTime); a.g.gain.setValueAtTime(1, c.currentTime); a.g.gain.setValueCurveAtTime(NZ_DN, t, NZ_X);
+    NZ.ci = k;
+  }
+  const liveMode = () => NZ.mode !== 'noise';
+  const nzVol = () => (liveMode() ? NZ.lvol : NZ.vol);
+  /** after each chart draw: rebuild the noise or the live filter when its curve changed (at most about 4 times a second), refresh the menu */
   function noiseSync() {
     const sel = $('noiseSel');
     if (sel && document.activeElement !== sel) { const labs = noiseChoices().map((q) => q.label), cur = noiseCurve(); const want = labs.join('\n'); if (sel.dataset.l !== want) { sel.innerHTML = labs.map((l) => `<option>${esc(l)}</option>`).join(''); sel.dataset.l = want; } if (cur) sel.value = cur.label; }
-    if (!NZ.on) return;
+    if (!NZ.on || NZ.starting) return;
     const q = noiseCurve(); if (!q) return; const sg = noiseSig(q); if (sg === NZ.sig) return;
     const now = performance.now(); if (now - NZ.t < NZ_X * 1000) { clearTimeout(NZ.tm); NZ.tm = setTimeout(noiseSync, NZ_X * 1000 + 10); return; }
-    NZ.t = now; NZ.sig = sg; noisePlay(q);
+    NZ.t = now; NZ.sig = sg; if (NZ.cv) liveUpdate(q); else noisePlay(q);
   }
-  function noiseStop() { NZ.on = false; NZ.sig = ''; if (NZ.src && NZ.ctx) { const t = NZ.ctx.currentTime, gg = NZ.src.g.gain, v = gg.value; gg.cancelScheduledValues(t); gg.setValueAtTime(v, t); gg.linearRampToValueAtTime(0, t + 0.1); NZ.src.s.stop(t + 0.12); NZ.src = null; } }
+  function noiseStop() {
+    NZ.on = false; NZ.sig = ''; const c = NZ.ctx; if (!c) return; const t = c.currentTime;
+    const fade = (gp) => { const v = gp.value; gp.cancelScheduledValues(t); gp.setValueAtTime(v, t); gp.linearRampToValueAtTime(0, t + 0.1); };
+    if (NZ.src) { fade(NZ.src.g.gain); NZ.src.s.stop(t + 0.12); NZ.src = null; }
+    if (NZ.cv) { const cv = NZ.cv, inp = NZ.in, st = NZ.stream; cv.forEach((o) => fade(o.g.gain)); setTimeout(() => { try { inp.disconnect(); cv.forEach((o) => { o.v.disconnect(); o.g.disconnect(); }); } catch (e) { /* gone */ } st.getTracks().forEach((tr) => tr.stop()); }, 150); NZ.cv = NZ.in = NZ.stream = null; }
+  }
+  /** the audio inputs and outputs, by name once the browser has been allowed to name them */
+  async function audioDevs() {
+    try { const L = await navigator.mediaDevices.enumerateDevices(); NZ.inDevs = L.filter((d) => d.kind === 'audioinput' && d.deviceId && d.deviceId !== 'default' && d.deviceId !== 'communications'); NZ.outDevs = L.filter((d) => d.kind === 'audiooutput' && d.deviceId && d.deviceId !== 'default' && d.deviceId !== 'communications'); } catch (e) { NZ.inDevs = []; NZ.outDevs = []; }
+  }
+  function noiseSrcHtml() {
+    const o = (v, l) => `<option value="${esc(v)}" ${NZ.mode === v ? 'selected' : ''}>${esc(l)}</option>`;
+    const ins = (NZ.inDevs || []).filter((d) => d.label);
+    return o('noise', 'Pink noise') + o('tab', 'Tab audio…') + ins.map((d) => o('dev:' + d.deviceId, 'In: ' + d.label)).join('') + (ins.length ? '' : '<option value="ask">Audio input…</option>');
+  }
+  function noiseOutHtml() {
+    if (!window.AudioContext || !AudioContext.prototype.setSinkId) return '';
+    const outs = (NZ.outDevs || []).filter((d) => d.label);
+    return `<select id="noiseOut" aria-label="Output device" title="Where it plays (pick your real speakers or headphones, not the virtual cable)"><option value="">Default output</option>${outs.map((d) => `<option value="${esc(d.deviceId)}" ${NZ.out === d.deviceId ? 'selected' : ''}>${esc('Out: ' + d.label)}</option>`).join('')}${outs.length ? '' : '<option value="ask">Pick output…</option>'}</select>`;
+  }
   function bindNoise() {
     const b = $('noiseBtn'); if (!b) return;
     b.onclick = async () => {
       if (NZ.on) { noiseStop(); refreshLegend(); return; }
       const q = noiseCurve(); if (!q) { flash('No SPL curve to play.'); return; }
-      if (!NZ.ctx) { NZ.ctx = new (window.AudioContext || window.webkitAudioContext)(); NZ.g = NZ.ctx.createGain(); NZ.g.connect(NZ.ctx.destination); }
+      if (!NZ.ctx) { const c = NZ.ctx = new (window.AudioContext || window.webkitAudioContext)(), lim = c.createDynamicsCompressor(); NZ.g = c.createGain(); lim.threshold.value = -2; lim.knee.value = 0; lim.ratio.value = 20; lim.attack.value = 0.002; lim.release.value = 0.15; NZ.g.connect(lim); lim.connect(c.destination); }   // a safety limiter: acts only near full scale (music through a bass boost)
       if (NZ.ctx.state === 'suspended') await NZ.ctx.resume();
-      NZ.g.gain.value = Math.pow(10, NZ.vol / 20); NZ.on = true; NZ.sig = noiseSig(q); NZ.t = performance.now(); noisePlay(q); refreshLegend();
+      if (NZ.out && NZ.ctx.setSinkId) { try { await NZ.ctx.setSinkId(NZ.out); } catch (e) { flash('Could not switch the output device: ' + e.message); } }
+      NZ.g.gain.value = Math.pow(10, nzVol() / 20); NZ.sig = noiseSig(q); NZ.t = performance.now();
+      if (liveMode()) {
+        NZ.on = true; NZ.starting = true;
+        try { await liveStart(q); } catch (e) { NZ.on = false; NZ.starting = false; flash(e && e.name === 'NotAllowedError' ? 'Not allowed: the browser (or this page) refused audio capture.' : 'Live input: ' + ((e && e.message) || e)); refreshLegend(); return; }
+        NZ.starting = false;
+      } else { NZ.on = true; noisePlay(q); }
+      refreshLegend();
+    };
+    const src = $('noiseSrc'); if (src) src.onchange = async () => {
+      let v = src.value;
+      if (v === 'ask') { try { const st = await navigator.mediaDevices.getUserMedia({ audio: true }); st.getTracks().forEach((t) => t.stop()); await audioDevs(); const cable = (NZ.inDevs || []).find((d) => /cable output|virtual/i.test(d.label)) || (NZ.inDevs || [])[0]; v = cable ? 'dev:' + cable.deviceId : 'noise'; } catch (e) { flash('No access to audio inputs.'); v = NZ.mode; } }
+      const was = NZ.on; if (was) noiseStop();
+      NZ.mode = v; LS.set('shl.noiseSrc', v); refreshLegend();
+      if (was && v !== 'tab' && $('noiseBtn')) $('noiseBtn').onclick();   // carry on playing from the new source (a tab needs its own click to pick)
+    };
+    const out = $('noiseOut'); if (out) out.onchange = async () => {
+      const v = out.value;
+      if (v === 'ask') { try { const st = await navigator.mediaDevices.getUserMedia({ audio: true }); st.getTracks().forEach((t) => t.stop()); await audioDevs(); } catch (e) { flash('No access to audio devices.'); } refreshLegend(); return; }
+      NZ.out = v; LS.set('shl.noiseOut', v);
+      if (NZ.ctx && NZ.ctx.setSinkId) { try { await NZ.ctx.setSinkId(v); } catch (e) { flash('Could not switch the output device: ' + e.message); } }
     };
     const s = $('noiseSel'); if (s) s.onchange = () => { NZ.label = s.value; LS.set('shl.noiseCurve', s.value); noiseSync(); };
-    const v = $('noiseVol'); if (v) v.oninput = () => { NZ.vol = +v.value; if (NZ.g) NZ.g.gain.setTargetAtTime(Math.pow(10, NZ.vol / 20), NZ.ctx.currentTime, 0.03); LS.set('shl.noiseVol', String(NZ.vol)); };
+    const vv = $('noiseVol'); if (vv) vv.oninput = () => { if (liveMode()) { NZ.lvol = +vv.value; LS.set('shl.liveVol', String(NZ.lvol)); } else { NZ.vol = +vv.value; LS.set('shl.noiseVol', String(NZ.vol)); } if (NZ.g) NZ.g.gain.setTargetAtTime(Math.pow(10, nzVol() / 20), NZ.ctx.currentTime, 0.03); };
+    if (!NZ.devAsked && navigator.mediaDevices) { NZ.devAsked = true; audioDevs().then(() => { if ((NZ.inDevs || []).some((d) => d.label)) refreshLegend(); }); }   // named already if the browser was allowed before
     noiseSync();
   }
 
@@ -9839,7 +9931,7 @@ var<workgroup> red: array<vec4<f32>, 512>;
   analyse(); resize(); renderCabTabs(); npcKick();
   window.SHL = { stack: () => stackSeries(), get T() { return T; }, headMag, headDif,
     /** test internals (test/room_checks.js) */
-    _t: { micP, micImgs, gpuRoom, ptKey, posKey, sKey, alphaOf, zOf, surfTabs, RNB, RNP, Z_TAB, scatOf, TEST, NZ, noiseBuffer, noiseCurve, noiseChoices, fftIn, earQuant, earDir, earUp, pinna, pinnaDb, PINNA, dirOf, boxR, sphMu, pxoLadder, pxoFitLadder, pxoZobel, pxoTrap, pxoComp, get curP() { return curP; }, solveCab, personA, surfAlpha, micAim, maxOrder, HC, FREQS, get room() { return room; } },quantizeBuild, quantizeIn, get design() { return design; }, get A() { return A; }, get R() { return R; }, get proj() { return proj; }, get room() { return room; }, roomUpdate, switchCab, addCab, cabGeo, micZAbs, subCab, bounceHits, chain, micPts, volOn, respOf, changed,
+    _t: { micP, micImgs, gpuRoom, ptKey, posKey, sKey, alphaOf, zOf, surfTabs, RNB, RNP, Z_TAB, scatOf, TEST, NZ, noiseBuffer, noiseCurve, noiseChoices, liveIR, fftIn, earQuant, earDir, earUp, pinna, pinnaDb, PINNA, dirOf, boxR, sphMu, pxoLadder, pxoFitLadder, pxoZobel, pxoTrap, pxoComp, get curP() { return curP; }, solveCab, personA, surfAlpha, micAim, maxOrder, HC, FREQS, get room() { return room; } },quantizeBuild, quantizeIn, get design() { return design; }, get A() { return A; }, get R() { return R; }, get proj() { return proj; }, get room() { return room; }, roomUpdate, switchCab, addCab, cabGeo, micZAbs, subCab, bounceHits, chain, micPts, volOn, respOf, changed,
     /** test: one frequency at some of the volume's points, from the GPU's cache and from the CPU */
     micTest: (f, idxs) => { const Pp = HC.prepare(A.net), s = HC.solveAt(Pp, f), pts = micPts(); return idxs.map((i) => { const pt = pts[i], g = micP(s, curGeo, f, pt), keep = UI.gpu; UI.gpu = false; const c = micP(s, curGeo, f, pt); UI.gpu = keep; return { i, gpu: g, cpu: c }; }); }, w2s, s2w, hit: (x, y) => hit(...s2w(x, y)), moveDriverTo, driverHits, get drag() { return drag; },
     makePreset,   // the built-in designs, for other local tools (the 3D Modeler lists and opens them)
