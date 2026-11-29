@@ -67,6 +67,8 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .cabtabs button.cab:has(+ .eye.off) { opacity: .55; }
 .cabtabs .grow { flex: 1; }
 .cabtabs button.pan { border-color: #e0a85a; color: #e0a85a; }
+.cabtabs button.npc { border-color: var(--npc, #9b5de5); color: var(--npc, #b48cf0); }
+.cabtabs button.npc.on { background: var(--npc, #9b5de5); color: #fff; border-color: var(--npc, #9b5de5); }
 .cabtabs button.pan.shelf { border-color: #b08050; color: #c09060; }
 .cabtabs button.pan:has(+ .eye.off) { opacity: .55; }
 #panAdd { margin-left: 6px; }
@@ -303,6 +305,11 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
 [data-bar] { position: relative; }
 .bartitle { cursor: grab; user-select: none; }
 .tunebar .surf { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.micseg { display: inline-flex; border: 1px solid var(--line); border-radius: 5px; overflow: hidden; }
+.micseg button { border: 0; border-radius: 0; padding: 3px 9px; font-size: 12px; background: var(--raised); }
+.micseg button + button { border-left: 1px solid var(--line); }
+.micseg button.on { background: var(--ink); color: var(--panel); }
+.micseg button:disabled { opacity: 0.45; cursor: not-allowed; }
 .tunebar select.matsel { font-size: 11.5px; padding: 1px 2px; }
 .tunebar .panels .panrow { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 5px; font-size: 11.5px; color: var(--muted); padding: 2px 0; }
 .tunebar .panels .panrow .num { padding: 1px 3px; font-size: 11.5px; }

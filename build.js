@@ -88,7 +88,12 @@ try {
 for (const d of lib) for (const k of Object.keys(d)) if (d[k] === undefined) delete d[k];
 let defJs = '';
 try { const dd = JSON.parse(fs.readFileSync(path.join(root, 'data', 'default_design.json'), 'utf8')); defJs = 'window.DEFAULT_PROJECT=' + JSON.stringify(dd) + ';'; } catch (e) { console.warn('no default_design.json:', e.message); }
-const libJs = 'window.DRIVER_LIB=' + JSON.stringify(lib) + ';' + defJs;
+let npcJs = '';   // dancers for the NPC mics: joint paths exported from Blender (data/npc_*.json)
+try {
+  const rdc = (f) => JSON.parse(fs.readFileSync(path.join(root, 'data', f), 'utf8'));
+  npcJs = 'window.NPC_CLIPS=' + JSON.stringify({ dance01f03: rdc('npc_dance01_flavor03.json'), dance01f01: rdc('npc_dance01_flavor01.json'), couchM01: rdc('npc_couch_m01.json'), couchM02: rdc('npc_couch_m02.json') }) + ';';
+} catch (e) { console.warn('no NPC clip:', e.message); }
+const libJs = 'window.DRIVER_LIB=' + JSON.stringify(lib) + ';' + defJs + npcJs;
 
 const page = rd('src/template.html')
   .replace('/*LIB*/', () => libJs)

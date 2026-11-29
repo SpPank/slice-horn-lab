@@ -196,15 +196,21 @@
     }
     const radius = () => (box ? Math.max(100, Math.hypot(box[3] - box[0], box[4] - box[1], box[5] - box[2]) / 2) : 1000);
 
+    function mk(o) {
+      const t = new Float32Array(o.mesh.t), l = new Float32Array(o.mesh.l), tb = gl.createBuffer(), lb = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, tb); gl.bufferData(gl.ARRAY_BUFFER, t, gl.STATIC_DRAW);
+      gl.bindBuffer(gl.ARRAY_BUFFER, lb); gl.bufferData(gl.ARRAY_BUFFER, l, gl.STATIC_DRAW);
+      return { key: o.key, color: o.color, edge: o.edge, alpha: o.alpha == null ? 1 : o.alpha, sel: !!o.sel, nopick: !!o.nopick, nofit: !!o.nofit, t, l, tb, lb };
+    }
+    /** swap the objects with this key for new ones (something that moves every frame), leaving the rest of the scene */
+    function setLive(key, list) {
+      objs = objs.filter((o) => { if (o.key !== key) return true; gl.deleteBuffer(o.tb); gl.deleteBuffer(o.lb); return false; });
+      for (const o of list) objs.push(mk(o));
+    }
     function setScene(list, th) {
       if (th) theme = Object.assign({}, theme, th);
       for (const o of objs) { gl.deleteBuffer(o.tb); gl.deleteBuffer(o.lb); }
-      objs = list.map((o) => {
-        const t = new Float32Array(o.mesh.t), l = new Float32Array(o.mesh.l), tb = gl.createBuffer(), lb = gl.createBuffer();
-        gl.bindBuffer(gl.ARRAY_BUFFER, tb); gl.bufferData(gl.ARRAY_BUFFER, t, gl.STATIC_DRAW);
-        gl.bindBuffer(gl.ARRAY_BUFFER, lb); gl.bufferData(gl.ARRAY_BUFFER, l, gl.STATIC_DRAW);
-        return { key: o.key, color: o.color, edge: o.edge, alpha: o.alpha == null ? 1 : o.alpha, sel: !!o.sel, nopick: !!o.nopick, nofit: !!o.nofit, t, l, tb, lb };
-      });
+      objs = list.map(mk);
       box = bounds();
       // construction-plane grid on Z = 0, sized to the model, with the X (red) and Y (green) axes from the origin
       const b = box || [0, 0, 0, 1000, 1000, 1000], st = theme.gridStep || 100, pad = Math.max(300, 0.35 * Math.max(b[3] - b[0], b[4] - b[1]));
@@ -325,7 +331,7 @@
       return best;
     }
     return {
-      cam, setScene, render, resize, fit, setView, orbit, pan, zoom, pick,
+      cam, setScene, setLive, render, resize, fit, setView, orbit, pan, zoom, pick,
       get mode() { return mode; }, set mode(v) { mode = v; },
       get count() { return objs.length; },
     };
