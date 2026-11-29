@@ -246,12 +246,12 @@ You review every value before saving. Imported drivers appear under **Brand → 
 
 ### Horns and compression drivers
 
-Compression drivers are in the same library (Size → **Compression drivers**, or Brand → Selenium). Each one screws onto a horn from the horn library (`data/horns.json`). The first pair is the **Selenium D220Ti** on the **Selenium HC23-25**. **Start from → Horn + compression driver** gives you a small box with the pair on its baffle and a 1.5 kHz Linkwitz-Riley high-pass. To stack it on a sub or a top, use **+ Cabinet → preset**.
+Each compression driver on a horn is a driver of its own in the library (Size → **Compression drivers**, or Brand → Selenium): **Selenium D220Ti + HC23-25** and **Selenium D220Ti + Dayton H6512** so far. The horns and the pairings live in `data/horns.json` (`combos`); a new pairing is one line there. The bare driver isn't listed, but older designs that used it still open (on the horn they had). **Start from → Horn + compression driver** gives you a small box with the pair on its baffle and a 1.5 kHz Linkwitz-Riley high-pass. To stack it on a sub or a top, use **+ Cabinet → preset**.
 
-**How it is simulated.** The chain runs from the diaphragm to its front chamber (Vtc), then the driver's exit (25 mm × 19 mm for the D220Ti), then the horn (an exponential flare from its throat to its mouth), then the mouth radiating from the board's front face. That is the same chain you would type into Hornresp. The back is sealed in the driver's own cover, so the box behind the baffle doesn't load it. The horn and driver take up their displaced volume in whatever chamber they sit in.
+**How it is simulated.** The chain runs from the diaphragm to its front chamber (Vtc), then the driver's exit (25 mm × 19 mm for the D220Ti), then the horn (the HC23-25 as an exponential flare; the H6512 as a waveguide, short conical pieces following an oblate-spheroidal curve in each plane), then the mouth radiating from the board's front face. That is the same chain you would type into Hornresp. The back is sealed in the driver's own cover, so the box behind the baffle doesn't load it. The horn and driver take up their displaced volume in whatever chamber they sit in.
 
 **Driver panel** for a compression driver shows:
-- the horn (or none: the bare exit),
+- the horn: the same driver's other pairings (picking one switches to it), or none (the bare exit),
 - **Turned 90°** (wide side up and down),
 - the horn's mouth, flare, cutoff, coverage and cutout,
 - the Hornresp set: Re, Le, Bl, Sd, Mmd, Cms (with its back chamber), Rms, the front chamber, and the exit.
@@ -267,6 +267,12 @@ The on-axis level includes the horn's forward gain: p² = ρcWQ/4πr², with Q f
 - The flare is 126 mm, from the driver's exit to the mouth plane: the horn is 145 mm deep, less the 19 mm nose that screws into its collar.
 - That gives an exponential flare with a cutoff of about 815 Hz. Its internal volume (0.68 L) is close to the 0.6 L the sheet says the horn displaces.
 
+*Dayton H6512*: from MTG Designs' waveguide shootout.
+- 12 × 6.5 × 4.25 in overall (305 × 165 × 108 mm), rated 90° × 50° from 1 kHz. A clone of JBL's progressive-transition waveguide.
+- The mouth (about 265 × 130 mm inside a 0.75 in flange) is read off the product photo, and the cutout is estimated. The flare is 89 mm: 108 mm deep, less the driver's nose in the collar.
+- Coverage is set to what MTG measured, about 100° × 60°: horizontal about 90–115° from 2 to 10 kHz, vertical about 60–65° from 5 to 10 kHz and wide below 2 kHz.
+- Its throat is a little bigger than a 1 in exit, which MTG says causes a notch near 12.5 kHz. This 1-D model doesn't show it.
+
 *D220Ti*: the sheet has no T/S table.
 - Bl = 1.60 T gap flux × 2.6 m of wire = 4.16 T·m, both from the sheet. Sd = 15.5 cm² for its 44 mm dome.
 - Mmd 0.59 g, Cms 3.73e-5 m/N (diaphragm resonance about 1.07 kHz with its back chamber), Rms 1.2, Le 0.068 mH and a 0.5 cm³ front chamber were fitted to its plane-wave-tube curves.
@@ -274,10 +280,13 @@ The on-axis level includes the horn's forward gain: p² = ρcWQ/4πr², with Q f
 
 **Check.** On the HC23-25 at 1 W / 1 m into 8 Ω (2.83 V), the sim gives about 108–110 dB on axis from 1.5 to 3 kHz, falling to about 98 dB at 10 kHz. The sheets give 109 dB for the D220Ti on its own HL14-25 horn, and 106 dB for the HC23-25 with a DT150.
 
+On the H6512 the sim gives about 109–112 dB at 2–3 kHz. Relative to 3 kHz it is −10.5 dB at 1 kHz, −18 at 700 Hz and −28 at 500 Hz. MTG measured −10.5, −21 and −32 with a Celestion CDX1-1731. Above 3 kHz the sim falls faster than MTG's curve, partly because the D220Ti rolls off sooner than the Celestion. The 1-D waveguide also leaves a ripple: a dip near 1.5 kHz and a bump near 3 kHz.
+
 **Limits.**
 - An exponential horn keeps narrowing at the top of its range. The sim holds the rated coverage there instead, so on-axis above about 6 kHz reads a little low.
 - Diaphragm break-up above about 7 kHz is not modelled.
-- More horns and drivers go in `data/horns.json`.
+- A waveguide in a 1-D model is an approximation. Its loading and mouth reflections are only roughly right, so expect a few dB of ripple that a measurement won't show.
+- More horns, drivers and pairings go in `data/horns.json`.
 
 ---
 

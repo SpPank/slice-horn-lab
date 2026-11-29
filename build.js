@@ -89,7 +89,13 @@ try {
 let hornJs = '', cdCount = 0;
 try {
   const hj = JSON.parse(fs.readFileSync(path.join(root, 'data', 'horns.json'), 'utf8'));
-  for (const d of hj.drivers || []) { lib.push(d); cdCount++; }
+  const hornK = new Map((hj.horns || []).map((h) => [h.k, h])), drvK = new Map((hj.drivers || []).map((d) => [d.k, d]));
+  for (const d of hj.drivers || []) lib.push({ ...d, hide: true });   // the bare driver: older designs still find it, the list shows its pairings
+  for (const c of hj.combos || []) {   // each driver + horn pairing is a driver of its own
+    const d = drvK.get(c.driver), h = hornK.get(c.horn); if (!d || !h) { console.warn('combo not found:', c); continue; }
+    lib.push({ ...d, k: `${d.k} + ${h.k}`, m: `${d.m} + ${h.b === d.b ? '' : h.b.replace(/ Audio$/, '') + ' '}${h.m}`, horn: h.k, base: d.k, src: `${d.src}; horn: ${h.src}` });
+    cdCount++;
+  }
   hornJs = 'window.HORN_LIB=' + JSON.stringify(hj.horns || []) + ';';
 } catch (e) { console.warn('no horns.json:', e.message); }
 for (const d of lib) for (const k of Object.keys(d)) if (d[k] === undefined) delete d[k];

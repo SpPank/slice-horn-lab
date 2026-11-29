@@ -119,8 +119,10 @@
   /** the horn a placed driver fires through (null: not a compression driver, or no horn) */
   function hornFor(d) {
     if (!d) return null; const s = specOf(d.key); if (!isCD(s) || d.horn === 'none') return null;
-    return HORNMAP.get(d.horn) || HORNS.find((h) => h.throat === (s.Exit || 25)) || HORNS[0] || null;
+    return HORNMAP.get(s.horn) || HORNMAP.get(d.horn) || HORNS.find((h) => h.throat === (s.Exit || 25)) || HORNS[0] || null;   // a pairing's own horn; a bare driver (older designs): the one picked for it, else one that fits
   }
+  /** the library's pairings of a compression driver with a horn: every one with the same driver */
+  const combosOf = (s) => LIB.filter((q) => isCD(q) && q.horn && q.base && q.base === (s.base || s.k));
 
   // ---------------------------------------------------------------- design + history
   const DEFAULT_DRIVER = LIBMAP.has('WinISD:B&C 15BG100') ? 'WinISD:B&C 15BG100' : (LIB[0] && LIB[0].k);
@@ -278,11 +280,10 @@
     if (kind === 'sealed') {
       d.W = 420; shell(d, 0, 0, 420, 520); drv(420 + h, 260, 1, 0);
     } else if (kind === 'cdhorn') {   // a 1" compression driver on its horn, in a small box (its back is sealed, so the box is just a mount)
-      const k = LIBMAP.has('CD:Selenium D220Ti') ? 'CD:Selenium D220Ti' : (LIB.find(isCD) || {}).k;
+      const k = LIBMAP.has('CD:Selenium D220Ti + Selenium HC23-25') ? 'CD:Selenium D220Ti + Selenium HC23-25' : (LIB.find((q) => isCD(q) && q.horn) || {}).k;   // a driver + horn pairing
       if (k) d.driverKey = k;
       d.W = 330; shell(d, 0, 0, 240, 170); drv(240 + h, 85, 1, 0);
       d.xover = { on: true, hp: 1500, lp: 0 };   // its DSP starts as a 1.5 kHz high-pass (the driver's lowest crossover), no low-pass
-      const hn = HORNS.find((q) => q.k === 'Selenium HC23-25') || HORNS[0]; if (hn) d.drivers[d.drivers.length - 1].horn = hn.k;
     } else if (kind === 'vented') {
       d.W = 460; d.panels = [];
       P(d, -t, -h, 520 + t, -h); P(d, -t, 640 + h, 520 + t, 640 + h); P(d, -h, 0, -h, 640); P(d, 520 + h, 60, 520 + h, 640);
@@ -2304,7 +2305,7 @@
       if (P.lTh0) { ctx.lineWidth = on ? 1.2 : 0.9; seg(NPC_FINGERS); ctx.lineWidth = on ? 2.4 : 1.8; }   // the fingers
       const [hx, hy] = w2s((P.head[0] + P.crown[0]) / 2, (P.head[1] + P.crown[1]) / 2), hr = Math.max(3, 95 * view.k); ctx.beginPath(); ctx.arc(hx, hy, hr, 0, 7); ctx.fillStyle = rgba(col, 0.25); ctx.fill(); ctx.stroke();
       for (const e of npcEars(P)) {   // the ear mics: arrows out of each side of the head (seen side on)
-        const [ex2, ey2] = w2s(e.x, e.y), [tx, ty] = w2s(e.x + 160 * Math.cos(e.an), e.y), L = Math.hypot(tx - ex2, ty - ey2);
+        const [ex2, ey2] = w2s(e.x, e.y), [tx, ty] = w2s(e.x + 160 * Math.cos(e.el || 0) * Math.cos(e.an), e.y + 160 * Math.sin(e.el || 0)), L = Math.hypot(tx - ex2, ty - ey2);
         ctx.fillStyle = col; ctx.beginPath(); ctx.arc(ex2, ey2, 2.5, 0, 7); ctx.fill();
         if (L > 5) { const ux = (tx - ex2) / L, uy = (ty - ey2) / L; ctx.lineWidth = 1.6; ctx.beginPath(); ctx.moveTo(ex2, ey2); ctx.lineTo(tx - ux * 5, ty - uy * 5); ctx.stroke();
           ctx.beginPath(); ctx.moveTo(tx, ty); ctx.lineTo(tx - ux * 7 - uy * 3.5, ty - uy * 7 + ux * 3.5); ctx.lineTo(tx - ux * 7 + uy * 3.5, ty - uy * 7 - ux * 3.5); ctx.closePath(); ctx.fill(); }
@@ -2636,9 +2637,9 @@
       prof = [[fh, vm], [fh, t / 2], [ch, t / 2]];
       for (let i = 1; i <= 8; i++) { const a = i / 8; prof.push([rc + (ch - rc) * Math.pow(1 - a, 1.8), t / 2 + (vB - t / 2) * a]); }   // the body narrowing to the collar
       prof.push([rc, vThroat]);
-      // inside: the flare from the throat to the mouth, area exponential, the shape going from round to the mouth's
-      const S1 = Math.PI * Math.pow(hn.throat / 2, 2), S2 = hn.mouthW * hn.mouthH, ar2 = (d.hrot ? hn.mouthW / hn.mouthH : hn.mouthH / hn.mouthW), vF = vm - hn.L;
-      inner = []; for (let i = 0; i <= 12; i++) { const a = i / 12, S = S1 * Math.pow(S2 / S1, a), ar = Math.pow(ar2, a); inner.push([Math.sqrt(S * ar) / 2, vF + (vm - vF) * a]); }
+      // inside: the flare from the throat to the mouth (its profile: exponential, or a waveguide), in the side view's plane
+      const vF = vm - hn.L;
+      inner = []; for (let i = 0; i <= 12; i++) { const x = hn.L * i / 12, p = HG.hornProfile(hn, x); inner.push([d.hrot ? p.w : p.h, vF + x]); }
       inner[inner.length - 1][0] = mh;
       inner.unshift([hn.throat / 2, vThroat]);
       const outAt = (v) => { for (let i = 3; i < prof.length; i++) if (prof[i][1] <= v) { const a = prof[i - 1], b = prof[i]; return a[0] + (b[0] - a[0]) * (v - a[1]) / ((b[1] - a[1]) || 1); } return rc; };
@@ -4019,7 +4020,7 @@
       h += `<h3>${cd ? 'Compression driver' : 'Driver'} <span class="pill">${esc(label(s))}</span></h3>
         <div class="note">${cd ? `Horn mouth → ${side(di && di.front)} &nbsp; Back: sealed in its own cover` : `Front → ${side(di && di.front)} &nbsp; Rear → ${side(di && di.rear)}`}</div>
         ${cd ? `<div class="grid2">
-          <label>Horn <select id="dHorn">${HORNS.map((q) => `<option value="${esc(q.k)}" ${hn && hn.k === q.k ? 'selected' : ''}>${esc(q.b + ' ' + q.m)} (${q.covH}° × ${q.covV}°)</option>`).join('')}<option value="none" ${!hn ? 'selected' : ''}>None (bare exit)</option></select></label>
+          <label>Horn <select id="dHorn">${(() => { const cs = combosOf(s); return (cs.length ? cs.map((q) => { const h = HORNMAP.get(q.horn) || {}; return `<option value="${esc(q.k)}" ${hn && hn.k === q.horn ? 'selected' : ''}>${esc((h.b || '') + ' ' + (h.m || q.horn))} (${h.covH}° × ${h.covV}°)</option>`; }) : HORNS.map((q) => `<option value="h:${esc(q.k)}" ${hn && hn.k === q.k ? 'selected' : ''}>${esc(q.b + ' ' + q.m)} (${q.covH}° × ${q.covV}°)</option>`)).join(''); })()}<option value="none" ${!hn ? 'selected' : ''}>None (bare exit)</option></select></label>
           <label class="row" style="align-self:end"><input type="checkbox" id="dHrot" ${d.hrot ? 'checked' : ''} ${hn ? '' : 'disabled'}> Turned 90° (wide side up and down)</label>
         </div><div class="note">${esc(hornInfo)}${hn && hn.src ? ` <a href="${esc(hn.url || '#')}" target="_blank" rel="noopener">${esc(hn.src)}</a>` : ''}</div>` : ''}
         <div class="grid2">
@@ -4045,7 +4046,11 @@
       $('dWire').value = d.wiring || 'parallel';
       $('dMount').value = d.mountStyle === 'rear' ? 'rear' : 'front';
       $('dMount').onchange = (e) => { setMount(d, e.target.value); };
-      if ($('dHorn')) $('dHorn').onchange = (e) => { commit(); d.horn = e.target.value; clampWidth(true); changed(); };
+      if ($('dHorn')) $('dHorn').onchange = (e) => {   // another pairing of the same driver (or its bare exit)
+        commit(); const v = e.target.value;
+        if (v === 'none') d.horn = 'none'; else if (v.startsWith('h:')) d.horn = v.slice(2); else { d.key = v; delete d.horn; design.driverKey = v; setPickerText(); }
+        clampWidth(true); changed();
+      };
       if ($('dHrot')) $('dHrot').onchange = (e) => { commit(); d.hrot = e.target.checked; clampWidth(true); changed(); };
       bindSlider('dPos', (v) => setDriverPos(d, v));
       $('dN').onchange = (e) => { commit(); d.n = Math.max(1, parseInt(e.target.value) || 1); changed(); };
@@ -4167,7 +4172,7 @@
     return { kind: 'text', sq, test: (d) => squash(`${d.b} ${d.m} ${d.src || ''}`).includes(sq) || (asSize && Math.round(nominal(d)) === asSize) };
   }
   function pickerList(q) {
-    const seenK = new Set(), all = [...Object.values(design.custom || {}), ...LIB].filter((d) => d && !seenK.has(d.k) && seenK.add(d.k));
+    const seenK = new Set(), all = [...Object.values(design.custom || {}), ...LIB].filter((d) => d && !d.hide && !seenK.has(d.k) && seenK.add(d.k));   // (a bare compression driver is listed as its pairings with horns)
     const tests = q.toLowerCase().replace(/\s*(<=|>=|<|>|=)\s*/g, '$1').split(/\s+/).filter(Boolean).map(searchTest);
     const brand = $('drvBrand').value, size = $('drvSize').value;
     let res = all.filter((d) => tests.every((t) => t.test(d)));
@@ -4213,7 +4218,7 @@
     const targets = sel.filter((s) => s.t === 'driver');
     commit();
     const apply = targets.length ? targets.map((s) => design.drivers.find((q) => q.id === s.id)) : design.drivers;
-    apply.forEach((q) => { if (q) q.key = d.k; });
+    apply.forEach((q) => { if (q) { q.key = d.k; if (d.horn) delete q.horn; } });   // a driver + horn pairing brings its own horn
     clampWidth(true);
     $('drvList').hidden = true; setPickerText(); $('drvSearch').blur(); changed();
   }
@@ -4780,8 +4785,8 @@
       loft(body, outer, [0, 8]);
       body.add(H3.revolve([[rc, vB], [rc, loc.vThroat], [loc.rc, loc.vThroat]], [d.x, d.y], [d.nx, d.ny], cx));   // collar
       // the flare inside: area exponential, round at the throat, the mouth's shape at the mouth
-      const S1 = Math.PI * hn.throat * hn.throat / 4, S2 = 4 * ma * mu, vF = loc.vm - hn.L, inner = [];
-      for (let k = 0; k <= 12; k++) { const a = k / 12, S = S1 * Math.pow(S2 / S1, a), ar = Math.pow(mu / ma, a), u = Math.sqrt(S * ar) / 2, aa = S / (4 * u); inner.push(ring(k === 12 ? ma : aa, k === 12 ? mu : u, 2 + 8 * Math.pow(a, 0.7), vF + (loc.vm - vF) * a)); }
+      const vF = loc.vm - hn.L, inner = [];
+      for (let k = 0; k <= 12; k++) { const a = k / 12, p = HG.hornProfile(hn, hn.L * a), [aa, u] = sw([p.w, p.h]); inner.push(ring(aa, u, 2 + 8 * Math.pow(a, 0.7), vF + hn.L * a)); }
       loft(cone, inner, [0]);
     };
     /** one driver's 3-D body and cone at the given positions across the width (reads `design` for board thickness and custom drivers) */
@@ -5607,7 +5612,7 @@
       const hc = WM(P.head.map((v, i) => (v + P.crown[i]) / 2)), R = 95, NA = 14, NB = 8, S = (i, k2) => { const th = i / NA * 2 * Math.PI, ph = k2 / NB * Math.PI; return [hc[0] + R * Math.sin(ph) * Math.cos(th), hc[1] + R * Math.sin(ph) * Math.sin(th), hc[2] + R * Math.cos(ph)]; };
       for (let k2 = 0; k2 < NB; k2++) for (let i = 0; i < NA; i++) { const a = S(i, k2), b = S(i + 1, k2), d = S(i, k2 + 1), e = S(i + 1, k2 + 1); if (k2) m.tri(a, d, b); if (k2 < NB - 1) m.tri(b, d, e); }
       for (const e of npcEars(P)) {   // the ear mics: an arrow out of each side of the head (shaft, then head)
-        const a = [Math.cos(e.an), 0, Math.sin(e.an)], at = (t) => WM([e.x + t * a[0], e.y, e.z + t * a[2]]);
+        const a = earDir(e.an, e.el || 0), at = (t) => WM([e.x + t * a[0], e.y + t * a[1], e.z + t * a[2]]);
         const p0 = at(0), p1 = at(90), p2 = at(170), dv = nv([p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]]), e1 = nv(cr(dv, Math.abs(dv[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0])), e2 = cr(dv, e1), N = 12;
         const ring = (c, r) => Array.from({ length: N }, (_, i) => { const t = i / N * 2 * Math.PI; return [0, 1, 2].map((k2) => c[k2] + r * (Math.cos(t) * e1[k2] + Math.sin(t) * e2[k2])); });
         const s0 = ring(p0, 9), s1 = ring(p1, 9), h1 = ring(p1, 30);
@@ -6089,7 +6094,7 @@
     }
     const pts = [];
     if (dance) base = danceEars();   // Dancing sim: a cardioid at each ear of each dancer, through the dance
-    for (const p of base) { const pk = sKey(p); for (const o of ords) pts.push({ x: p.x, y: p.y, z: p.z, an: p.an, who: p.who, side: p.side, o, k: pk + '|' + o }); }
+    for (const p of base) { const pk = sKey(p); for (const o of ords) pts.push({ x: p.x, y: p.y, z: p.z, an: p.an, el: p.el, who: p.who, side: p.side, o, k: pk + '|' + o }); }
     pts.nP = base.length; pts.nO = ords.length;
     if (dance) {   // Dancing sim: which samples are each NPC's left and right ear (each one a mic that moves with the dance)
       const g = new Map(); pts.forEach((q, i) => { const key = q.who + q.side; if (!g.has(key)) g.set(key, { who: q.who, side: q.side, idx: [] }); g.get(key).idx.push(i); });   // idx: that ear's samples in clip order
@@ -6109,20 +6114,26 @@
     mc.x = room.xw - (room.side || 1) * (v.d[0] + v.d[1]) / 2; mc.y = room.yf + (v.h[0] + v.h[1]) / 2; mc.z = (v.z[0] + v.z[1]) / 2; mc.auto = false;
   }
   const posKey = (p) => `${p.x.toFixed(1)},${p.y.toFixed(1)},${p.z.toFixed(1)}`;
-  const sKey = (p) => posKey(p) + (p.an != null ? '@' + p.an.toFixed(4) : '');   // a mic point, with its own cardioid's aim (an ear)
+  const sKey = (p) => posKey(p) + (p.an != null ? '@' + p.an.toFixed(4) + ',' + (p.el || 0).toFixed(4) : '');   // a mic point, with its own cardioid's aim (an ear)
   /** Dancing sim: there's a dancer to listen with */
   const danceOn = () => micMode() === 'dance' && !!room && (proj.npcs || []).some((n) => !n.hidden && npcClip(n));
-  /** an NPC's two ears at pose P: on its head, a sphere of radius HEAD_A at the middle of the head, level with that middle
-   *  and 100 degrees round from the nose to each side (10 behind square, where ears are). an: the ear's outward direction,
-   *  as an angle in the level plane (x toward z); each hears as a point on a rigid sphere (headMag). */
+  /** an NPC's two ears at pose P: on its head, a sphere of radius HEAD_A at the middle of the head, 100 degrees round from
+   *  the nose to each side (10 behind square, where ears are), turning, nodding and tilting with the head (its frame from
+   *  the eyes and the crown). an, el: the ear's outward direction as an angle round the level plane (x toward z) and up
+   *  from it, rounded to the steps the GPU carries (earCode); each hears as a point on a rigid sphere (headMag). */
   function npcEars(P) {
-    const hc = [0, 1, 2].map((k) => (P.head[k] + P.crown[k]) / 2);
-    let rx = P.rEye[0] - P.lEye[0], rz = P.rEye[2] - P.lEye[2]; const L = Math.hypot(rx, rz) || 1; rx /= L; rz /= L;   // the dancer's right, level
-    let fx = (P.lEye[0] + P.rEye[0]) / 2 - hc[0], fz = (P.lEye[2] + P.rEye[2]) / 2 - hc[2]; const dt = fx * rx + fz * rz; fx -= dt * rx; fz -= dt * rz;   // where the nose points, level
-    const Lf = Math.hypot(fx, fz) || 1; fx /= Lf; fz /= Lf;
+    const hc = [0, 1, 2].map((k) => (P.head[k] + P.crown[k]) / 2), sub = (a, b) => a.map((v, k) => v - b[k]), nrm = (a) => { const l = Math.hypot(...a) || 1; return a.map((v) => v / l); }, dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    const r = nrm(sub(P.rEye, P.lEye));   // the head's right
+    let f = sub(P.lEye.map((v, k) => (v + P.rEye[k]) / 2), hc); f = nrm(f.map((v, k) => v - dot(f, r) * r[k]));   // where the nose points, square to the right
     const c = Math.cos(100 * Math.PI / 180), s = Math.sin(100 * Math.PI / 180), R = HEAD_A * 1000;
-    return [1, -1].map((sg) => { const ex = c * fx + sg * s * rx, ez = c * fz + sg * s * rz; return { x: hc[0] + R * ex, y: hc[1], z: hc[2] + R * ez, an: Math.atan2(ez, ex), side: sg > 0 ? 'R' : 'L' }; });
+    return [1, -1].map((sg) => {
+      const e = nrm([0, 1, 2].map((k) => c * f[k] + sg * s * r[k])), q = earQuant(Math.atan2(e[2], e[0]), Math.asin(Math.max(-1, Math.min(1, e[1]))));
+      return { x: hc[0] + R * e[0], y: hc[1] + R * e[1], z: hc[2] + R * e[2], an: q.an, el: q.el, side: sg > 0 ? 'R' : 'L' };
+    });
   }
+  /** an ear's direction, rounded to what the GPU carries in one number: 4096 steps round, 2048 up (about 0.09 degrees) */
+  function earQuant(an, el) { const qa = ((Math.round(an / (2 * Math.PI) * 4096) % 4096) + 4096) % 4096, qe = Math.round((el + Math.PI / 2) / Math.PI * 2048); return { an: qa / 4096 * 2 * Math.PI, el: qe / 2048 * Math.PI - Math.PI / 2, code: 10 + qa * 2049 + qe }; }
+  const earDir = (an, el) => [Math.cos(el) * Math.cos(an), Math.sin(el), Math.cos(el) * Math.sin(an)];
   /** how many frames apart the ears are sampled: every frame on the GPU, every half second on the CPU */
   const npcStep = (c) => (gpuWanted() ? 1 : Math.max(1, Math.round(c.fps / 2)));
   /** every NPC's ears through its clip (the mic points Dancing sim averages over, and the live curves step through) */
@@ -6195,7 +6206,7 @@
       for (let q = 0; q < n;) {
         let q2 = q + 1; const pk = sKey(pts[q]); while (q2 < n && sKey(pts[q2]) === pk) q2++;
         const ords = pts.slice(q, q2).map((p) => p.o || maxOrder()), top = Math.max(...ords);
-        const ps = micP(s, geo, f, { x: pts[q].x, y: pts[q].y, z: pts[q].z, an: pts[q].an, o: top, k: pk + '|' + top }, ords);
+        const ps = micP(s, geo, f, { x: pts[q].x, y: pts[q].y, z: pts[q].z, an: pts[q].an, el: pts[q].el, o: top, k: pk + '|' + top }, ords);
         ps.forEach((p, j) => { out[2 * (q + j)] = p.r; out[2 * (q + j) + 1] = p.i; });
         q = q2;
       }
@@ -6376,7 +6387,7 @@
    *  (floor, ceiling, back wall, left wall, right wall), worked out once per mic / room / geometry change */
   const imgCache = new WeakMap();
   function micImgs(geo, pt) {
-    const mc0 = proj.mic, mc = pt ? { x: pt.x, y: pt.y } : mc0, rm = room, mz = pt ? pt.z : micZAbs(), order = (pt && pt.o) || maxOrder(), ear = !!(pt && pt.an != null), aim = ear ? [Math.cos(pt.an), 0, Math.sin(pt.an)] : micAim(), key = JSON.stringify([mc.x, mc.y, mz, rm, geo.zc, order, aim]);
+    const mc0 = proj.mic, mc = pt ? { x: pt.x, y: pt.y } : mc0, rm = room, mz = pt ? pt.z : micZAbs(), order = (pt && pt.o) || maxOrder(), ear = !!(pt && pt.an != null), aim = ear ? earDir(pt.an, pt.el || 0) : micAim(), key = JSON.stringify([mc.x, mc.y, mz, rm, geo.zc, order, aim]);
     let cm = imgCache.get(geo); if (!cm) imgCache.set(geo, (cm = new Map())); if (cm.has(key)) return cm.get(key);
     // drop paths that lose 98 % even off the most reflective surface each could be
     const list = geo.map((g) => {
@@ -6681,7 +6692,7 @@ fn boxLoc(bo: u32, p: vec3<f32>) -> vec3<f32> {   // into the box's own (unrotat
   let ex = Mv.x - x; let ey = Mv.y - P.yf - cy.x; let ez = a0 + cz.x - Mv.z;
   var D = sqrt(ex * ex + ey * ey + ez * ez); if (D == 0.0) { D = 1.0; }
   var cax = P.ax; var cay = P.ay; var caz = P.az; var cc = P.card;
-  if (Mv.w > 5.0) { let an = Mv.w - 10.0; cax = cos(an); cay = 0.0; caz = sin(an); cc = 1.0; }   // this mic point's own cardioid (an ear)
+  if (Mv.w > 5.0) { let v = Mv.w - 10.0; let qa = floor(v / 2049.0); let an = qa / 4096.0 * TAU; let el = (v - qa * 2049.0) / 2048.0 * 3.14159265359 - 1.57079632679; cax = cos(el) * cos(an); cay = sin(el); caz = cos(el) * sin(an); cc = 1.0; }   // an ear's outward direction (packed: 4096 steps round x 2049 up)   // this mic point's own cardioid (an ear)
   var mg = 1.0; if (cc > 0.5) { mg = 0.5 * (1.0 + (-ex * cax - ey * cay + ez * caz) / D); }   // cardioid: (1 + cos) / 2
   if (Mv.w > 5.0) { mg = 2.0 + (-ex * cax - ey * cay + ez * caz) / D; }   // an ear on a head: 2 + cos of the angle it arrives at (the head's level is looked up per frequency)
   recs[o + 54u] = bitcast<u32>(mg);
@@ -6999,7 +7010,7 @@ var<workgroup> red: array<vec4<f32>, 512>;
         const par = new ArrayBuffer(128), pU = new Uint32Array(par), pF = new Float32Array(par);
         [nR, nF, nSrc, nPanel, blocks.length, panOff, blkOff, radOff, nRec, N, order, (rm.wall ? 1 : 0) | (rm.floor ? 2 : 0) | (rm.ceil ? 4 : 0) | (rm.sides ? 8 : 0), nM, oq[0], oq[1], nO].forEach((v, k) => { pU[k] = v; });
         [rm.xw, rm.side || 1, rm.yf, rm.yc, rm.H, rm.Wr, ms[0].x, ms[0].y, ms[0].z, r0, c, geo.free, ...(aim || [0, 0, 0]), aim ? 1 : 0].forEach((v, k) => { pF[16 + k] = v; });
-        const mA = new Float32Array(nM * 4); ms.forEach((p, i) => { mA[i * 4] = p.x; mA[i * 4 + 1] = p.y; mA[i * 4 + 2] = p.z; mA[i * 4 + 3] = p.an != null ? 10 + p.an : 0; });
+        const mA = new Float32Array(nM * 4); ms.forEach((p, i) => { mA[i * 4] = p.x; mA[i * 4 + 1] = p.y; mA[i * 4 + 2] = p.z; mA[i * 4 + 3] = p.an != null ? earQuant(p.an, p.el || 0).code : 0; });
         const outSize = nM * nO * nR * nF * 16;
         const recs = dev.createBuffer({ size: nM * perMic, usage: U.STORAGE });
         const out = dev.createBuffer({ size: outSize, usage: U.STORAGE | U.COPY_SRC }), read = dev.createBuffer({ size: outSize, usage: U.MAP_READ | U.COPY_DST });

@@ -700,7 +700,7 @@
       "y": 1898.5,
       "nx": 1,
       "ny": 0,
-      "key": "CD:Selenium D220Ti",
+      "key": "CD:Selenium D220Ti + Selenium HC23-25",
       "n": 1,
       "wiring": "parallel",
       "mount": {
@@ -712,7 +712,7 @@
     ],
     "custom": {},
     "seq": 27,
-    "driverKey": "CD:Selenium D220Ti",
+    "driverKey": "CD:Selenium D220Ti + Selenium HC23-25",
     "autoCenter": true,
     "autoPaths": true,
     "autoMute": [],

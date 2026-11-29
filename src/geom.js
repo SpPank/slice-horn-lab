@@ -821,10 +821,8 @@
         if (cd.exitL > 0) net.ducts.push({ a: F, b: T, pieces: [{ type: 'cyl', S1: St, S2: St, L: cd.exitL / 1000, P1: Math.PI * cd.exit / 1000, P2: Math.PI * cd.exit / 1000 }], loss: lossMul });
         else unite(F, T);
         let Sm = St;
-        if (hn) {
-          const S1 = Math.PI * Math.pow(hn.throat / 2000, 2); Sm = hn.mouthW * hn.mouthH / 1e6;
-          net.ducts.push({ a: T, b: M, pieces: [{ type: hn.flare === 'con' ? 'con' : 'exp', S1, S2: Sm, L: hn.L / 1000, P1: Math.PI * hn.throat / 1000, P2: 2 * (hn.mouthW + hn.mouthH) / 1000 }], loss: lossMul, horn: id });
-        } else unite(T, M);
+        if (hn) { Sm = hn.mouthW * hn.mouthH / 1e6; net.ducts.push({ a: T, b: M, pieces: hornPieces(hn), loss: lossMul, horn: id }); }
+        else unite(T, M);
         net.lumped.push({ a: Rn, b: 'gnd', Z: () => ({ r: 1e-3, i: 0 }) });   // its back is sealed in its own cover (part of Cms): no load
         if (di.front.kind === 'air') net.radiators.push({ node: M, S: Sm, label: hn ? 'horn mouth' : 'driver exit', did: id, horn: hn ? { w: hn.mouthW, h: hn.mouthH, cH: hn.covH, cV: hn.covV, rot: !!di.d.hrot } : null });
         else { const fN = side(di.front); if (fN) unite(M, fN); }
@@ -897,6 +895,30 @@
     return { g, regions, paths, barriers, quads, walls, driverInfo, net, warnings, parts, joints };
   }
 
+  /** a horn's inside at x mm out from its throat (0..L): half-width w, half-height h (mm) and area S (mm2).
+   *  'exp': the area exponential from the round throat to the rectangular mouth, the shape going from one to the other;
+   *  'os': an oblate-spheroidal waveguide in each plane, w = sqrt(r0^2 + (x tan a)^2), the angle set so it reaches the
+   *  mouth's half-width at L (and the same for the height), its section going from round to rectangular */
+  function hornProfile(hn, x) {
+    const L = hn.L, r0 = hn.throat / 2, W = hn.mouthW / 2, H = hn.mouthH / 2, t = Math.max(0, Math.min(1, x / L));
+    if (hn.flare === 'os') {
+      const ta = Math.sqrt(Math.max(0, W * W - r0 * r0)) / L, tb = Math.sqrt(Math.max(0, H * H - r0 * r0)) / L;
+      const w = Math.sqrt(r0 * r0 + x * x * ta * ta), h = Math.sqrt(r0 * r0 + x * x * tb * tb);
+      return { w, h, S: (Math.PI + (4 - Math.PI) * t * t) * w * h };
+    }
+    const S1 = Math.PI * r0 * r0, S2 = 4 * W * H, S = S1 * Math.pow(S2 / S1, t), h = Math.sqrt(S * Math.pow(H / W, t)) / 2;
+    return { w: S / (4 * h), h, S };
+  }
+  /** a horn as duct pieces from its throat to its mouth (SI): one exponential (or conical) segment, or a waveguide as
+   *  short conical pieces, closer together near the throat where it bends most */
+  function hornPieces(hn) {
+    const per = (p) => (Math.PI + (4 - Math.PI) * 0.5) * (p.w + p.h) / 1000;
+    if (hn.flare !== 'os') return [{ type: hn.flare === 'con' ? 'con' : 'exp', S1: Math.PI * Math.pow(hn.throat / 2000, 2), S2: hn.mouthW * hn.mouthH / 1e6, L: hn.L / 1000, P1: Math.PI * hn.throat / 1000, P2: 2 * (hn.mouthW + hn.mouthH) / 1000 }];
+    const N = 16, xs = Array.from({ length: N + 1 }, (_, i) => hn.L * Math.pow(i / N, 1.5)), out = [];
+    for (let i = 0; i < N; i++) { const a = hornProfile(hn, xs[i]), b = hornProfile(hn, xs[i + 1]); out.push({ type: 'con', S1: a.S / 1e6, S2: b.S / 1e6, L: (xs[i + 1] - xs[i]) / 1000, P1: per(a), P2: per(b) }); }
+    return out;
+  }
+
   /** Simple numbers for the info panel */
   function summary(design, A) {
     const xs = [], ys = [];
@@ -910,5 +932,5 @@
     return o;
   }
 
-  root.HornGeom = { fiberProps, liningAt, ROLES, JOINT_TYPES, computeJoints, analyse, autoPaths, summary, panelQuad, polyLength, pointAt, project, pointInQuad, castRay, quadEdges, labelAt };
+  root.HornGeom = { hornProfile, hornPieces, fiberProps, liningAt, ROLES, JOINT_TYPES, computeJoints, analyse, autoPaths, summary, panelQuad, polyLength, pointAt, project, pointInQuad, castRay, quadEdges, labelAt };
 })(typeof module !== 'undefined' && module.exports ? module.exports : (typeof window !== 'undefined' ? window : globalThis));
