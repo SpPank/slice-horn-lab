@@ -132,6 +132,8 @@ Chart tabs above the graph:
 | **Max SPL** | Highest output before hitting the thermal (Pe), excursion (Xmax) or port-noise limit. |
 | **Flare** | Cross-section area along each air path. |
 
+Every curve in the legend under the graph has a tick box: untick it to hide that curve (it also leaves the graph's scale and the hover readout). Remembered per tab; a cabinet's curve stays hidden when its power changes.
+
 ### The microphone
 
 One microphone serves every cabinet in the project. It's the orange mic in the drawing, and it starts **1 m out from the sub's front port or mouth** (the sub is the cabinet with the most cone area). The SPL graph, the stack, group delay and the step / decay tabs all show what that mic hears. Each mouth, port and open cone (a sealed box, a vented box's woofer, a direct-radiating top) counts from where it really is, with its own distance and arrival time. So moving a driver, a port or a whole cabinet changes the response the way it would on a real measurement: path differences between cone and port, sub and top, cabinet and cabinet.

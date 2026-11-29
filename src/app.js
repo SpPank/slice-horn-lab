@@ -2855,6 +2855,9 @@
       };
     });
   }
+  /** a curve's lasting name for the legend's tick boxes: its label without the changing part in brackets (the power) */
+  const lgKey = (q) => q.key || String(q.label || '').replace(/\s*\([^)]*\)\s*$/, '');
+  const lgHid = (k) => !!(UI.hideLg && UI.hideLg[tab + ':' + k]);
   function seriesFor() {
     if (!R) {   // this cabinet has no driver (an absorber, say): show the others as the mic hears them
       if (tab !== 'spl' || proj.cabs.length < 2) return null;
@@ -2983,6 +2986,11 @@
     const c = cctx; c.setTransform(view.dpr, 0, 0, view.dpr, 0, 0);
     c.fillStyle = C.raised; c.fillRect(0, 0, W, H);
     const cfg = seriesFor(); chartCfg = cfg;
+    if (cfg && cfg.series) {   // curves unticked in the legend: kept for the legend, not drawn, not in the scale or the hover
+      cfg.all = cfg.series; cfg.series = cfg.series.filter((q) => !lgHid(lgKey(q)));
+      cfg.series2All = cfg.series2; if (cfg.series2 && lgHid('dsp:' + (cfg.series2.legend || cfg.series2.label))) cfg.series2 = null;
+      cfg.bandsAll = cfg.bands; if (cfg.bands && lgHid('bands')) { cfg.bands = null; cfg.series = cfg.series.map((q) => (q.over ? { ...q, over: null } : q)); }
+    }
     c.font = `12px ${C.font}`; c.fillStyle = C.muted; c.textAlign = 'center';
     if (!cfg) {
       const msg = !design.drivers.length ? 'Mount a driver on a board (D) to see the response.' : (A && A.warnings && A.warnings.find((w) => /Nothing radiates|blocked/.test(w))) || 'Draw boards, an air path and a driver to see the response.';
@@ -3174,12 +3182,14 @@
     if ($('dspFlat')) $('dspFlat').onclick = () => { commit(); dspOf(design).peq.forEach((b) => { b.g = 0; }); dspChanged(); };
     if ($('dspOff')) $('dspOff').onclick = () => { commit(); const d = dspOf(design); d.hp.on = d.lp.on = false; d.peq.forEach((b) => { b.on = false; }); dspChanged(); };
   }
+  /** a legend item: a tick box that shows or hides its curve (remembered per tab) */
+  const lgItem = (key, color, label) => `<label class="lgk${lgHid(key) ? ' off' : ''}" title="Show or hide this curve"><input type="checkbox" data-lg="${esc(key)}" ${lgHid(key) ? '' : 'checked'}><i style="background:${color}"></i>${label}</label>`;
   function refreshLegend() {
     const cfg = chartCfg, el = $('legend');
     const parts = [];
-    if (cfg && cfg.series) cfg.series.slice().reverse().forEach((s) => parts.push(`<span><i style="background:${s.color}"></i>${esc(s.label)}</span>`));
-    if (cfg && cfg.series2 && cfg.series2.legend) parts.push(`<span><i style="background:${cfg.series2.color}"></i>${cfg.series2.legend}</span>`);
-    if (cfg && cfg.bands) parts.push(`<span><i style="background:${C.bad}"></i>${tab === 'vel' ? 'Over the chuff limit' : 'Over Xmax'}</span>`);
+    if (cfg && (cfg.all || cfg.series)) (cfg.all || cfg.series).slice().reverse().forEach((s) => parts.push(lgItem(lgKey(s), s.color, esc(s.label))));
+    const s2 = cfg && (cfg.series2All || cfg.series2); if (s2 && s2.legend) parts.push(lgItem('dsp:' + s2.legend, s2.color, s2.legend));
+    if (cfg && (cfg.bandsAll || cfg.bands)) parts.push(lgItem('bands', C.bad, tab === 'vel' ? 'Over the chuff limit' : 'Over Xmax'));
     if (tab === 'decay') parts.push(`<span>Long bright streaks = ringing (pipe or chamber resonance).</span><label class="row decayrng" title="How much time the plot covers, from the first sound: 60 slices spread over it. Longer shows the room's and the pipes' slow decay; shorter shows the first moments in detail.">Range <input type="range" id="decayMs" min="20" max="1000" step="10" value="${decayMs()}"><input class="num" id="decayMs_t" type="text" inputmode="decimal" value="${decayMs()}" style="width:4em"><span class="u">ms</span></label>`);
     if (tab === 'step') parts.push(`<span>${dspActive() ? 'Through the DSP filters' : 'Unfiltered (DSP off)'} · time from amplifier.</span>`);
     const pc = $('pwrCol'), showP = !!(R && R.Re), pwrTab = ['spl', 'exc', 'vel'].includes(tab);   // always on the left; it changes SPL, excursion and air velocity
@@ -3231,6 +3241,11 @@
         <span id="tuneStatus" class="note">${T && R ? `Target miss now ${targetError(R.f, R.splRaw).toFixed(2)} dB RMS` : ''}</span></div>`);
     }
     el.innerHTML = parts.join('');
+    el.querySelectorAll('[data-lg]').forEach((cb) => { cb.onchange = () => {
+      const k = tab + ':' + cb.dataset.lg; UI.hideLg = UI.hideLg || {};
+      if (cb.checked) delete UI.hideLg[k]; else UI.hideLg[k] = true;
+      saveUI(); cb.closest('.lgk').classList.toggle('off', !cb.checked); drawChart();
+    }; });
     const shown = panSel() ? [panelPropsHtml(), posBarHtml()] : lower;
     if (!roomHold) { $('legend2').innerHTML = shown.join(''); $('legend2').hidden = !shown.length; }   // a room slider in the hand: leave the bar as it is
     if ($('tgCur')) $('tgCur').onclick = () => { commit(); targetFromCurrent(); drawChart(); refreshLegend(); };
