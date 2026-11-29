@@ -1,7 +1,7 @@
 // Accuracy checks for the room model, the mic pickups, the passive crossover and the room's absorption, run inside the
 // app (they need its room solver, on the GPU and the CPU). Load the app (node serve.js, http://localhost:8765/), then in
 // the page:   await (await fetch('/test/room_checks.js')).text().then(eval);  await roomChecks('all')
-// or one phase at a time: 'wall' 'box' 'modes' 'swap' 'mic' 'xo' 'dir' 'abs' 'conv'. Each returns { pass, ... } numbers.
+// or one phase at a time: 'wall' 'box' 'modes' 'swap' 'mic' 'xo' 'pinna' 'dir' 'abs' 'conv'. Each returns { pass, ... } numbers.
 // The checks change the project's mic and room while they run and put them back afterwards (use a scratch tab).
 window.roomChecks = async function (phase) {
   const S = window.SHL, T = S._t, HC = T.HC, proj = S.proj, mic0 = JSON.parse(JSON.stringify(proj.mic));
@@ -182,6 +182,12 @@ window.roomChecks = async function (phase) {
       out.xo = res;
     }
     // ---- 9. absorption: does a surface given alpha absorb alpha (random incidence, Paris), with the app's 48 angle bins?
+    // ---- the outer ear: the app's sphere head x outer-ear fit against KEMAR (test/kemar_pinna_residual.json: what the
+    //      sphere misses next to the MIT measurements, third-octave smoothed), rms over all 710 directions by frequency
+    if (phase === 'pinna' || phase === 'all') {
+      const K = await (await fetch('/test/kemar_pinna_residual.json')).json(), w = K.dirs.map((d) => Math.cos(d[0] * Math.PI / 180)), W = w.reduce((a, b) => a + b, 0);
+      out.pinna = K.f.map((f, j) => { let s0 = 0, s1 = 0; K.dirs.forEach((d, i) => { const want = d[4 + j], got = T.pinnaDb(f, d[1], d[2], d[3]); s0 += w[i] * want * want; s1 += w[i] * (want - got) ** 2; }); return { f: Math.round(f), sphereOnlyRms: +Math.sqrt(s0 / W).toFixed(2), withOuterEarRms: +Math.sqrt(s1 / W).toFixed(2) }; });
+    }
     // ---- box diffraction: a cone in a 330 x 330 x 270 mm box (the app's piston x sphere-box pattern) against a
     //      boundary-element solve of that box (Boundary Lab, test/bem_sealed_directivity.json), and the GPU against the CPU
     if (phase === 'dir' || phase === 'all') {
@@ -219,8 +225,8 @@ window.roomChecks = async function (phase) {
       T.TEST.scat0 = false;
       const rm = setRoom({ floor: mic0.floor, wall: mic0.wall, ceil: mic0.ceil, sides: mic0.sides, mat: mic0.mat, panels: mic0.panels || [], scat: mic0.scat }), P = inRoom(rm);
       const F = logF(20, 2000, 80), src = P(300, 400, (S.subCab && 0) || -1000), geo = geoAt(src), M = { x: mic0.x, y: mic0.y, z: S.micZAbs() };
-      const ords = [2, 4, 6, 8, 10, 12, 16], pts = ords.map((o) => ptAt(M, o));
-      await gpuJob(geo, F, pts);
+      const ords = [2, 4, 6, 8, 10, 12, 14, 16, 18, 20], pts = ords.map((o) => ptAt(M, o));
+      await gpuJob(geo, F, pts);   // 10 bounce counts: the app splits them into GPU jobs of 8
       const curves = pts.map((pt) => F.map((f) => db(gpuP(geo, f, pt))));
       const band = (a, b) => F.map((f, i) => (f >= a && f < b ? i : -1)).filter((i) => i >= 0), rms = (A, B, idx) => Math.sqrt(idx.reduce((s, i) => s + (A[i] - B[i]) ** 2, 0) / idx.length);
       out.bounces = ords.slice(1).map((o, k) => ({ from: ords[k], to: o, rms20_100: +rms(curves[k], curves[k + 1], band(20, 100)).toFixed(2), rms100_500: +rms(curves[k], curves[k + 1], band(100, 500)).toFixed(2), rms500_2k: +rms(curves[k], curves[k + 1], band(500, 2001)).toFixed(2) }));
