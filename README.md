@@ -368,10 +368,13 @@ node test/geomtest.js    # geometry engine
 |---|---|
 | `src/core.js` | Acoustic solver: two-ports, radiation, driver models, DSP filters |
 | `src/geom.js` | Geometry engine: boards, joints, cross-sections, chambers, auto air paths |
-| `src/app.js` | Editor, charts, import, DSP and target UI |
-| `src/template.html` | Page markup and styles |
-| `data/*.json` | Driver library, traced driver outlines, default project |
+| `src/view3d.js` | The 3-D view (WebGL) |
+| `src/app/*.js` | Editor, charts, room and mic, audio, import and export, one file per feature |
+| `src/template.html`, `src/style.css` | Page markup and styles |
+| `data/*.json` | Driver library, horns, traced driver outlines, default project |
 | `tools/extract_profiles.py` | Traces driver outlines from vector technical drawings |
+
+[ARCHITECTURE.md](ARCHITECTURE.md) is the code map for programmers: how the page is built, what each file holds, the main state and what happens after an edit. Run `npm install` once and `npm run format` before committing (Prettier).
 
 The default project is `data/default_design.json`. Replace its `design` with any downloaded design file and rebuild to change what new visitors start with.
 

@@ -1,0 +1,1304 @@
+// src/app/17-inspector.js: The side panel inspector: sliders, number inputs, the NPC bar, board and driver
+// properties, copies, positions.
+// One of the app's parts: build.js joins src/app/*.js in order inside one function, so they share one scope.
+
+// ---------------------------------------------------------------- inspector
+function numIn(id, val, attrs = '') {
+  return `<input class="num" id="${id}" type="text" inputmode="decimal" value="${val}" ${attrs}>`;
+}
+
+// ---- sliders: live while dragging (no inspector rebuild), one undo step per drag
+let sliding = false,
+  slideRedo = null;
+function slideStart() {
+  if (sliding) return;
+  slideRedo = redo.slice();
+  commit();
+  sliding = true;
+}
+/** A slider press ends on release, key-up or loss of focus, whether or not the value moved. (A press that moves nothing
+ *  fires no `change` event; waiting for one left `sliding` set, and the width slider and Design panel frozen on whatever
+ *  they showed at that moment, old limits included.) */
+function slideEnd() {
+  if (!sliding) return;
+  sliding = false;
+  if (undo.length && undo[undo.length - 1] === snapshot()) {
+    undo.pop();
+    redo.push(...(slideRedo || []));
+    refreshSide();
+  } // nothing moved: no undo step
+  else changed();
+  slideRedo = null;
+}
+addEventListener('pointerup', slideEnd, true);
+addEventListener('pointercancel', slideEnd, true);
+const r2 = (v) => Math.round(v * 100) / 100;
+/** tick marks along a length slider: every foot when the grid is in inches, every metre in cm / mm; small labels
+ *  on each when they fit, else on every 5th. Positions follow the thumb's travel (8 px in from each end). */
+function sliderTicks(min, max) {
+  min = +min;
+  max = +max;
+  if (!(max > min)) return '';
+  const ft = unit() === 'in',
+    u = ft ? 304.8 : 1000,
+    k0 = Math.ceil(min / u - 1e-9),
+    k1 = Math.floor(max / u + 1e-9),
+    n = k1 - k0 + 1;
+  if (n < 1 || n > 60) return '';
+  const every = n <= 8 ? 1 : n <= 30 ? 5 : 10;
+  let h = '';
+  for (let k = k0; k <= k1; k++) {
+    const f = (k * u - min) / (max - min),
+      x = `calc(8px + (100% - 16px) * ${f.toFixed(4)})`;
+    h += `<i style="left:${x}"></i>`;
+    if (k % every === 0) h += `<b style="left:${x}">${k}${ft ? '′' : ' m'}</b>`;
+  }
+  return `<div class="ticks" aria-hidden="true">${h}</div>`;
+}
+/** a from-to slider: two thumbs on one track, a number box for each end */
+function rangeRow(id, labelTxt, lo, hi, min, max, step) {
+  const pc = (v) => ((100 * (v - min)) / (max - min || 1)).toFixed(2);
+  return `<div class="sl sl2"><label>${labelTxt}</label><div class="rw dual"><span class="fill" style="left:${pc(lo)}%;width:${(pc(hi) - pc(lo)).toFixed(2)}%"></span><input type="range" id="${id}A" min="${min}" max="${max}" step="${step}" value="${lo}" aria-label="${labelTxt} from"><input type="range" id="${id}B" min="${min}" max="${max}" step="${step}" value="${hi}" aria-label="${labelTxt} to">${sliderTicks(min, max)}</div><input class="num" id="${id}A_t" type="text" inputmode="decimal" data-len="1" value="${toU(lo)}" aria-label="${labelTxt} from"><input class="num" id="${id}B_t" type="text" inputmode="decimal" data-len="1" value="${toU(hi)}" aria-label="${labelTxt} to"><span class="u">${USUF[unit()].trim()}</span></div>`;
+}
+/** the selected dancer: where it stands, which way it faces, and the dance playing or held */
+function npcBarHtml() {
+  const n = npcSel();
+  if (!n) return '';
+  const c = npcClip(n),
+    sz = room ? cabZ(subCab()) : 0,
+    zlo = room && room.sides ? -sz - room.Wr / 2 + 200 : -5000,
+    zhi = room && room.sides ? -sz + room.Wr / 2 - 200 : 5000;
+  const dhi = Math.max(6096, Math.ceil(room && room.L ? room.L + 1524 : 0), Math.ceil(+n.d || 0)),
+    fc = Math.round(+n.face || 0);
+  return `<div class="tunebar" data-bar="npc"><span class="tunettl bartitle">${esc(n.name || 'NPC Mic')}</span>
+      <span class="note">${c ? `${esc(c.name)} · ${(c.frames.length / c.fps).toFixed(1)} s loop` : 'No clip loaded'}. ${micMode() === 'dance' ? 'Dancing sim is listening at its ears.' : 'Hidden until Pickup → Dancing sim is picked in the Mic bar: then it shows and is heard through its ears.'}</span>
+      ${npcControlsHtml(n)}</div>`;
+}
+/** an NPC's place: out from the back wall, off centre, which way it faces, and the clip playing or held */
+function npcControlsHtml(n) {
+  return (
+    `<span class="surf"><span>Pose</span><span class="micseg">${['dance', 'sit'].map((k) => `<button class="${(n.kind || 'dance') === k ? 'on' : ''}" data-nkind="${k}" ${k === 'sit' && !couchSeat() ? 'disabled title="Add a couch (+ Panel) first"' : ''}>${NPC_KINDS[k].label}</button>`).join('')}</span></span>` +
+    npcControlsBody(n)
+  );
+}
+function npcControlsBody(n) {
+  const sz = room ? cabZ(subCab()) : 0,
+    zlo = room && room.sides ? -sz - room.Wr / 2 + 200 : -5000,
+    zhi = room && room.sides ? -sz + room.Wr / 2 - 200 : 5000;
+  const dhi = Math.max(6096, Math.ceil(room && room.L ? room.L + 1524 : 0), Math.ceil(+n.d || 0)),
+    fc = Math.round(+n.face || 0);
+  if (n.kind === 'sit') {
+    const seat = couchSeat();
+    return `<button id="npcPlay" title="Play or hold the clip">${npcPlay ? 'Pause' : 'Play'}</button>
+      ${
+        seat
+          ? `<span class="surf" title="Where along the couch it sits (from one end to the other, as the couch runs along its wall). Picking a place someone else is in swaps you."><span>Seat</span><span class="micseg">${Array.from(
+              { length: couchSeats(seat) },
+              (_, i) => {
+                const who = (proj.npcs || []).find((q) => q !== n && q.kind === 'sit' && seatOf(q, seat) === i);
+                return `<button class="${seatOf(n, seat) === i ? 'on' : ''}" data-nseat="${i}" ${who ? `title="${esc(who.name || 'NPC Mic')} is here: swap"` : ''}>${i + 1}${who ? '·' : ''}</button>`;
+              },
+            ).join('')}</span></span>`
+          : ''
+      }
+      <span class="note">${seat ? `Seated on <b>${esc(seat.name)}</b>: it sits where the couch is and moves with it.` : 'No couch in the room: it stays where it was last seated.'}</span>`;
+  }
+  return `<button id="npcPlay" title="Play or hold the clip">${npcPlay ? 'Pause' : 'Play'}</button>
+      ${
+        room
+          ? `<div class="roomsl" title="Out from the back wall to the dancer's spot">${sliderRow('npcD', 'From back wall', +n.d || 0, 0, dhi, snapMode().step)}</div>
+      <div class="roomsl" title="Sideways from ${esc(subCab().name || 'the sub')}'s middle: + toward the right-hand wall as you face the speakers">${sliderRow('npcZ', 'Off centre', Math.max(zlo, Math.min(zhi, +n.z || 0)), Math.ceil(zlo), Math.floor(zhi), snapMode().step)}</div>
+      <div class="roomsl" title="Which way the dancer faces: 0 toward the speakers, + turned toward the right-hand wall, ±180 facing away"><div class="sl volmult"><label for="npcFace">Facing</label><div class="rw"><input type="range" id="npcFace" min="-180" max="180" step="1" value="${fc}"></div><span class="note" id="npcFaceV">${fc > 0 ? '+' : ''}${fc}°</span></div></div>`
+          : '<span class="note warn">Turn on the mic and its room (floor and back wall) to place the dancer.</span>'
+      }`;
+}
+/** Dancing sim in the Mic bar: the NPCs' controls in place of the mic's position (a chooser when there are several) */
+let micNpcI = 0;
+const micNpc = () => {
+  const L = proj.npcs || [];
+  if (!L.length) return null;
+  micNpcI = Math.max(0, Math.min(L.length - 1, activeNpc != null ? activeNpc : micNpcI));
+  return L[micNpcI];
+};
+function micNpcHtml() {
+  const L = proj.npcs || [],
+    n = micNpc();
+  if (!n) return '';
+  return `${L.length > 1 ? `<span class="surf"><span>NPC</span><span class="micseg">${L.map((q, i) => `<button class="${i === micNpcI ? 'on' : ''}" style="${i === micNpcI ? `background:${npcCol(q)};color:#fff` : `color:${npcCol(q)}`}" data-mnpc="${i}" title="${q.kind === 'sit' ? 'Sitting' : 'Dancing'}${q.hidden ? ' (hidden)' : ''}">${esc(q.name || 'NPC Mic')}</button>`).join('')}</span></span>` : `<span class="note"><b>${esc(n.name || 'NPC Mic')}</b> · ${n.kind === 'sit' ? 'sitting' : 'dancing'}</span>`}
+      ${npcControlsHtml(n)}`;
+}
+function bindNpcBar(n) {
+  n = n || npcSel();
+  if (!n) return;
+  document.querySelectorAll('#legend2 [data-mnpc]').forEach((b) => {
+    b.onclick = () => {
+      micNpcI = +b.dataset.mnpc;
+      refreshLegend();
+    };
+  });
+  document.querySelectorAll('#legend2 [data-nkind]').forEach((b) => {
+    b.onclick = () => setNpcKind(n, b.dataset.nkind);
+  });
+  document.querySelectorAll('#legend2 [data-nseat]').forEach((b) => {
+    b.onclick = () => {
+      // move along the couch (swapping with whoever is there)
+      const seat = couchSeat();
+      if (!seat) return;
+      const i = +b.dataset.nseat,
+        mine = seatOf(n, seat);
+      const other = (proj.npcs || []).find((q) => q !== n && q.kind === 'sit' && seatOf(q, seat) === i);
+      (proj.npcs || []).forEach((q) => {
+        if (q.kind === 'sit' && q.seat == null) q.seat = seatOf(q, seat);
+      }); // fix everyone's place first
+      if (other) other.seat = mine;
+      n.seat = i;
+      sig3 = '';
+      saveProject();
+      refreshLegend();
+      draw();
+      npcMoved();
+    };
+  });
+  if ($('npcPlay'))
+    $('npcPlay').onclick = () => {
+      if (npcPlay) {
+        npcHeld = npcTime();
+        npcPlay = false;
+      } else {
+        npcT0 = performance.now() - npcHeld * 1000;
+        npcPlay = true;
+        npcKick();
+      }
+      refreshLegend();
+    };
+  for (const [id, key] of [
+    ['npcD', 'd'],
+    ['npcZ', 'z'],
+  ]) {
+    const r = $(id),
+      t = $(id + '_t');
+    if (!r) continue;
+    r.oninput = () => {
+      n[key] = +r.value;
+      if (t) t.value = toU(+r.value);
+      draw();
+    };
+    r.onchange = () => {
+      n[key] = +r.value;
+      saveProject();
+      draw();
+      npcMoved();
+    };
+    if (t)
+      t.onchange = () => {
+        const v = parseL(t.value);
+        if (isFinite(v)) {
+          n[key] = v;
+          r.value = v;
+          saveProject();
+          draw();
+          npcMoved();
+        }
+      };
+  }
+  if ($('npcFace')) {
+    const r = $('npcFace');
+    r.oninput = () => {
+      n.face = +r.value;
+      $('npcFaceV').textContent = `${n.face > 0 ? '+' : ''}${n.face}°`;
+      draw();
+    };
+    r.onchange = () => {
+      n.face = +r.value;
+      saveProject();
+      draw();
+      npcMoved();
+    };
+  }
+}
+function sliderRow(id, labelTxt, val, min, max, step, isAngle) {
+  const shown = isAngle ? val.toFixed(1) : toU(val);
+  return `<div class="sl"><label for="${id}">${labelTxt}</label><div class="rw"><input type="range" id="${id}" min="${min}" max="${max}" step="${step}" value="${val}">${isAngle ? '' : sliderTicks(min, max)}</div><input class="num" id="${id}_t" type="text" inputmode="decimal" ${isAngle ? 'data-deg="1"' : 'data-len="1"'} value="${shown}" aria-label="${String(labelTxt || 'value').replace(/<[^>]+>/g, '')}"><span class="u">${isAngle ? '°' : USUF[unit()].trim()}</span></div>`;
+}
+function bindSlider(id, apply, isAngle, root) {
+  const r = (root || document).querySelector('#' + CSS.escape(id)),
+    tbox = (root || document).querySelector('#' + CSS.escape(id + '_t'));
+  if (!r) return;
+  const start = slideStart;
+  r.addEventListener('pointerdown', start);
+  r.addEventListener('keydown', start);
+  r.addEventListener('input', () => {
+    start();
+    const v = +r.value;
+    apply(isAngle ? v : roundStep(v));
+    if (tbox) tbox.value = isAngle ? v.toFixed(1) : toU(roundStep(v));
+    liveChanged();
+  });
+  ['change', 'keyup', 'blur'].forEach((ev) => r.addEventListener(ev, slideEnd));
+  if (tbox)
+    tbox.addEventListener('change', () => {
+      commit();
+      apply(isAngle ? +tbox.value : parseL(tbox.value));
+      changed();
+    });
+}
+function pivotOf(p) {
+  const g = design.growFrom || 'start';
+  return g === 'end'
+    ? { x: p.x2, y: p.y2, f: 1 }
+    : g === 'center'
+      ? { x: (p.x1 + p.x2) / 2, y: (p.y1 + p.y2) / 2, f: 0.5 }
+      : { x: p.x1, y: p.y1, f: 0 };
+}
+function setPanelLength(p, Lnew) {
+  Lnew = Math.max(gridStep(), Lnew);
+  const L = hyp(p.x2 - p.x1, p.y2 - p.y1) || 1,
+    ux = (p.x2 - p.x1) / L,
+    uy = (p.y2 - p.y1) / L,
+    pv = pivotOf(p);
+  p.x1 = r2(pv.x - ux * Lnew * pv.f);
+  p.y1 = r2(pv.y - uy * Lnew * pv.f);
+  p.x2 = r2(p.x1 + ux * Lnew);
+  p.y2 = r2(p.y1 + uy * Lnew);
+}
+function setPanelAngle(p, deg) {
+  const L = hyp(p.x2 - p.x1, p.y2 - p.y1),
+    a = (deg * Math.PI) / 180,
+    ux = Math.cos(a),
+    uy = Math.sin(a),
+    pv = pivotOf(p);
+  p.x1 = r2(pv.x - ux * L * pv.f);
+  p.y1 = r2(pv.y - uy * L * pv.f);
+  p.x2 = r2(p.x1 + ux * L);
+  p.y2 = r2(p.y1 + uy * L);
+}
+// driver position along the board it sits on
+function driverBoard(d) {
+  const mp = d.mount && design.panels.find((q) => q.id === d.mount.pid);
+  if (mp) {
+    const L = hyp(mp.x2 - mp.x1, mp.y2 - mp.y1) || 1;
+    return { p: mp, L, u: d.mount.f * L };
+  }
+  const b = nearestPanel(d.x, d.y);
+  if (!b) return null;
+  const p = b.p,
+    L = hyp(p.x2 - p.x1, p.y2 - p.y1) || 1;
+  return { p, L, u: hyp(b.n.x - p.x1, b.n.y - p.y1) };
+}
+function setDriverPos(d, u) {
+  const b = driverBoard(d);
+  if (!b) return;
+  const p = b.p;
+  u = clamp(u, 0, b.L);
+  d.x = r2(p.x1 + ((p.x2 - p.x1) / b.L) * u);
+  d.y = r2(p.y1 + ((p.y2 - p.y1) / b.L) * u);
+  if (d.mount) d.mount.f = u / b.L;
+  else mountDriver(d);
+}
+function partsList() {
+  const names = partNames();
+  const arcRows = (design.arcs || []).map((g, i) => {
+    const G = arcGeom(g);
+    return `<div class="prow"><button class="pname" data-aid="${g.id}" title="Select curved board ${i + 1}">Curved board ${i + 1}</button><span class="note">${G.c ? 'R ' + fmtL(G.c.r) + ' · ' + ((Math.abs(G.sweep) * 180) / Math.PI).toFixed(0) + '° · ' : ''}${fmtL(G.len)} long</span></div>`;
+  });
+  const rows = design.panels
+    .filter((p) => !p.arc)
+    .map((p) => {
+      const L = hyp(p.x2 - p.x1, p.y2 - p.y1);
+      return `<div class="prow"><button class="pname" data-pid="${p.id}" title="Select ${esc(names.get(p.id))}">${esc(names.get(p.id))}${p.role ? '' : ' <span class="auto">auto</span>'}</button>${sliderRow('pl' + p.id, '', L, gridStep(), Math.max(L * 2, L + 600), gridStep())}</div>`;
+    });
+  const drows = design.drivers.map((d) => {
+    const b = driverBoard(d);
+    if (!b) return '';
+    return `<div class="prow"><button class="pname" data-did="${d.id}">Driver on ${esc(names.get(b.p.id))}</button>${sliderRow('dp' + d.id, '', b.u, 0, b.L, gridStep())}</div>`;
+  });
+  return {
+    html: rows.join('') + arcRows.join('') + drows.join(''),
+    wire: (root) => {
+      design.panels
+        .filter((p) => !p.arc)
+        .forEach((p) => bindSlider('pl' + p.id, (v) => setPanelLength(p, v), false, root));
+      root.querySelectorAll('[data-aid]').forEach(
+        (b) =>
+          (b.onclick = () => {
+            sel = [{ t: 'arc', id: +b.dataset.aid }];
+            refreshSide();
+            draw();
+          }),
+      );
+      design.drivers.forEach((d) => bindSlider('dp' + d.id, (v) => setDriverPos(d, v), false, root));
+      root.querySelectorAll('[data-pid]').forEach(
+        (b) =>
+          (b.onclick = () => {
+            sel = [{ t: 'panel', id: +b.dataset.pid }];
+            refreshSide();
+            draw();
+          }),
+      );
+      root.querySelectorAll('[data-did]').forEach(
+        (b) =>
+          (b.onclick = () => {
+            sel = [{ t: 'driver', id: +b.dataset.did }];
+            refreshSide();
+            draw();
+          }),
+      );
+    },
+  };
+}
+/** Copies of this cabinet side by side (3-D X), and the gap between neighbours */
+function copyRowHtml() {
+  const n = copiesOf(design),
+    rowW = (n - 1) * copyPitch(design) + design.W + 2 * design.t;
+  return `<div class="copyrow" title="Identical copies of this cabinet side by side across its width (the 3-D view's X axis): this one stays where it is and the others are added toward the right-hand wall (as you face the speakers from the mic). Each copy is driven like this one and is heard by the mic from its own position; with the mic off they add up in phase.">
+      <span>Copies</span><input class="num" id="cabCopies" type="text" inputmode="numeric" value="${n}" style="width:3.2em">
+      <span>side by side, gap</span><input class="num" id="cabGap" data-len="1" type="text" inputmode="decimal" value="${toU(design.copyGap || 0)}" style="width:4.5em" ${n > 1 ? '' : 'disabled'}><span class="u">${USUF[unit()].trim()}</span>
+      ${n > 1 ? `<span class="note">row ${fmtL(rowW)} wide, ${fmtL(copyPitch(design))} centre to centre</span>` : ''}
+      <span title="Tilt about the across-width axis, through the cabinet's centre: + raises the front (the side facing the mic). Applied first.">Tilt</span><input class="num" id="cabTilt" data-deg="1" type="text" inputmode="decimal" value="${+(design.tilt || 0)}" style="width:3.6em"><span class="u">°</span>
+      ${Array.from({ length: n }, (_, k) => `<span title="Pan${n > 1 ? ' of copy ' + (k + 1) : ''}: turn about the vertical axis, through its own centre, after the tilt: + swings its front toward the right-hand wall as you face the speakers from the mic">${k ? '' : 'Pan'}${n > 1 ? ' ' + (k + 1) : ''}</span><input class="num" data-pan="${k}" data-deg="1" type="text" inputmode="decimal" value="${panOf(design, k)}" style="width:3.6em"><span class="u">°</span>`).join('')}
+      ${design.tilt || [...Array(n).keys()].some((k) => panOf(design, k)) ? '<span class="note">shown in 3-D and in the sound; the side view stays upright for editing</span>' : ''}</div>`;
+}
+function bindCopyRow() {
+  if ($('cabCopies'))
+    $('cabCopies').onchange = (e) => {
+      const v = Math.round(parseFloat(e.target.value));
+      if (!(v >= 1)) {
+        e.target.value = copiesOf(design);
+        return;
+      }
+      commit();
+      design.copies = Math.min(16, v);
+      changed();
+    };
+  document.querySelectorAll('#legend2 [data-pan]').forEach((el) => {
+    el.onchange = () => {
+      // each copy's own pan
+      const v = parseFloat(el.value),
+        k = +el.dataset.pan;
+      if (!isFinite(v) || Math.abs(v) > 180) {
+        el.value = panOf(design, k);
+        return;
+      }
+      commit();
+      const n = copiesOf(design);
+      design.pans = Array.from({ length: n }, (_, j) => panOf(design, j));
+      design.pans[k] = +v.toFixed(2);
+      delete design.turn;
+      changed();
+    };
+  });
+  for (const [id, k] of [['cabTilt', 'tilt']])
+    if ($(id))
+      $(id).onchange = (e) => {
+        const v = parseFloat(e.target.value);
+        if (!isFinite(v) || Math.abs(v) > 180) {
+          e.target.value = +(design[k] || 0);
+          return;
+        }
+        commit();
+        design[k] = +v.toFixed(2);
+        changed();
+      };
+  if ($('cabGap'))
+    $('cabGap').onchange = (e) => {
+      const v = parseL(e.target.value);
+      if (!(v >= 0)) {
+        e.target.value = toU(design.copyGap || 0);
+        return;
+      }
+      commit();
+      design.copyGap = v;
+      changed();
+    };
+}
+/** Cabinet width (the dimension into the screen) lives in the pinned top of the side panel, so it is always in reach. */
+function widthBar() {
+  const el = $('widthBar');
+  if (!el) return;
+  const wr = widthRange();
+  el.title =
+    'Inside width of the cabinet: how far the side view extends into the screen. Every air-path area (throat, mouth, ports) and every chamber volume is the side-view size × this width. The driver sets the limits: its frame + 1" up to 2 × its frame. A new design starts at frame + 3".';
+  el.hidden = true;
+  el.innerHTML = '';
+  return; // the width lives in the Position tab now
+  el.innerHTML =
+    sliderRow(
+      'dsWs',
+      cabName() ? `<span class="cabtag">${esc(cabName())}</span> width` : 'Cabinet width',
+      design.W,
+      wr.min,
+      wr.max,
+      snapMode().step,
+    ) + '<div class="wnote" id="wNote"></div>';
+  bindSlider(
+    'dsWs',
+    (v) => {
+      ghostSnap();
+      const r = widthRange();
+      design.W = Math.min(r.max, Math.max(r.min, v));
+    },
+    false,
+    el,
+  );
+  widthNote();
+}
+/** the Position tab: for the cabinet on screen, its copies, tilt, pan, off centre and width; for a selected panel,
+ *  its surface, spot, width and copies */
+function posBarHtml() {
+  const U = USUF[unit()].trim(),
+    q = panSel(),
+    cap = (t) => t[0].toUpperCase() + t.slice(1);
+  if (q) {
+    const S = SURF[q.surf] || SURF.back,
+      K = KIND(q),
+      fl = !!K.floor,
+      n = Math.max(1, Math.round(q.copies || 1));
+    const f = (k, v, w = 4.6, len = true) =>
+      `<input class="num" type="text" inputmode="decimal" ${len ? 'data-len="1"' : ''} data-pp="${k}" value="${v}" style="width:${w}em">`;
+    const what = K.label.toLowerCase(),
+      off = q.surf === 'floor' ? 'floor' : q.surf === 'ceil' ? 'ceiling' : 'wall';
+    return `<div class="tunebar posbar" data-bar="pos"><span class="tunettl">Position</span>
+        <div class="possec"><div class="poshead">${esc(q.name || K.label)}</div>
+        <div class="posrow"><span>Goes on</span><select data-pp="surf" aria-label="Surface">${Object.entries(SURF)
+          .filter(([k]) => !fl || /^(back|left|right)$/.test(k))
+          .map(([k, v]) => `<option value="${k}" ${k === q.surf ? 'selected' : ''}>${v[0]}</option>`)
+          .join('')}</select>
+          <span>${cap(S[1])}</span>${f('u', toU(q.u))}<span class="u">${U}</span>
+          ${fl ? '<span class="note">standing on the floor</span>' : `<span>${S[2]}</span>${f('v', toU(q.v))}<span class="u">${U}</span>`}</div>
+        <div class="posrow" title="How far it stands off the ${off}${kindOf(q) === 'fiber' ? ': an air space behind the fiberglass, which makes it absorb lower' : ''}${fl ? '. More than 3" and it stands free: it only blocks what passes through it' : ''}"><span>Air gap (off the ${off})</span>${f('gap', toU(q.gap || 0))}<span class="u">${U}</span></div>
+        <div class="posrow"><span>Width</span>${f('w', toU(q.w))}<span class="u">${U}</span>
+          <span>Copies</span>${f('copies', n, 3.2, false)}<span>side by side, gap</span>${f('copyGap', toU(q.copyGap || 0))}<span class="u">${U}</span>
+          ${n > 1 ? `<span class="note">copies go ${q.surf === 'left' || q.surf === 'right' ? 'out from the back wall' : 'toward the right-hand wall'}</span>` : ''}</div>
+        ${kindOf(q) === 'fiber' ? `<div class="posrow" title="Tilt about the panel's width, through its centre, for every copy (applied before each copy's pan): + leans the top out from the wall; on the floor it raises the edge farther from the back wall, on the ceiling it lowers it. A tilted panel stands at an angle: it soaks what passes through it instead of lying flat as a layer."><span>Tilt</span><input class="num" type="text" inputmode="decimal" data-deg="1" data-pp="tilt" value="${+(q.tilt || 0)}" style="width:3.6em"><span class="u">°</span></div>` : ''}
+        ${kindOf(q) === 'couch' ? `<div class="posrow" title="Turn the whole couch about the vertical through its own centre: + swings it toward the right-hand wall as you face the speakers from the mic. It is nudged back into the room if it would go through the wall. A turned couch stands free: it soaks and blocks what passes through it, not as a layer on the wall or floor."><span>Rotation</span><input class="num" type="text" inputmode="decimal" data-deg="1" data-pp="crot" value="${+(q.crot || 0)}" style="width:4em"><span class="u">°</span>${q.crot ? '<span class="note">stands free: absorbs and blocks what passes through it</span>' : ''}</div>` : ''}
+        ${
+          kindOf(q) === 'couch'
+            ? ''
+            : `<div class="posrow" title="Turn about the vertical axis through each copy's own centre: + swings its face toward the right-hand wall as you face the speakers from the mic. A turned copy stands off the surface at an angle: it soaks what passes through it (on the way to the wall and back) instead of lying flat as a layer.">
+          ${Array.from({ length: n }, (_, k) => `<span>${k ? '' : 'Pan'}${n > 1 ? ' ' + (k + 1) : ''}</span><input class="num" type="text" inputmode="decimal" data-deg="1" data-ppan="${k}" value="${+((q.pans || [])[k] || 0)}" style="width:3.6em"><span class="u">°</span>`).join('')}
+          ${(q.pans || []).some((p) => p) || q.tilt ? `<span class="note">a turned or tilted copy counts as an absorber in the way, not a layer on the ${off}</span>` : ''}</div>`
+        }</div></div>`;
+  }
+  const Wr = room ? room.Wr : (proj.mic && proj.mic.roomW) || 4876.8,
+    [lo, hi] = cabZRange(design, Wr),
+    wr = widthRange();
+  return `<div class="tunebar posbar" data-bar="pos"><span class="tunettl">Position</span>
+      <div class="possec"><div class="poshead">${cabName() ? `<span class="cabtag">${esc(cabName())}</span>` : 'This cabinet'}</div>${copyRowHtml()}
+      <div class="roomsl">${sliderRow('posOff', 'Off centre', cabZ(design), Math.ceil(lo), Math.floor(hi), snapMode().step)}</div><div class="note" id="posNote"></div>
+      <div class="roomsl" title="Inside width of the cabinet: how far the side view extends into the screen. Every air-path area and chamber volume is the side-view size × this width.">${sliderRow('dsWs', 'Width', design.W, wr.min, wr.max, snapMode().step)}</div><div class="note wnote" id="wNote"></div></div></div>`;
+}
+function bindPosBar() {
+  const q = panSel();
+  if (q) {
+    document.querySelectorAll('#legend2 [data-ppan]').forEach((el) => {
+      el.onchange = () => {
+        // each copy's own pan
+        const v = parseFloat(el.value),
+          k = +el.dataset.ppan;
+        if (!isFinite(v) || Math.abs(v) > 180) {
+          el.value = +((q.pans || [])[k] || 0);
+          return;
+        }
+        const n = Math.max(1, Math.round(q.copies || 1));
+        q.pans = Array.from({ length: n }, (_, j) => +((q.pans || [])[j] || 0));
+        q.pans[k] = +v.toFixed(2);
+        panelsChanged();
+        refreshLegend();
+      };
+    });
+    document.querySelectorAll('#legend2 [data-pp]').forEach((el) => {
+      el.onchange = () => {
+        const k = el.dataset.pp;
+        if (k === 'surf') {
+          q.surf = el.value;
+          Object.assign(q, panelSpot(q.surf, q.w, q.h, !!KIND(q).floor));
+          if (KIND(q).floor) q.v = q.h / 2;
+        } else if (k === 'crot') {
+          const v = parseFloat(el.value);
+          if (!isFinite(v) || v < -180 || v > 180) {
+            flash('Rotation: −180° to +180°.');
+            el.value = +(q.crot || 0);
+            return;
+          }
+          q.crot = +v.toFixed(2) || undefined;
+        } else if (k === 'tilt') {
+          const v = parseFloat(el.value);
+          if (!isFinite(v) || Math.abs(v) > 90) {
+            el.value = +(q.tilt || 0);
+            return;
+          }
+          q.tilt = +v.toFixed(2) || undefined;
+        } else if (k === 'copies') {
+          const v = Math.round(parseFloat(el.value));
+          if (!(v >= 1 && v <= 24)) {
+            el.value = q.copies || 1;
+            return;
+          }
+          q.copies = v;
+        } else {
+          const v = parseL(el.value);
+          if (!isFinite(v)) {
+            el.value = toU(q[k] || 0);
+            return;
+          }
+          if (k === 'w') {
+            const err = kindErr({ ...q, w: v });
+            if (err) {
+              flash(err);
+              el.value = toU(q.w);
+              return;
+            }
+          }
+          if ((k === 'copyGap' || k === 'gap') && v < 0) {
+            el.value = toU(q[k] || 0);
+            return;
+          }
+          q[k] = v;
+        }
+        panelsChanged();
+        refreshLegend();
+      };
+    });
+    return;
+  }
+  bindCopyRow();
+  bindPosOff();
+  const ws = $('dsWs');
+  if (ws)
+    ws.addEventListener('pointerdown', () => {
+      roomHold = true;
+    }); // keep the slider in the hand while the graph re-solves
+  bindSlider(
+    'dsWs',
+    (v) => {
+      ghostSnap();
+      const r = widthRange();
+      design.W = Math.min(r.max, Math.max(r.min, v));
+    },
+    false,
+    $('legend2'),
+  );
+  widthNote();
+}
+/** a selected treatment's own properties (no DSP: it has no driver) */
+function panelPropsHtml() {
+  const q = panSel(),
+    k = kindOf(q),
+    K = KINDS[k],
+    U = USUF[unit()].trim(),
+    dU = imperial() ? 'lb/ft³' : 'kg/m³',
+    dv = (kg) => +(imperial() ? kg / LBFT3 : kg).toFixed(imperial() ? 2 : 1);
+  const f = (key, v, len = true) =>
+    `<input class="num" type="text" inputmode="decimal" ${len ? 'data-len="1"' : ''} data-pq="${key}" value="${v}" style="width:5em">`;
+  return `<div class="tunebar posbar panprops" data-bar="panel"><span class="tunettl">${K.label}</span>
+      <div class="possec"><div class="posrow">
+        <span>Name</span><input type="text" data-pq="name" value="${esc(q.name || '')}" style="width:9em">
+        <span>Type</span><select data-pq="kind">${kindOpts(k)}</select>
+        <button data-pq="del">Remove</button></div>
+      <div class="posrow"><span>${K.hLabel || 'Height'}</span>${f('h', toU(q.h))}<span class="u">${U}</span>
+        <span>${K.dLabel || 'Thickness'}</span>${f('d', toU(q.d))}<span class="u">${U}</span>
+        ${k === 'couch' ? `<span>Seat height</span>${f('seat', toU(q.seat || COUCH_SEAT))}<span class="u">${U}</span>` : ''}
+        ${k === 'shelf' ? `<span>Fullness</span>${f('full', Math.round((q.full != null ? q.full : 0.9) * 100), false)}<span class="u">%</span>` : k === 'fiber' ? `<span>Density</span>${f('dens', dv(q.dens || 48), false)}<span class="u">${dU}</span>` : ''}</div>
+      <div class="note">${KIND_TXT[k]}${K.floor ? ` ${K.hLabel || 'Height'} ${K.lim.h[0]}–${K.lim.h[1]}", depth ${K.lim.d[0]}–${K.lim.d[1]}".` : ''}${room ? '' : ' Turn on the room surfaces in the Mic bar for it to count.'}</div></div></div>`;
+}
+function bindPanelProps() {
+  const q = panSel();
+  if (!q) return;
+  document.querySelectorAll('#legend2 [data-pq]').forEach((el) => {
+    const key = el.dataset.pq;
+    if (key === 'del') {
+      el.onclick = () => {
+        const i = activePan;
+        if (!confirm(`Remove “${q.name || 'this one'}”?`)) return;
+        proj.mic.panels.splice(i, 1);
+        activePan = null;
+        panelsChanged();
+        refreshLegend();
+      };
+      return;
+    }
+    el.onchange = () => {
+      if (key === 'name') q.name = el.value.trim() || undefined;
+      else if (key === 'kind') applyKind(q, el.value);
+      else {
+        const n = { ...q };
+        if (key === 'full') n.full = parseFloat(el.value) / 100;
+        else if (key === 'dens') {
+          let v = parseFloat(el.value);
+          if (imperial()) v *= LBFT3;
+          n.dens = +v.toFixed(2);
+        } else {
+          n[key] = parseL(el.value);
+          if (KIND(q).floor && key === 'h') n.v = n[key] / 2;
+        }
+        const err = kindErr(n);
+        if (err) {
+          flash(err);
+          return refreshLegend();
+        }
+        Object.assign(q, n);
+      }
+      panelsChanged();
+      refreshLegend();
+    };
+  });
+}
+/** off centre: this cabinet's own spot across the room. Re-solves the mic only (no undo step), like the room sliders */
+function bindPosOff() {
+  const r = $('posOff'),
+    t = $('posOff_t');
+  if (!r) return;
+  const setv = (v) => {
+    design.off = v;
+    roomUpdate();
+    posNote();
+  };
+  const keep = () => {
+    LS.set('shl.design', JSON.stringify(design));
+    saveProject();
+  };
+  r.onpointerdown = () => {
+    roomHold = true;
+  };
+  r.oninput = () => {
+    setv(+r.value);
+    if (t) t.value = toU(+r.value);
+    micLive();
+  };
+  r.onchange = () => {
+    roomHold = false;
+    simulate();
+    keep();
+  };
+  if (t)
+    t.onchange = () => {
+      const v = parseL(t.value);
+      if (isFinite(v)) {
+        setv(v);
+        r.value = v;
+      }
+      simulate();
+      keep();
+      draw();
+    };
+  posNote();
+}
+function posNote() {
+  const el = $('posNote');
+  if (!el) return;
+  const z = cabZ(design),
+    sides = room && room.sides;
+  el.innerHTML = `Across the room, from its centre line (each cabinet has its own): + toward the right-hand wall as you face the speakers from the mic. ${Math.abs(z) < 1 ? 'Centred' : sides ? `${fmtL(room.Wr / 2 - z)} to the right wall, ${fmtL(room.Wr / 2 + z)} to the left` : `${fmtL(Math.abs(z))} ${z > 0 ? 'right' : 'left'} of centre`}.`;
+}
+/** the line under the width slider: what the width is doing to the air path, and how far the response has moved */
+function widthNote() {
+  const el = $('wNote');
+  if (!el) return;
+  const wr = widthRange(),
+    u = snapMode().unit,
+    bits = [];
+  if (design.W < wr.min)
+    bits.push(
+      `<span class="warn">Narrower than the driver + 1" (${toU(wr.min)} ${u}); moving the slider brings it into range.</span>`,
+    );
+  else if (design.W > wr.max)
+    bits.push(
+      `<span class="warn">Wider than 2 × the driver (${toU(wr.max)} ${u}); moving the slider brings it into range.</span>`,
+    );
+  const P = A && A.paths && A.paths[0],
+    e = P && P.ends,
+    cm2 = (v) => (v * 1e4).toFixed(0);
+  if (e)
+    bits.push(
+      `${e[0].kind === 'open' ? 'Mouth' : e[0].kind === 'chamber' && e[0].endCorr ? 'Port' : 'Throat'} <b>${cm2(e[0].S)}</b> → ${e[1].kind === 'open' ? 'mouth' : 'end'} <b>${cm2(e[1].S)} cm²</b>`,
+    );
+  const ch = ((A && A.regions) || []).filter((r) => r && r.kind === 'chamber' && !r.unused);
+  if (ch.length) bits.push(`chamber${ch.length > 1 ? 's' : ''} <b>${ch.map((r) => fmtV(r.Vnet)).join(' + ')}</b>`);
+  bits.push(`outside ${toU(design.W + 2 * design.t)} ${u}`);
+  const gd = ghostDelta();
+  if (gd)
+    bits.push(
+      `<span class="wdelta">vs ${fmtL(gd.W)}: ${Math.abs(gd.d) < 0.05 ? 'no change' : `up to ${gd.d > 0 ? '+' : '−'}${Math.abs(gd.d).toFixed(1)} dB (at ${gd.f.toFixed(0)} Hz)`}</span>`,
+    );
+  else bits.push(`range ${toU(wr.min)}–${toU(wr.max)} ${u}`);
+  el.innerHTML = bits.join(' · ');
+}
+function refreshSide() {
+  drawChart();
+  refreshLegend();
+  stats();
+  if (sliding) {
+    widthNote();
+    return;
+  }
+  const a = document.activeElement,
+    fid = a && a.type === 'range' ? a.id : '';
+  widthBar();
+  inspector();
+  if (fid) {
+    const e = $(fid);
+    if (e && e !== document.activeElement) e.focus({ preventScroll: true });
+  } // the rebuild replaces the sliders: keep the keyboard on the one in use
+}
+function inspector() {
+  const el = $('insp');
+  let h = '';
+  const one = sel.length === 1 ? sel[0] : null;
+  if (one && one.t === 'panel') {
+    const p = design.panels.find((q) => q.id === one.id);
+    if (!p) {
+      sel = [];
+      return inspector();
+    }
+    const names = partNames(),
+      pi = partInfo(p.id);
+    const L = hyp(p.x2 - p.x1, p.y2 - p.y1),
+      ang = (Math.atan2(p.y2 - p.y1, p.x2 - p.x1) * 180) / Math.PI;
+    const mx = (p.x1 + p.x2) / 2,
+      my = (p.y1 + p.y2) / 2,
+      span = Math.max(600, L);
+    h += `<h3>${esc(names.get(p.id))} <span class="pill">${fmtL(L)} × ${fmtL(design.W)} × ${fmtL(p.t || design.t, isIn() ? 3 : 1)}</span></h3>
+        <div class="grid2">
+          <label>Name <input type="text" id="pName" value="${esc(p.name || '')}" placeholder="${esc(names.get(p.id))}"></label>
+          <label title="An acoustically transparent wall closes the outline but sound passes straight through it: a speaker grille, or the fabric face of an acoustic panel">Material <select id="pFab"><option value="wood" ${p.fabric ? '' : 'selected'}>Board (solid)</option><option value="fabric" ${p.fabric ? 'selected' : ''}>Acoustically transparent (grille / fabric)</option></select></label>
+          <label>Role <select id="pRole"><option value="">Auto (${esc(pi ? pi.auto : '—')})</option>${HG.ROLES.map((r) => `<option value="${r}">${cap(r)}</option>`).join('')}</select></label>
+        </div>
+        <div class="note">${pi ? `Deduced: <b>${esc(cap(pi.auto))}</b>, because ${esc(pi.why || 'nothing else matched')}.` : ''} ${p.role ? 'Your label overrides that.' : 'Pick a role to override it.'}</div>
+        ${sliderRow('slLen', 'Length', L, gridStep(), Math.max(L * 2, L + 600), gridStep())}
+        <div class="row note">Length and angle change from <select id="growFrom"><option value="start">the start end</option><option value="center">the middle</option><option value="end">the far end</option></select></div>
+        ${sliderRow('slAng', 'Angle', ang, -180, 180, 0.5, true)}
+        ${sliderRow('slMx', 'Move left / right', mx, mx - span, mx + span, gridStep())}
+        ${sliderRow('slMy', 'Move down / up', my, my - span, my + span, gridStep())}
+        <div class="grid2"><label>Thickness (blank = ${fmtL(design.t, isIn() ? 3 : 1)}) ${numIn('pT', p.t ? toU(p.t) : '')}</label></div>
+        <div class="note">You can type 3/4in, 19mm, 2.5cm or 1 1/2" in any box. Sliders step by the grid (${snapMode().label}).</div>
+        <div class="row"><button id="pDel">Delete board</button></div>`;
+    el.innerHTML = h;
+    $('pRole').value = p.role || '';
+    $('growFrom').value = design.growFrom || 'start';
+    $('pRole').onchange = (e) => {
+      commit();
+      p.role = e.target.value || undefined;
+      changed();
+    };
+    if ($('pFab'))
+      $('pFab').onchange = (e) => {
+        commit();
+        p.fabric = e.target.value === 'fabric' || undefined;
+        changed();
+      };
+    $('pName').onchange = (e) => {
+      commit();
+      p.name = e.target.value.trim() || undefined;
+      changed();
+    };
+    $('growFrom').onchange = (e) => {
+      design.growFrom = e.target.value;
+    };
+    bindSlider('slLen', (v) => setPanelLength(p, v));
+    bindSlider('slAng', (v) => setPanelAngle(p, v), true);
+    bindSlider('slMx', (v) => {
+      const d = v - (p.x1 + p.x2) / 2;
+      p.x1 = r2(p.x1 + d);
+      p.x2 = r2(p.x2 + d);
+    });
+    bindSlider('slMy', (v) => {
+      const d = v - (p.y1 + p.y2) / 2;
+      p.y1 = r2(p.y1 + d);
+      p.y2 = r2(p.y2 + d);
+    });
+    $('pT').onchange = (e) => {
+      commit();
+      const v = e.target.value.trim();
+      p.t = v ? parseL(v) : undefined;
+      changed();
+    };
+    $('pDel').onclick = deleteSel;
+    return;
+  }
+  if (one && one.t === 'arc') {
+    const g = (design.arcs || []).find((q) => q.id === one.id);
+    if (!g) {
+      sel = [];
+      return inspector();
+    }
+    const G = arcGeom(g),
+      deg = (Math.abs(G.sweep) * 180) / Math.PI,
+      chord = hyp(g.b.x - g.a.x, g.b.y - g.a.y),
+      tt = g.t || design.t;
+    const n = (design.arcs || []).indexOf(g) + 1,
+      plies = Math.ceil(tt / 3);
+    h += `<h3>Curved board ${n} <span class="pill">${G.c ? 'R ' + fmtL(G.c.r) + ' · ' + deg.toFixed(0) + '°' : 'straight'}</span></h3>
+        <div class="note">Centre-line length <b>${fmtL(G.len)}</b> (the ply's bent length), chord ${fmtL(chord)}, ${fmtL(tt, isIn() ? 3 : 1)} thick × ${fmtL(design.W)} wide.
+          Make it from ${plies} × 3 mm bending ply glued over formers, or ${Math.max(2, Math.round(G.len / 150))} or more 18 mm formers cut to the curve across the width.</div>
+        ${G.c ? sliderRow('slArcR', 'Radius', G.c.r, Math.max(chord / 2 + 1, 10), Math.max(chord * 3, G.c.r * 2), gridStep()) : ''}
+        <div class="grid2"><label>Thickness (blank = ${fmtL(design.t, isIn() ? 3 : 1)}) ${numIn('arcT', g.t ? toU(g.t) : '')}</label>
+          <label>Role <select id="arcRole"><option value="">Auto</option>${HG.ROLES.map((r) => `<option value="${r}">${cap(r)}</option>`).join('')}</select></label></div>
+        <div class="row"><button id="arcFlip">Bend the other way</button><button id="arcStraight">Make it straight</button><button id="arcDel">Delete curved board</button></div>
+        <div class="note">Drag the square end handles to move its ends, the round handle to bend it, or the board itself to move it. It's simulated as ${Math.max(1, arcPts(g).length - 1)} short straight pieces.</div>`;
+    el.innerHTML = h;
+    $('arcRole').value = g.role || '';
+    $('arcRole').onchange = (e) => {
+      commit();
+      g.role = e.target.value || undefined;
+      changed();
+    };
+    $('arcT').onchange = (e) => {
+      commit();
+      const v = e.target.value.trim();
+      g.t = v ? parseL(v) : undefined;
+      changed();
+    };
+    const setR = (r) => {
+      // keep the ends, put the bend point on the same side at the new radius
+      const cx = (g.a.x + g.b.x) / 2,
+        cy = (g.a.y + g.b.y) / 2,
+        half = hyp(g.b.x - g.a.x, g.b.y - g.a.y) / 2;
+      r = Math.max(r, half + 0.5);
+      const mm = arcMid(g),
+        ux = -(g.b.y - g.a.y) / (2 * half),
+        uy = (g.b.x - g.a.x) / (2 * half),
+        side = Math.sign((mm.x - cx) * ux + (mm.y - cy) * uy) || 1;
+      const big = Math.abs(arcGeom(g).sweep) > Math.PI,
+        sag = big ? r + Math.sqrt(r * r - half * half) : r - Math.sqrt(r * r - half * half);
+      g.m = { x: rr2(cx + ux * side * sag), y: rr2(cy + uy * side * sag) };
+    };
+    if (G.c) bindSlider('slArcR', setR);
+    $('arcFlip').onclick = () => {
+      commit();
+      const cx = (g.a.x + g.b.x) / 2,
+        cy = (g.a.y + g.b.y) / 2,
+        mm = arcMid(g);
+      g.m = { x: rr2(2 * cx - mm.x), y: rr2(2 * cy - mm.y) };
+      changed();
+    };
+    $('arcStraight').onclick = () => {
+      commit();
+      design.panels.push({ id: nid(), x1: g.a.x, y1: g.a.y, x2: g.b.x, y2: g.b.y, t: g.t });
+      design.arcs = design.arcs.filter((q) => q.id !== g.id);
+      sel = [];
+      changed();
+    };
+    $('arcDel').onclick = deleteSel;
+    return;
+  }
+  if (one && one.t === 'path') {
+    const p = design.paths.find((q) => q.id === one.id);
+    if (!p) {
+      sel = [];
+      return inspector();
+    }
+    const P = A && A.paths && A.paths.find((q) => q.src.id === p.id);
+    const ends = P && P.ends ? P.ends : [];
+    const endTxt = (e) =>
+      !e
+        ? '—'
+        : e.kind === 'open'
+          ? '<span class="pill air">radiates (mouth)</span>'
+          : e.kind === 'closed'
+            ? '<span class="pill">closed</span>'
+            : e.kind === 'chamber'
+              ? `<span class="pill ch">into chamber${e.endCorr ? ' + end correction' : ''}</span>`
+              : `<span class="pill path">joins path ${nameOf(e.path)}</span>`;
+    h += `<h3>Air path ${esc(p.name)} <span class="pill path">${P ? fmtL(P.m.L) : ''}</span></h3>
+        <div class="note">Start: ${endTxt(ends[0])} ${ends[0] ? (ends[0].S * 1e4).toFixed(0) + ' cm²' : ''}<br>End: ${endTxt(ends[1])} ${ends[1] ? (ends[1].S * 1e4).toFixed(0) + ' cm²' : ''}</div>
+        <div class="grid2">
+          <label>Name <input type="text" id="pathName" value="${esc(p.name)}"></label>
+          <label>Wall-loss multiplier ${numIn('pathLoss', p.loss != null ? p.loss : 1)}</label>
+          <label>Start end correction <select id="ecS"><option value="auto">auto</option><option value="on">on</option><option value="off">off</option></select></label>
+          <label>End end correction <select id="ecE"><option value="auto">auto</option><option value="on">on</option><option value="off">off</option></select></label>
+        </div>
+        <div class="note">${p.auto ? '<b>Found automatically</b> from the boards; it re-routes whenever you move a board. Dragging one of its points makes it yours.' : '<b>Drawn by hand</b>; the program will not change it.'}</div>
+        <div class="row">${p.auto ? '<button id="pathKeep">Keep this shape</button>' : design.autoPaths ? '<button id="pathAuto">Let the program route it</button>' : ''}</div>
+        <div class="row"><button id="pathCenter">Centre in channel</button><button id="pathRev">Reverse direction</button><button id="pathDel">Delete path</button></div>
+        <div class="note">The cross-section is measured every 8 mm by casting rays from the centre-line to the nearest boards on each side, × the internal width (${fmtL(design.W)}). An end that sits in a narrow duct opening into a larger chamber gets Hornresp's inner end correction (auto). Loss multiplier only applies when wall losses are on.</div>`;
+    el.innerHTML = h;
+    $('ecS').value = p.ecStart || 'auto';
+    $('ecE').value = p.ecEnd || 'auto';
+    $('ecS').onchange = (e) => {
+      commit();
+      p.ecStart = e.target.value;
+      changed();
+    };
+    $('ecE').onchange = (e) => {
+      commit();
+      p.ecEnd = e.target.value;
+      changed();
+    };
+    $('pathName').onchange = (e) => {
+      commit();
+      p.name = e.target.value || p.name;
+      changed();
+    };
+    $('pathLoss').onchange = (e) => {
+      commit();
+      p.loss = +e.target.value || 0;
+      changed();
+    };
+    $('pathCenter').onclick = () => {
+      commit();
+      centerPath(p);
+      changed();
+    };
+    $('pathRev').onclick = () => {
+      commit();
+      p.pts.reverse();
+      changed();
+    };
+    if ($('pathKeep'))
+      $('pathKeep').onclick = () => {
+        commit();
+        p.auto = false;
+        changed();
+      };
+    if ($('pathAuto'))
+      $('pathAuto').onclick = () => {
+        commit();
+        p.auto = true;
+        changed();
+      };
+    $('pathDel').onclick = deleteSel;
+    return;
+  }
+  if (one && one.t === 'driver') {
+    const d = design.drivers.find((q) => q.id === one.id);
+    if (!d) {
+      sel = [];
+      return inspector();
+    }
+    const s = specOf(d.key) || {},
+      di = A && A.driverInfo && A.driverInfo.find((q) => q.d.id === d.id);
+    const side = (sd) =>
+      !sd
+        ? '—'
+        : sd.kind === 'air'
+          ? '<span class="pill air">open air</span>'
+          : sd.kind === 'chamber'
+            ? `<span class="pill ch">chamber ${A.regions[sd.label] ? fmtV(A.regions[sd.label].Vnet) : ''}</span>`
+            : sd.kind === 'path'
+              ? `<span class="pill path">path ${nameOf(sd.path)} at ${fmtL(sd.s)}</span>`
+              : '<span class="pill bad">blocked by a board</span>';
+    const ts = HC.driverToTS(hrOf(d.key) || { Sd: 855, Mmd: 200, Cms: 1e-4, Rms: 5, Re: 5, Bl: 20 });
+    const cd = isCD(s),
+      hn = hornFor(d);
+    const fields = cd
+      ? [
+          ['Re', 'Ω'],
+          ['Le', 'mH'],
+          ['Bl', 'T·m'],
+          ['Sd', 'cm²'],
+          ['Mmd', 'g'],
+          ['Cms', 'm/N'],
+          ['Rms', 'N·s/m'],
+          ['Vtc', 'cm³ front chamber'],
+          ['Exit', 'mm'],
+          ['ExitL', 'mm exit length'],
+          ['Pe', 'W'],
+          ['Z', 'Ω nominal'],
+        ]
+      : [
+          ['Fs', 'Hz'],
+          ['Qes', ''],
+          ['Qms', ''],
+          ['Vas', 'L'],
+          ['Re', 'Ω'],
+          ['Le', 'mH'],
+          ['Sd', 'cm²'],
+          ['Mms', 'g'],
+          ['Bl', 'T·m'],
+          ['Xmax', 'mm'],
+          ['Xlim', 'mm'],
+          ['Pe', 'W'],
+          ['Z', 'Ω nominal'],
+        ];
+    const hornInfo = hn
+      ? `${hn.mouthW} × ${hn.mouthH} mm mouth, ${hn.L} mm ${hn.flare === 'con' ? 'conical' : 'exponential'} flare from a ${hn.throat} mm throat (cutoff ${Math.round(((Math.log((hn.mouthW * hn.mouthH) / ((Math.PI * hn.throat * hn.throat) / 4)) / (hn.L / 1000)) * HC.AIR.c) / (4 * Math.PI))} Hz), ${hn.covH}° × ${hn.covV}°${d.hrot ? ' turned on its side' : ''}. Cutout ${d.hrot ? hn.cutH + ' × ' + hn.cutW : hn.cutW + ' × ' + hn.cutH} mm.`
+      : "No horn: the driver's exit opens straight onto the board's front face.";
+    h += `<h3>${cd ? 'Compression driver' : 'Driver'} <span class="pill">${esc(label(s))}</span></h3>
+        <div class="note">${cd ? `Horn mouth → ${side(di && di.front)} &nbsp; Back: sealed in its own cover` : `Front → ${side(di && di.front)} &nbsp; Rear → ${side(di && di.rear)}`}</div>
+        ${
+          cd
+            ? `<div class="grid2">
+          <label>Horn <select id="dHorn">${(() => {
+            const cs = combosOf(s);
+            return (
+              cs.length
+                ? cs.map((q) => {
+                    const h = HORNMAP.get(q.horn) || {};
+                    return `<option value="${esc(q.k)}" ${hn && hn.k === q.horn ? 'selected' : ''}>${esc((h.b || '') + ' ' + (h.m || q.horn))} (${h.covH}° × ${h.covV}°)</option>`;
+                  })
+                : HORNS.map(
+                    (q) =>
+                      `<option value="h:${esc(q.k)}" ${hn && hn.k === q.k ? 'selected' : ''}>${esc(q.b + ' ' + q.m)} (${q.covH}° × ${q.covV}°)</option>`,
+                  )
+            ).join('');
+          })()}<option value="none" ${!hn ? 'selected' : ''}>None (bare exit)</option></select></label>
+          <label class="row" style="align-self:end"><input type="checkbox" id="dHrot" ${d.hrot ? 'checked' : ''} ${hn ? '' : 'disabled'}> Turned 90° (wide side up and down)</label>
+        </div><div class="note">${esc(hornInfo)}${hn && hn.src ? ` <a href="${esc(hn.url || '#')}" target="_blank" rel="noopener">${esc(hn.src)}</a>` : ''}</div>`
+            : ''
+        }
+        <div class="grid2">
+          <label>Count at this spot ${numIn('dN', d.n || 1)}</label>
+          <label>Wiring <select id="dWire"><option value="parallel">parallel</option><option value="series">series</option></select></label>
+          <label>Displacement subtracted (L) ${numIn('dDisp', d.disp != null ? d.disp : '')}</label>
+          <label ${cd ? 'style="display:none"' : ''}>Mounting <select id="dMount"><option value="front">Front mount (flange on the firing face)</option><option value="rear">Rear mount (fitted from inside)</option></select></label>
+          <label>Source <input type="text" value="${esc(s.src || 'custom')}" disabled></label>
+        </div>
+        ${(() => {
+          const b = driverBoard(d);
+          return b ? sliderRow('dPos', 'Position on ' + esc(partNames().get(b.p.id)), b.u, 0, b.L, gridStep()) : '';
+        })()}
+        <div class="row"><button id="dFlip" title="Or drag the woofer's basket across the board">${cd ? 'Fire the other way (F)' : 'Basket to other side (F)'}</button><button id="dUse">Use this driver for new drivers</button><button id="dDel">Delete</button>${s.user ? '<button id="dForget" title="Remove it from your User drivers (designs that use it keep their copy)">Forget imported driver</button>' : ''}</div>
+        <table class="ts"><tbody>${fields.map(([k, u]) => `<tr><td>${k}${u ? ' (' + u + ')' : ''}</td><td><input id="ts_${k}" type="text" value="${s[k] != null ? s[k] : ''}"></td></tr>`).join('')}</tbody></table>
+        ${(() => {
+          const a = s.adv || {};
+          const f = (id, lab, v) =>
+            `<tr><td>${lab}</td><td><input id="${id}" type="text" value="${v != null ? v : ''}"></td></tr>`;
+          return `<details class="adv" ${a.semi || a.fdd ? 'open' : ''}><summary>Advanced driver model (Hornresp)</summary>
+          <label class="row note"><input type="checkbox" id="advSemi" ${a.semi ? 'checked' : ''}> Semi-inductance voice coil (Thorborg &amp; Futtrup)</label>
+          <table class="ts"><tbody>${f('adv_Rep', "Re' (Ω)", a.Rep)}${f('adv_Leb', 'Leb free (mH)', a.Leb)}${f('adv_Le2', 'Le bound (mH)', a.Le2)}${f('adv_Ke', 'Ke (sH)', a.Ke)}${f('adv_Rss', 'Rss (Ω)', a.Rss)}</tbody></table>
+          <label class="row note"><input type="checkbox" id="advFdd" ${a.fdd ? 'checked' : ''}> Frequency-dependent damping (FDD)</label>
+          <table class="ts"><tbody>${f('adv_Rms2', 'Rms FDD (N·s/m)', a.Rms2)}${f('adv_Ams', 'Ams (m/N)', a.Ams)}</tbody></table>
+          <div class="note">Voice coil: Ze = Re' + jωLeb + [ jωLe ∥ Ke√(jω) ∥ Rss ]. FDD adds 1/(ω·Ams) to the cone's damping. A zero value leaves that element out. These come from a Hornresp file or an impedance-curve fit; with the boxes unticked the plain Re + Le model is used.</div></details>`;
+        })()}
+        ${cd ? `<div class="note">Diaphragm resonance ${hrOf(d.key) ? Math.round(1 / (2 * Math.PI * Math.sqrt((hrOf(d.key).Mmd / 1000) * hrOf(d.key).Cms))) : '—'} Hz (with its own back chamber) · Qes ${ts.Qes.toFixed(2)} · Qms ${ts.Qms.toFixed(2)}. The diaphragm drives its front chamber, then its exit, then the horn; the mouth radiates from the board's front face. At the mic, the horn's coverage sets its pattern and its forward gain (directivity factor Q). ${s.fit ? esc(s.fit) : ''}</div>` : ''}
+        <div class="note">Simulated with Mmd ${hrOf(d.key) ? hrOf(d.key).Mmd.toFixed(cd ? 3 : 1) : '—'} g · Cms ${hrOf(d.key) ? hrOf(d.key).Cms.toExponential(3) : '—'} m/N · Rms ${hrOf(d.key) ? hrOf(d.key).Rms.toFixed(2) : '—'} kg/s · Qts ${ts.Qts.toFixed(3)}. Editing a value makes a design-local copy of this driver. ${s.prof ? "Body outline traced from the manufacturer's technical drawing." : driverDims(d.key).measured ? 'Body size from the drawing / spec sheet dimensions (no traceable side view).' : 'Body shape estimated from Sd (no drawing data).'}</div>`;
+    el.innerHTML = h;
+    $('dWire').value = d.wiring || 'parallel';
+    $('dMount').value = d.mountStyle === 'rear' ? 'rear' : 'front';
+    $('dMount').onchange = (e) => {
+      setMount(d, e.target.value);
+    };
+    if ($('dHorn'))
+      $('dHorn').onchange = (e) => {
+        // another pairing of the same driver (or its bare exit)
+        commit();
+        const v = e.target.value;
+        if (v === 'none') d.horn = 'none';
+        else if (v.startsWith('h:')) d.horn = v.slice(2);
+        else {
+          d.key = v;
+          delete d.horn;
+          design.driverKey = v;
+          setPickerText();
+        }
+        clampWidth(true);
+        changed();
+      };
+    if ($('dHrot'))
+      $('dHrot').onchange = (e) => {
+        commit();
+        d.hrot = e.target.checked;
+        clampWidth(true);
+        changed();
+      };
+    bindSlider('dPos', (v) => setDriverPos(d, v));
+    $('dN').onchange = (e) => {
+      commit();
+      d.n = Math.max(1, parseInt(e.target.value) || 1);
+      changed();
+    };
+    $('dWire').onchange = (e) => {
+      commit();
+      d.wiring = e.target.value;
+      changed();
+    };
+    $('dDisp').onchange = (e) => {
+      commit();
+      const v = e.target.value.trim();
+      d.disp = v === '' ? undefined : +v;
+      changed();
+    };
+    $('dFlip').onclick = () => {
+      commit();
+      d.nx = -d.nx;
+      d.ny = -d.ny;
+      if (d.mount) d.mount.side = -d.mount.side;
+      changed();
+    };
+    $('dUse').onclick = () => {
+      design.driverKey = d.key;
+      setPickerText();
+      flash('New drivers will use ' + label(s));
+    };
+    $('dDel').onclick = deleteSel;
+    if ($('dForget'))
+      $('dForget').onclick = () => {
+        LS.set(USER_KEY, JSON.stringify(loadUserDrivers().filter((x) => x.k !== d.key)));
+        const i = LIB.findIndex((x) => x.k === d.key);
+        if (i >= 0) LIB.splice(i, 1);
+        LIBMAP.delete(d.key);
+        flash('Removed from your User drivers; this design keeps its copy.');
+        inspector();
+      };
+    const editable = () => {
+      // copy-on-write: edits make a design-local copy of the driver
+      let key = d.key;
+      if (!design.custom[key]) {
+        const copy = JSON.parse(
+          JSON.stringify({ ...s, src: 'edited', k: 'custom:' + (s.b || '') + ' ' + (s.m || 'driver') + ' (edited)' }),
+        );
+        key = copy.k;
+        design.custom[key] = copy;
+        for (const q of design.drivers) if (q.key === d.key) q.key = key;
+      }
+      return design.custom[key];
+    };
+    const advSet = (k, v) => {
+      commit();
+      const e = editable();
+      e.adv = { ...(e.adv || {}) };
+      e.adv[k] = v;
+      changed();
+    };
+    $('advSemi').onchange = (e) => {
+      const ed = editable();
+      if (e.target.checked && !(ed.adv && ed.adv.Rep)) {
+        advSet('Rep', ed.Re);
+        advSet('Leb', ed.Le || 0);
+      }
+      advSet('semi', e.target.checked);
+    };
+    $('advFdd').onchange = (e) => advSet('fdd', e.target.checked);
+    for (const k of ['Rep', 'Leb', 'Le2', 'Ke', 'Rss', 'Rms2', 'Ams'])
+      $('adv_' + k).onchange = (e) => advSet(k, e.target.value === '' ? undefined : +e.target.value);
+    for (const [k] of fields)
+      $('ts_' + k).onchange = (e) => {
+        commit();
+        let key = d.key;
+        if (!design.custom[key]) {
+          const copy = { ...s, src: 'edited', k: 'custom:' + (s.b || '') + ' ' + (s.m || 'driver') + ' (edited)' };
+          key = copy.k;
+          design.custom[key] = copy;
+          for (const q of design.drivers) if (q.key === d.key) q.key = key;
+        }
+        design.custom[key][k] = e.target.value === '' ? undefined : +e.target.value;
+        if (k === 'Vas' || k === 'Fs') {
+          /* keep Mms consistent with Vas when user edits compliance */ if (k === 'Vas')
+            design.custom[key].Mms = undefined;
+        }
+        changed();
+      };
+    return;
+  }
+  if (one && (one.t === 'fill' || one.t === 'lining')) {
+    const isFill = one.t === 'fill',
+      arr = isFill ? design.fills || [] : design.linings || [],
+      it = arr.find((q) => q.id === one.id);
+    if (!it) {
+      sel = [];
+      return inspector();
+    }
+    const kg = fiberKg(it.dens),
+      fp = HG.fiberProps(kg),
+      r = isFill ? A && A.regions && A.regions[regionAtPt(it.x, it.y)] : null;
+    h += `<h3>Fiberglass ${isFill ? 'fill' : 'lining'}</h3>
+        <div class="grid2">
+          ${isFill ? `<label>Amount (% of the chamber) ${numIn('fbAmt', Math.round((it.amt != null ? it.amt : 1) * 100))}</label>` : `<label>Thickness (${USUF[unit()].trim()}) ${numIn('fbD', toU(it.d), 'data-len="1"')}</label>`}
+          <label>Density (kg/m³) ${numIn('fbKg', kg)}</label>
+        </div>
+        <div class="note">${isFill ? `Filling makes the chamber act bigger at low frequencies (the fibres take up the heat of compression; up to +40% when full) and damps it around the changeover. ${r ? `Chamber ${fmtV(r.Vnet || r.V)}.` : ''}` : 'A lining soaks up sound travelling past it (more at higher frequencies), and takes its thickness out of the airway.'}
+          At ${kg} kg/m³: heat-exchange changeover ${(fp.wt / 2 / Math.PI).toFixed(0)} Hz, flow resistivity ${Math.round(fp.sigma / 100) * 100} Pa·s/m². Loose batts are about 10–16 kg/m³, rigid board (OC 703) about 48.</div>
+        <div class="row"><button id="fbDel">Remove</button></div>`;
+    el.innerHTML = h;
+    const upd = (fn) => (e) => {
+      const v = fn(e.target.value);
+      if (v == null) {
+        inspector();
+        return;
+      }
+      commit();
+      Object.assign(it, v);
+      changed();
+    };
+    if ($('fbAmt'))
+      $('fbAmt').onchange = upd((v) => {
+        const n = parseFloat(v);
+        return n > 0 ? { amt: Math.min(100, n) / 100 } : null;
+      });
+    if ($('fbD'))
+      $('fbD').onchange = upd((v) => {
+        const n = parseL(v);
+        return n > 0 ? { d: Math.min(300, n) } : null;
+      });
+    $('fbKg').onchange = upd((v) => {
+      const n = parseFloat(v);
+      return n >= 2 && n <= 200 ? { dens: n } : null;
+    });
+    $('fbDel').onclick = () => {
+      deleteSel();
+    };
+    return;
+  }
+  if (sel.length > 1) {
+    el.innerHTML = `<h3>${sel.length} items selected</h3><div class="note">Drag to move them together, arrow keys nudge 1 mm (Shift: 10 mm), Ctrl+D duplicates, Del deletes.</div>`;
+    return;
+  }
+  // parts list (every board as a slider), then design settings
+  const pl = partsList();
+  h += `<h3>Parts <label class="row" style="text-transform:none;letter-spacing:0;font-weight:500"><input type="checkbox" id="showLbl"> always show names</label></h3>
+      <div class="parts">${pl.html || '<div class="note">No boards yet. Pick the board tool (P) and drag a line on the grid.</div>'}</div>
+      <div class="note">Slide to change a board's length (it grows from its start end; select a board for angle, position and which end it grows from). Hover a board's middle for its name, anywhere else on it for its length. Names marked <span class="auto">auto</span> were worked out from the drawing; click one and choose a role to override.</div>`;
+  h += `<h3>Design <span class="pill">${esc(design.name)}</span></h3>
+      <div class="grid2">
+        <label>Name <input type="text" id="dsName" value="${esc(design.name)}"></label>
+        <label>Board thickness ${numIn('dsT', toU(design.t))}</label>
+        <label>Material <select id="dsMat"><option value="birch">Baltic birch</option><option value="mdf">MDF</option></select></label>
+        <label>Radiation space <select id="dsSpace"><option value="0.5">4π free space</option><option value="1">2π on the floor</option><option value="2">1π floor + wall</option><option value="4">½π corner</option></select></label>
+        <label>Vent leakage QL ${numIn('dsQL', design.QL)}</label>
+        <label>Quantize the build (mm · degrees) <span class="row" style="flex-wrap:nowrap">${numIn('dsQmm', design.qMm || 1)}${numIn('dsQdeg', design.qDeg || 5)}<button id="dsQuant" title="Round every board end to the mm grid and every board angle to the degree step, keeping joints joined">Quantize</button></span></label>
+        <label>Move the low hump to (Hz) <span class="row" style="flex-wrap:nowrap">${numIn('dsHump', design.humpTarget || 35)}<button id="dsTune" title="Resize the side view (boards, path, driver) until the hump lands here">Tune</button></span></label>
+        <label>Wall friction losses <select id="dsLoss"><option value="0">off (Hornresp)</option><option value="1">on (Kirchhoff)</option></select></label>
+      </div>
+      <label class="row note"><input type="checkbox" id="dsAutoPath"> Find air paths automatically from the boards (mouths and vents)</label>
+      <label class="row note"><input type="checkbox" id="dsAuto"> Centre hand-drawn paths in their channel</label>
+      <div class="note">Responses are at 1 W into Re (${(+design.eg).toFixed(2)} V); use the Power slider on the SPL tab for louder drive. Model: plane-wave horn segments, lumped chambers, piston radiation, power-response SPL — the same model as Hornresp (validated against your 15BG100 horn exports to 0.00 dB).</div>
+      ${
+        RH()
+          ? `<div class="note"><b>Commands</b> (type, then Enter or Space) <span class="kbd">M</span> move <span class="kbd">Co</span> copy <span class="kbd">Ro</span> rotate <span class="kbd">Mi</span> mirror <span class="kbd">L</span> board <span class="kbd">PL</span> boards end to end <span class="kbd">Rec</span> box <span class="kbd">ZS</span> zoom selected <span class="kbd">ZE</span> zoom extents <span class="kbd">U</span> undo <span class="kbd">Di</span> distance · <span class="kbd">F8</span> ortho <span class="kbd">F9</span> grid snap · right-drag pans the drawing and rotates the 3-D view · Enter repeats the last command</div>`
+          : `<div class="note"><b>Keys</b> <span class="kbd">V</span> select <span class="kbd">P</span> board <span class="kbd">R</span> box <span class="kbd">A</span> air path <span class="kbd">D</span> driver <span class="kbd">X</span> board face <span class="kbd">F</span> flip driver <span class="kbd">0</span> fit <span class="kbd">Ctrl Z</span> undo · right-drag or Space-drag pans · wheel zooms</div>`
+      }`;
+  el.innerHTML = h;
+  pl.wire(el);
+  $('showLbl').checked = !!design.labelsAlways;
+  $('showLbl').onchange = (e) => {
+    design.labelsAlways = e.target.checked;
+    draw();
+  };
+  $('dsMat').value = design.material;
+  $('dsSpace').value = String(design.space);
+  $('dsLoss').value = design.losses ? '1' : '0';
+  $('dsAuto').checked = !!design.autoCenter;
+  const on = (id, fn) =>
+    ($(id).onchange = (e) => {
+      commit();
+      fn(e.target);
+      changed();
+    });
+  on('dsName', (t) => (design.name = t.value || 'Untitled'));
+  on('dsT', (t) => (design.t = Math.max(3, parseL(t.value))));
+  on('dsMat', (t) => (design.material = t.value));
+  on('dsSpace', (t) => (design.space = +t.value));
+  on('dsQL', (t) => (design.QL = +t.value || 0));
+  on('dsLoss', (t) => (design.losses = t.value === '1'));
+  $('dsQuant').onclick = () => {
+    const mm = Math.max(0.1, +$('dsQmm').value || 1),
+      dg = Math.max(0.5, +$('dsQdeg').value || 5);
+    design.qMm = mm;
+    design.qDeg = dg;
+    quantizeBuild(mm, dg);
+  };
+  $('dsTune').onclick = () => {
+    const v = +$('dsHump').value;
+    if (v > 10 && v < 200) {
+      design.humpTarget = v;
+      tuneHump(v);
+    }
+  };
+  on('dsAuto', (t) => (design.autoCenter = t.checked));
+  $('dsAutoPath').checked = !!design.autoPaths;
+  on('dsAutoPath', (t) => {
+    design.autoPaths = t.checked;
+    design.autoMute = [];
+    renderTools();
+  });
+}

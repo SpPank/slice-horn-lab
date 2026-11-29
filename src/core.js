@@ -34,10 +34,15 @@
   const neg = (a) => ({ r: -a.r, i: -a.i });
   const abs = (a) => Math.hypot(a.r, a.i);
   const arg = (a) => Math.atan2(a.i, a.r);
-  const cexp = (a) => { const e = Math.exp(a.r); return { r: e * Math.cos(a.i), i: e * Math.sin(a.i) }; };
+  const cexp = (a) => {
+    const e = Math.exp(a.r);
+    return { r: e * Math.cos(a.i), i: e * Math.sin(a.i) };
+  };
   const csqrt = (a) => {
-    const m = abs(a); if (m === 0) return cx(0);
-    const r = Math.sqrt((m + a.r) / 2), i = Math.sign(a.i || 1) * Math.sqrt(Math.max(0, (m - a.r) / 2));
+    const m = abs(a);
+    if (m === 0) return cx(0);
+    const r = Math.sqrt((m + a.r) / 2),
+      i = Math.sign(a.i || 1) * Math.sqrt(Math.max(0, (m - a.r) / 2));
     return { r, i };
   };
   const ccos = (a) => ({ r: Math.cos(a.r) * Math.cosh(a.i), i: -Math.sin(a.r) * Math.sinh(a.i) });
@@ -46,8 +51,10 @@
 
   // 2x2 complex matrices as [a,b,c,d]
   const mmul = (X, Y) => [
-    add(mul(X[0], Y[0]), mul(X[1], Y[2])), add(mul(X[0], Y[1]), mul(X[1], Y[3])),
-    add(mul(X[2], Y[0]), mul(X[3], Y[2])), add(mul(X[2], Y[1]), mul(X[3], Y[3])),
+    add(mul(X[0], Y[0]), mul(X[1], Y[2])),
+    add(mul(X[0], Y[1]), mul(X[1], Y[3])),
+    add(mul(X[2], Y[0]), mul(X[3], Y[2])),
+    add(mul(X[2], Y[1]), mul(X[3], Y[3])),
   ];
   const minv = (X) => {
     const det = sub(mul(X[0], X[3]), mul(X[1], X[2]));
@@ -60,56 +67,79 @@
     const ax = Math.abs(x);
     if (ax < 8) {
       const y = x * x;
-      const a1 = 57568490574.0 + y * (-13362590354.0 + y * (651619640.7 + y * (-11214424.18 + y * (77392.33017 + y * (-184.9052456)))));
+      const a1 =
+        57568490574.0 +
+        y * (-13362590354.0 + y * (651619640.7 + y * (-11214424.18 + y * (77392.33017 + y * -184.9052456))));
       const a2 = 57568490411.0 + y * (1029532985.0 + y * (9494680.718 + y * (59272.64853 + y * (267.8532712 + y))));
       return a1 / a2;
     }
-    const z = 8 / ax, y = z * z, xx = ax - 0.785398164;
+    const z = 8 / ax,
+      y = z * z,
+      xx = ax - 0.785398164;
     const a1 = 1 + y * (-0.1098628627e-2 + y * (0.2734510407e-4 + y * (-0.2073370639e-5 + y * 0.2093887211e-6)));
-    const a2 = -0.1562499995e-1 + y * (0.1430488765e-3 + y * (-0.6911147651e-5 + y * (0.7621095161e-6 - y * 0.934935152e-7)));
+    const a2 =
+      -0.1562499995e-1 + y * (0.1430488765e-3 + y * (-0.6911147651e-5 + y * (0.7621095161e-6 - y * 0.934935152e-7)));
     return Math.sqrt(0.636619772 / ax) * (Math.cos(xx) * a1 - z * Math.sin(xx) * a2);
   }
   function besselJ1(x) {
     const ax = Math.abs(x);
     if (ax < 8) {
       const y = x * x;
-      const a1 = x * (72362614232.0 + y * (-7895059235.0 + y * (242396853.1 + y * (-2972611.439 + y * (15704.48260 + y * (-30.16036606))))));
+      const a1 =
+        x *
+        (72362614232.0 +
+          y * (-7895059235.0 + y * (242396853.1 + y * (-2972611.439 + y * (15704.4826 + y * -30.16036606)))));
       const a2 = 144725228442.0 + y * (2300535178.0 + y * (18583304.74 + y * (99447.43394 + y * (376.9991397 + y))));
       return a1 / a2;
     }
-    const z = 8 / ax, y = z * z, xx = ax - 2.356194491;
-    const a1 = 1 + y * (0.183105e-2 + y * (-0.3516396496e-4 + y * (0.2457520174e-5 + y * (-0.240337019e-6))));
-    const a2 = 0.04687499995 + y * (-0.2002690873e-3 + y * (0.8449199096e-5 + y * (-0.88228987e-6 + y * 0.105787412e-6)));
+    const z = 8 / ax,
+      y = z * z,
+      xx = ax - 2.356194491;
+    const a1 = 1 + y * (0.183105e-2 + y * (-0.3516396496e-4 + y * (0.2457520174e-5 + y * -0.240337019e-6)));
+    const a2 =
+      0.04687499995 + y * (-0.2002690873e-3 + y * (0.8449199096e-5 + y * (-0.88228987e-6 + y * 0.105787412e-6)));
     const ans = Math.sqrt(0.636619772 / ax) * (Math.cos(xx) * a1 - z * Math.sin(xx) * a2);
     return x < 0 ? -ans : ans;
   }
   function struveH1(x) {
-    if (x < 16) { // power series
-      let sum = 0, term;
+    if (x < 16) {
+      // power series
+      let sum = 0,
+        term;
       // H1(x) = sum_k (-1)^k (x/2)^(2k+2) / (Gamma(k+3/2) Gamma(k+5/2))
       // Gamma(3/2)=sqrt(pi)/2, Gamma(5/2)=3 sqrt(pi)/4
-      term = (x / 2) * (x / 2) / ((Math.sqrt(Math.PI) / 2) * (3 * Math.sqrt(Math.PI) / 4));
+      term = ((x / 2) * (x / 2)) / ((Math.sqrt(Math.PI) / 2) * ((3 * Math.sqrt(Math.PI)) / 4));
       for (let k = 0; k < 80; k++) {
         sum += term;
-        term *= -(x / 2) * (x / 2) / ((k + 1.5) * (k + 2.5));
+        term *= (-(x / 2) * (x / 2)) / ((k + 1.5) * (k + 2.5));
         if (Math.abs(term) < 1e-17 * Math.abs(sum) && k > 3) break;
       }
       return sum;
     }
     // Aarts & Janssen (2003) approximation, accurate for large x
-    return 2 / Math.PI - besselJ0(x) + (16 / Math.PI - 5) * Math.sin(x) / x + (12 - 36 / Math.PI) * (1 - Math.cos(x)) / (x * x);
+    return (
+      2 / Math.PI -
+      besselJ0(x) +
+      ((16 / Math.PI - 5) * Math.sin(x)) / x +
+      ((12 - 36 / Math.PI) * (1 - Math.cos(x))) / (x * x)
+    );
   }
   /** Acoustic radiation impedance of a baffled circular piston of area S.
    *  m = 2pi/Omega image factor (4pi:0.5, 2pi:1, 1pi:2, 0.5pi:4). */
   function zRad(S, omega, m, air = AIR) {
-    const Se = S * m;                       // area of the mirrored piston
+    const Se = S * m; // area of the mirrored piston
     const a = Math.sqrt(Se / Math.PI);
     const x = 2 * (omega / air.c) * a;
     let R, X;
-    if (x < 1e-6) { R = x * x / 8; X = 4 * x / (3 * Math.PI); }
-    else { R = 1 - 2 * besselJ1(x) / x; X = 2 * struveH1(x) / x; }
-    const z0 = air.rho * air.c / Se;
-    return cx(m * z0 * R, m * z0 * X);       // seen by the real mouth
+    if (x < 1e-6) {
+      R = (x * x) / 8;
+      X = (4 * x) / (3 * Math.PI);
+    } else {
+      R = 1 - (2 * besselJ1(x)) / x;
+      X = (2 * struveH1(x)) / x;
+    }
+    const z0 = (air.rho * air.c) / Se;
+    return cx(m * z0 * R, m * z0 * X); // seen by the real mouth
   }
 
   // ---------- duct segment two-ports ----------
@@ -117,7 +147,7 @@
   function wallAlpha(omega, S, P, air = AIR) {
     if (!P || !S) return 0;
     const nu = air.mu / air.rho;
-    return (P / (2 * S)) * Math.sqrt(omega * nu / 2) / air.c * (1 + (air.gamma - 1) / Math.sqrt(air.Pr));
+    return (((P / (2 * S)) * Math.sqrt((omega * nu) / 2)) / air.c) * (1 + (air.gamma - 1) / Math.sqrt(air.Pr));
   }
 
   /** ABCD of one segment. seg = {type:'cyl'|'con'|'exp', S1, S2, L, P1?, P2?}
@@ -125,38 +155,55 @@
   /** normalised wall admittance (rho c / Zs) of a fibrous layer d (m) thick on a hard backing, flow resistivity sigma
    *  (Pa s/m2), at omega: Miki's model (e^{jwt}), locally reacting */
   function linerBeta(omega, d, sigma, air = AIR) {
-    const f = omega / (2 * Math.PI), X = Math.max(1e-5, f / sigma), a = Math.pow(X, -0.632), b = Math.pow(X, -0.618);
-    const Zm = cx(air.rho * air.c * (1 + 0.070 * a), -air.rho * air.c * 0.107 * a);
-    const km = cx(omega / air.c * (1 + 0.109 * b), -omega / air.c * 0.160 * b);
-    const kd = scl(km, d), cot = div(ccos(kd), csin(kd));
+    const f = omega / (2 * Math.PI),
+      X = Math.max(1e-5, f / sigma),
+      a = Math.pow(X, -0.632),
+      b = Math.pow(X, -0.618);
+    const Zm = cx(air.rho * air.c * (1 + 0.07 * a), -air.rho * air.c * 0.107 * a);
+    const km = cx((omega / air.c) * (1 + 0.109 * b), (-omega / air.c) * 0.16 * b);
+    const kd = scl(km, d),
+      cot = div(ccos(kd), csin(kd));
     const Zs = mul(cx(0, -1), mul(Zm, cot));
     return div(cx(air.rho * air.c), Zs);
   }
   /** surface impedance (Pa s/m) of a fibrous layer d (m) thick (Miki, flow resistivity sigma) in front of an air gap
    *  (m) on a hard wall; gap 0 = the layer straight on the wall. Normal incidence, e^{jwt}. */
   function layerZs(omega, d, sigma, gap = 0, air = AIR) {
-    const f = omega / (2 * Math.PI), X = Math.max(1e-5, f / sigma), a = Math.pow(X, -0.632), b = Math.pow(X, -0.618);
-    const Zm = cx(air.rho * air.c * (1 + 0.070 * a), -air.rho * air.c * 0.107 * a);
-    const km = cx(omega / air.c * (1 + 0.109 * b), -omega / air.c * 0.160 * b);
-    const kd = scl(km, d), c = ccos(kd), s = csin(kd);
+    const f = omega / (2 * Math.PI),
+      X = Math.max(1e-5, f / sigma),
+      a = Math.pow(X, -0.632),
+      b = Math.pow(X, -0.618);
+    const Zm = cx(air.rho * air.c * (1 + 0.07 * a), -air.rho * air.c * 0.107 * a);
+    const km = cx((omega / air.c) * (1 + 0.109 * b), (-omega / air.c) * 0.16 * b);
+    const kd = scl(km, d),
+      c = ccos(kd),
+      s = csin(kd);
     if (!(gap > 0)) return mul(cx(0, -1), mul(Zm, div(c, s)));
-    const k0g = omega / air.c * gap, Zb = cx(0, -air.rho * air.c * Math.cos(k0g) / Math.sin(k0g));   // the air gap: -j rho c cot(k0 g)
+    const k0g = (omega / air.c) * gap,
+      Zb = cx(0, (-air.rho * air.c * Math.cos(k0g)) / Math.sin(k0g)); // the air gap: -j rho c cot(k0 g)
     return div(mul(Zm, add(mul(Zb, c), mul(cx(0, 1), mul(Zm, s)))), add(mul(Zm, c), mul(cx(0, 1), mul(Zb, s))));
   }
   /** pressure transmission through a fibrous slab d (m) thick standing in free air (Miki, flow resistivity sigma), at
    *  normal incidence, relative to the same distance of plain air: 1 / (cos kd + j/2 (Z/rc + rc/Z) sin kd) * e^{j k0 d} */
   function layerT(omega, d, sigma, air = AIR, bulk = 48) {
     if (!(d > 0)) return cx(1);
-    const f = omega / (2 * Math.PI), X = Math.max(1e-5, f / sigma), a = Math.pow(X, -0.632), b = Math.pow(X, -0.618);
-    const Z0 = cx(air.rho * air.c * (1 + 0.070 * a), -air.rho * air.c * 0.107 * a);
-    const k0m = cx(omega / air.c * (1 + 0.109 * b), -omega / air.c * 0.160 * b);
+    const f = omega / (2 * Math.PI),
+      X = Math.max(1e-5, f / sigma),
+      a = Math.pow(X, -0.632),
+      b = Math.pow(X, -0.618);
+    const Z0 = cx(air.rho * air.c * (1 + 0.07 * a), -air.rho * air.c * 0.107 * a);
+    const k0m = cx((omega / air.c) * (1 + 0.109 * b), (-omega / air.c) * 0.16 * b);
     // limp frame: free-standing, the fibres (bulk kg/m3) move with the air at low frequencies, so the slab goes see-through
-    const re = scl(mul(Z0, k0m), 1 / omega), K = scl(div(Z0, k0m), omega), rb = bulk + air.rho;
+    const re = scl(mul(Z0, k0m), 1 / omega),
+      K = scl(div(Z0, k0m), omega),
+      rb = bulk + air.rho;
     const rl = div(sub(scl(re, rb), cx(air.rho * air.rho)), add(re, cx(rb - 2 * air.rho)));
-    const Zm = csqrt(mul(rl, K)), km = scl(csqrt(div(rl, K)), omega);
-    const kd = scl(km, d), z = scl(Zm, 1 / (air.rho * air.c));
+    const Zm = csqrt(mul(rl, K)),
+      km = scl(csqrt(div(rl, K)), omega);
+    const kd = scl(km, d),
+      z = scl(Zm, 1 / (air.rho * air.c));
     const den = add(ccos(kd), mul(cx(0, 0.5), mul(add(z, inv(z)), csin(kd))));
-    return mul(inv(den), cexp(cx(0, omega / air.c * d)));
+    return mul(inv(den), cexp(cx(0, (omega / air.c) * d)));
   }
   function segABCD(seg, omega, lossMul, air = AIR) {
     const k0 = omega / air.c;
@@ -170,13 +217,14 @@
     }
     alpha += 1e-7 * k0; // tiny loss keeps exact resonances non-singular
     let k = cx(k0 + alpha, -alpha);
-    const kr = div(k, cx(k0));                 // k'/k
-    const rhoE = scl(mul(kr, kr), air.rho);    // effective density
-    const jwr = mul(cx(0, omega), rhoE);       // j w rho'
-    if (seg.lin && seg.lin.Pl > 0 && seg.lin.d > 0) {   // lined walls: k^2 = k^2 - j k0 (Pl / S) beta (the walls take in and lose sound)
+    const kr = div(k, cx(k0)); // k'/k
+    const rhoE = scl(mul(kr, kr), air.rho); // effective density
+    const jwr = mul(cx(0, omega), rhoE); // j w rho'
+    if (seg.lin && seg.lin.Pl > 0 && seg.lin.d > 0) {
+      // lined walls: k^2 = k^2 - j k0 (Pl / S) beta (the walls take in and lose sound)
       const beta = linerBeta(omega, seg.lin.d, seg.lin.sigma || 9000, air);
-      k = csqrt(sub(mul(k, k), mul(cx(0, k0 * seg.lin.Pl / Sm), beta)));
-      if (k.i > 0) k = neg(k);   // the decaying root
+      k = csqrt(sub(mul(k, k), mul(cx(0, (k0 * seg.lin.Pl) / Sm), beta)));
+      if (k.i > 0) k = neg(k); // the decaying root
     }
     let type = seg.type;
     if (type !== 'exp' && Math.abs(seg.S2 / seg.S1 - 1) < 1e-6) type = 'cyl';
@@ -184,34 +232,41 @@
 
     if (type === 'cyl') {
       const kL = scl(k, L);
-      const Zc = div(scl(rhoE, omega), scl(k, seg.S1));               // w rho' / (k S)  (= rho c k'/k / S without lining)
-      const c = ccos(kL), s = csin(kL);
+      const Zc = div(scl(rhoE, omega), scl(k, seg.S1)); // w rho' / (k S)  (= rho c k'/k / S without lining)
+      const c = ccos(kL),
+        s = csin(kL);
       return [c, mul(J, mul(Zc, s)), div(mul(J, s), Zc), c];
     }
 
     let Mfun;
     if (type === 'con') {
-      const r1 = Math.sqrt(seg.S1), r2 = Math.sqrt(seg.S2);
-      const x0 = L * r1 / (r2 - r1);          // apex distance (negative if contracting)
+      const r1 = Math.sqrt(seg.S1),
+        r2 = Math.sqrt(seg.S2);
+      const x0 = (L * r1) / (r2 - r1); // apex distance (negative if contracting)
       const S0 = seg.S1;
       Mfun = (xl) => {
         const x = x0 + xl;
         const S = S0 * (x / x0) * (x / x0);
-        const e1 = cexp(mul(neg(J), scl(k, xl))), e2 = cexp(mul(J, scl(k, xl)));
-        const f1 = scl(e1, 1 / x), f2 = scl(e2, 1 / x);
+        const e1 = cexp(mul(neg(J), scl(k, xl))),
+          e2 = cexp(mul(J, scl(k, xl)));
+        const f1 = scl(e1, 1 / x),
+          f2 = scl(e2, 1 / x);
         const d1 = mul(f1, sub(mul(neg(J), k), cx(1 / x)));
         const d2 = mul(f2, sub(mul(J, k), cx(1 / x)));
         const g = div(cx(-S), jwr); // U = S * (-1/(j w rho)) dp/dx
         return [f1, f2, mul(g, d1), mul(g, d2)];
       };
-    } else { // exponential
+    } else {
+      // exponential
       const m = Math.log(seg.S2 / seg.S1) / L;
-      let beta = csqrt(sub(mul(k, k), cx(m * m / 4)));
+      let beta = csqrt(sub(mul(k, k), cx((m * m) / 4)));
       if (abs(beta) < 1e-9) beta = cx(1e-9);
-      const g1 = sub(cx(-m / 2), mul(J, beta)), g2 = add(cx(-m / 2), mul(J, beta));
+      const g1 = sub(cx(-m / 2), mul(J, beta)),
+        g2 = add(cx(-m / 2), mul(J, beta));
       Mfun = (xl) => {
         const S = seg.S1 * Math.exp(m * xl);
-        const f1 = cexp(scl(g1, xl)), f2 = cexp(scl(g2, xl));
+        const f1 = cexp(scl(g1, xl)),
+          f2 = cexp(scl(g2, xl));
         const g = div(cx(-S), jwr);
         return [f1, f2, mul(g, mul(g1, f1)), mul(g, mul(g2, f2))];
       };
@@ -232,61 +287,107 @@
     // a compression driver comes as the Hornresp set itself (its diaphragm's own mass: no free-air load to take off),
     // with its front chamber and the exit it screws on with
     if (t.Mmd > 0 && t.Cms > 0 && t.Bl > 0 && t.Rms > 0) {
-      const o = { Sd: t.Sd, Bl: t.Bl, Cms: t.Cms, Rms: t.Rms, Mmd: t.Mmd, Le: t.Le || 0, Re: t.Re, Xmax: t.Xmax || 0, Pmax: t.Pmax || 0, adv: t.adv };
+      const o = {
+        Sd: t.Sd,
+        Bl: t.Bl,
+        Cms: t.Cms,
+        Rms: t.Rms,
+        Mmd: t.Mmd,
+        Le: t.Le || 0,
+        Re: t.Re,
+        Xmax: t.Xmax || 0,
+        Pmax: t.Pmax || 0,
+        adv: t.adv,
+      };
       if (t.type === 'cd') o.cd = { Vtc: t.Vtc || 0, exit: t.Exit || 25, exitL: t.ExitL || 0 };
       return o;
     }
-    const Sd = t.Sd / 1e4, ws = 2 * Math.PI * t.Fs;
+    const Sd = t.Sd / 1e4,
+      ws = 2 * Math.PI * t.Fs;
     let Cms, Mms;
     // Published Mms is usually the most reliable mass figure (Hornresp's driver tool uses it too)
     if (t.Mms > 0) {
-      Mms = t.Mms / 1000; Cms = 1 / (ws * ws * Mms);
+      Mms = t.Mms / 1000;
+      Cms = 1 / (ws * ws * Mms);
     } else if (t.Vas > 0) {
-      Cms = (t.Vas / 1000) / (air.rho * air.c * air.c * Sd * Sd);
+      Cms = t.Vas / 1000 / (air.rho * air.c * air.c * Sd * Sd);
       Mms = 1 / (ws * ws * Cms);
     }
-    const Rms = ws * Mms / t.Qms;
-    const Bl = t.Bl > 0 ? t.Bl : Math.sqrt(ws * Mms * t.Re / t.Qes);
+    const Rms = (ws * Mms) / t.Qms;
+    const Bl = t.Bl > 0 ? t.Bl : Math.sqrt((ws * Mms * t.Re) / t.Qes);
     const a = Math.sqrt(Sd / Math.PI);
     const Mair = 2 * (8 / 3) * air.rho * a * a * a; // both-side air load (Hornresp Mmd)
-    return { Sd: t.Sd, Bl, Cms, Rms, Mmd: (Mms - Mair) * 1000, Le: t.Le || 0, Re: t.Re, Xmax: t.Xmax || 0, Pmax: t.Pmax || 0, adv: t.adv };
+    return {
+      Sd: t.Sd,
+      Bl,
+      Cms,
+      Rms,
+      Mmd: (Mms - Mair) * 1000,
+      Le: t.Le || 0,
+      Re: t.Re,
+      Xmax: t.Xmax || 0,
+      Pmax: t.Pmax || 0,
+      adv: t.adv,
+    };
   }
   /** Inverse: Hornresp set -> T/S for display. */
   function driverToTS(d, air = AIR) {
-    const Sd = d.Sd / 1e4, a = Math.sqrt(Sd / Math.PI);
-    const Mms = d.Mmd / 1000 + (d.cd ? 0 : 2 * (8 / 3) * air.rho * a * a * a);   // a compression driver's diaphragm has no free-air load
+    const Sd = d.Sd / 1e4,
+      a = Math.sqrt(Sd / Math.PI);
+    const Mms = d.Mmd / 1000 + (d.cd ? 0 : 2 * (8 / 3) * air.rho * a * a * a); // a compression driver's diaphragm has no free-air load
     const ws = 1 / Math.sqrt(Mms * d.Cms);
     return {
-      Fs: ws / (2 * Math.PI), Qms: ws * Mms / d.Rms, Qes: ws * Mms * d.Re / (d.Bl * d.Bl),
-      Qts: 1 / (1 / (ws * Mms / d.Rms) + 1 / (ws * Mms * d.Re / (d.Bl * d.Bl))),
-      Vas: d.Cms * air.rho * air.c * air.c * Sd * Sd * 1000, Mms: Mms * 1000,
+      Fs: ws / (2 * Math.PI),
+      Qms: (ws * Mms) / d.Rms,
+      Qes: (ws * Mms * d.Re) / (d.Bl * d.Bl),
+      Qts: 1 / (1 / ((ws * Mms) / d.Rms) + 1 / ((ws * Mms * d.Re) / (d.Bl * d.Bl))),
+      Vas: d.Cms * air.rho * air.c * air.c * Sd * Sd * 1000,
+      Mms: Mms * 1000,
     };
   }
   /** Blocked voice-coil impedance: traditional Re + jwLe, or the semi-inductance model when given. */
   function voiceCoilZ(c, w) {
     if (!c.semi) return cx(c.Re, w * c.Le);
     const s = c.semi;
-    let Y = cx(0);                                     // admittance of the parallel group (zero values = element absent)
+    let Y = cx(0); // admittance of the parallel group (zero values = element absent)
     if (s.Le > 0) Y = add(Y, inv(cx(0, w * s.Le)));
-    if (s.Ke > 0) { const r = Math.sqrt(w) * s.Ke * Math.SQRT1_2; Y = add(Y, inv(cx(r, r))); }   // Ke*sqrt(jw): 45 deg
+    if (s.Ke > 0) {
+      const r = Math.sqrt(w) * s.Ke * Math.SQRT1_2;
+      Y = add(Y, inv(cx(r, r)));
+    } // Ke*sqrt(jw): 45 deg
     if (s.Rss > 0) Y = add(Y, cx(1 / s.Rss));
-    const par = (Y.r === 0 && Y.i === 0) ? cx(0) : inv(Y);
+    const par = Y.r === 0 && Y.i === 0 ? cx(0) : inv(Y);
     return add(cx(s.Rep, w * s.Leb), par);
   }
   /** Composite of N identical drivers (series or parallel wired). */
   function compositeDriver(d, n, wiring) {
     n = Math.max(1, n | 0);
     const ser = wiring === 'series';
-    const ez = (v) => (ser ? v * n : v / n);            // electrical impedances: series adds, parallel divides
+    const ez = (v) => (ser ? v * n : v / n); // electrical impedances: series adds, parallel divides
     const a = d.adv || {};
     const out = {
-      Sd: d.Sd * n / 1e4, Bl: ser ? d.Bl * n : d.Bl, Cms: d.Cms / n, Rms: d.Rms * n, Mmd: d.Mmd * n / 1000,
-      Le: ez(d.Le) / 1000, Re: ez(d.Re),
+      Sd: (d.Sd * n) / 1e4,
+      Bl: ser ? d.Bl * n : d.Bl,
+      Cms: d.Cms / n,
+      Rms: d.Rms * n,
+      Mmd: (d.Mmd * n) / 1000,
+      Le: ez(d.Le) / 1000,
+      Re: ez(d.Re),
     };
     // Semi-inductance voice-coil model (Thorborg & Futtrup): Re' + jwLeb + [ jwLe || Ke*sqrt(jw) || Rss ]
-    if (a.semi) out.semi = { Rep: ez(a.Rep || d.Re), Leb: ez(a.Leb || 0) / 1000, Le: ez(a.Le2 || 0) / 1000, Ke: ez(a.Ke || 0), Rss: ez(a.Rss || 0) };
+    if (a.semi)
+      out.semi = {
+        Rep: ez(a.Rep || d.Re),
+        Leb: ez(a.Leb || 0) / 1000,
+        Le: ez(a.Le2 || 0) / 1000,
+        Ke: ez(a.Ke || 0),
+        Rss: ez(a.Rss || 0),
+      };
     // Frequency-dependent damping: Rms (FDD) plus 1/(w*Ams) on the mechanical side
-    if (a.fdd) { out.fdd = { Ams: (a.Ams || 0) / n }; if (a.Rms2 > 0) out.Rms = a.Rms2 * n; }
+    if (a.fdd) {
+      out.fdd = { Ams: (a.Ams || 0) / n };
+      if (a.Rms2 > 0) out.Rms = a.Rms2 * n;
+    }
     return out;
   }
 
@@ -308,11 +409,12 @@
     let N = net.nodes.length;
     const drivers = net.drivers.map((dr) => {
       const c = compositeDriver(dr.d, dr.n || 1, dr.wiring);
-      let f = dr.front, r = dr.rear;
+      let f = dr.front,
+        r = dr.rear;
       const o = { c, raw: dr };
       // 'air' sides get their own radiating node
-      o.fi = f === 'air' ? (o.fAir = true, N++) : idx.get(f);
-      o.ri = r === 'air' ? (o.rAir = true, N++) : idx.get(r);
+      o.fi = f === 'air' ? ((o.fAir = true), N++) : idx.get(f);
+      o.ri = r === 'air' ? ((o.rAir = true), N++) : idx.get(r);
       return o;
     });
     const ducts = net.ducts.map((d) => ({ ...d, ai: idx.get(d.a), bi: idx.get(d.b) }));
@@ -332,10 +434,22 @@
   function solveLinear(A, b, n) {
     // Gaussian elimination with partial pivoting (complex), in place
     for (let c = 0; c < n; c++) {
-      let p = c, best = abs(A[c][c]);
-      for (let r = c + 1; r < n; r++) { const v = abs(A[r][c]); if (v > best) { best = v; p = r; } }
-      if (best === 0) { A[c][c] = cx(1e-30); }
-      if (p !== c) { [A[p], A[c]] = [A[c], A[p]]; [b[p], b[c]] = [b[c], b[p]]; }
+      let p = c,
+        best = abs(A[c][c]);
+      for (let r = c + 1; r < n; r++) {
+        const v = abs(A[r][c]);
+        if (v > best) {
+          best = v;
+          p = r;
+        }
+      }
+      if (best === 0) {
+        A[c][c] = cx(1e-30);
+      }
+      if (p !== c) {
+        [A[p], A[c]] = [A[c], A[p]];
+        [b[p], b[c]] = [b[c], b[p]];
+      }
       const piv = A[c][c];
       for (let r = c + 1; r < n; r++) {
         const f = div(A[r][c], piv);
@@ -356,27 +470,39 @@
   /** Solve one frequency. Returns pressures, driver states, radiated flows. */
   function solveAt(P, f, opts = {}) {
     const air = opts.air || AIR;
-    const net = P.net, w = 2 * Math.PI * f, N = P.N;
-    const eg = opts.eg != null ? opts.eg : (net.eg != null ? net.eg : 2.83);
+    const net = P.net,
+      w = 2 * Math.PI * f,
+      N = P.N;
+    const eg = opts.eg != null ? opts.eg : net.eg != null ? net.eg : 2.83;
     const m = net.space || 1;
     const A = Array.from({ length: N }, () => Array.from({ length: N }, () => cx(0)));
     const b = Array.from({ length: N }, () => cx(0));
-    const addY = (i, j, y) => { A[i][j] = add(A[i][j], y); };
+    const addY = (i, j, y) => {
+      A[i][j] = add(A[i][j], y);
+    };
 
     for (const d of P.ducts) {
       const T = chainABCD(d.pieces, w, d.loss || 0, air);
       const B = T[1];
-      const y11 = div(T[3], B), y12 = neg(inv(B)), y22 = div(T[0], B);
-      addY(d.ai, d.ai, y11); addY(d.ai, d.bi, y12); addY(d.bi, d.ai, y12); addY(d.bi, d.bi, y22);
+      const y11 = div(T[3], B),
+        y12 = neg(inv(B)),
+        y22 = div(T[0], B);
+      addY(d.ai, d.ai, y11);
+      addY(d.ai, d.bi, y12);
+      addY(d.bi, d.ai, y12);
+      addY(d.bi, d.bi, y22);
     }
     for (const c of P.chambers) {
       const Ca = c.V / (air.rho * air.c * air.c);
       let y = cx(0, w * Ca);
-      if (c.fill && c.fill.phi > 0) {   // fibre-filled share phi: compliance x [gamma - (gamma-1) / (1 + wt/(jw))] (isothermal below wt)
-        const g = 1.4, F = sub(cx(g), scl(inv(cx(1, -c.fill.wt / w)), g - 1)), ph = Math.min(1, c.fill.phi);
+      if (c.fill && c.fill.phi > 0) {
+        // fibre-filled share phi: compliance x [gamma - (gamma-1) / (1 + wt/(jw))] (isothermal below wt)
+        const g = 1.4,
+          F = sub(cx(g), scl(inv(cx(1, -c.fill.wt / w)), g - 1)),
+          ph = Math.min(1, c.fill.phi);
         y = mul(cx(0, w * Ca), add(cx(1 - ph), scl(F, ph)));
       }
-      if (c.Qa) y = add(y, cx(w * Ca / c.Qa)); // absorption: G = wC/Q
+      if (c.Qa) y = add(y, cx((w * Ca) / c.Qa)); // absorption: G = wC/Q
       addY(c.ni, c.ni, y);
     }
     const radZ = P.radiators.map((r) => zRad(r.S, w, m, air));
@@ -384,7 +510,11 @@
     for (const l of P.lumped) {
       const y = inv(l.Z(w));
       addY(l.ai, l.ai, y);
-      if (l.bi >= 0) { addY(l.bi, l.bi, y); addY(l.ai, l.bi, neg(y)); addY(l.bi, l.ai, neg(y)); }
+      if (l.bi >= 0) {
+        addY(l.bi, l.bi, y);
+        addY(l.ai, l.bi, neg(y));
+        addY(l.bi, l.ai, neg(y));
+      }
     }
     const dstate = P.drivers.map((o) => {
       const c = o.c;
@@ -392,11 +522,15 @@
       let Zm = cx(c.Rms, w * c.Mmd - 1 / (w * c.Cms));
       if (c.fdd && c.fdd.Ams > 0) Zm = add(Zm, cx(1 / (w * c.fdd.Ams)));
       const Zmt = add(Zm, div(cx(c.Bl * c.Bl), Ze));
-      const eg1 = eg * (o.raw.drive != null ? o.raw.drive : 1);   // drive: 0 = not driven (coil shorted by the amp), for one way of a multi-way box
+      const eg1 = eg * (o.raw.drive != null ? o.raw.drive : 1); // drive: 0 = not driven (coil shorted by the amp), for one way of a multi-way box
       const Is = div(cx(c.Sd * c.Bl * eg1), mul(Ze, Zmt));
       const Yd = div(cx(c.Sd * c.Sd), Zmt);
-      addY(o.fi, o.fi, Yd); addY(o.ri, o.ri, Yd); addY(o.fi, o.ri, neg(Yd)); addY(o.ri, o.fi, neg(Yd));
-      b[o.fi] = add(b[o.fi], Is); b[o.ri] = sub(b[o.ri], Is);
+      addY(o.fi, o.fi, Yd);
+      addY(o.ri, o.ri, Yd);
+      addY(o.fi, o.ri, neg(Yd));
+      addY(o.ri, o.fi, neg(Yd));
+      b[o.fi] = add(b[o.fi], Is);
+      b[o.ri] = sub(b[o.ri], Is);
       return { Ze, Zmt, c, eg1 };
     });
 
@@ -413,9 +547,10 @@
     });
     let Utot = cx(0);
     const dist = net.dist || 1;
-    const Omega = 2 * Math.PI / m;
-    const Rlf = air.rho * w * w / (Omega * air.c); // low-frequency radiation resistance
-    let pff = cx(0), pmono = cx(0);
+    const Omega = (2 * Math.PI) / m;
+    const Rlf = (air.rho * w * w) / (Omega * air.c); // low-frequency radiation resistance
+    let pff = cx(0),
+      pmono = cx(0);
     const rad = P.radiators.map((r, i) => {
       const U = div(p[r.ni], radZ[i]);
       Utot = add(Utot, U);
@@ -434,23 +569,37 @@
   }
 
   function logFreqs(f0, f1, n) {
-    const out = []; for (let i = 0; i < n; i++) out.push(f0 * Math.pow(f1 / f0, i / (n - 1))); return out;
+    const out = [];
+    for (let i = 0; i < n; i++) out.push(f0 * Math.pow(f1 / f0, i / (n - 1)));
+    return out;
   }
 
   /** Sweep; returns arrays convenient for plotting. */
   function sweep(net, freqs, opts = {}) {
     const P = prepare(net);
-    const res = { f: freqs, spl: [], phase: [], ze: [], zePh: [], x: [], vel: [], pff: [], zin: [], drvX: [], radV: [] };
+    const res = {
+      f: freqs,
+      spl: [],
+      phase: [],
+      ze: [],
+      zePh: [],
+      x: [],
+      vel: [],
+      pff: [],
+      zin: [],
+      drvX: [],
+      radV: [],
+    };
     for (const f of freqs) {
       const s = solveAt(P, f, opts);
       res.pff.push(s.pff);
       res.spl.push(20 * Math.log10(abs(s.pff) / 2e-5 + 1e-30));
-      res.phase.push(arg(s.pff) * 180 / Math.PI);
+      res.phase.push((arg(s.pff) * 180) / Math.PI);
       res.zin.push(s.Zin);
       res.ze.push(abs(s.Zin));
-      res.zePh.push(arg(s.Zin) * 180 / Math.PI);
+      res.zePh.push((arg(s.Zin) * 180) / Math.PI);
       res.drvX.push(s.drv.map((d) => abs(d.x) * 1000 * Math.SQRT2)); // peak mm (eg rms)
-      res.radV.push(s.rad.map((r) => abs(r.U) / r.S * Math.SQRT2)); // peak particle velocity m/s
+      res.radV.push(s.rad.map((r) => (abs(r.U) / r.S) * Math.SQRT2)); // peak particle velocity m/s
       res.x.push(s.drv.length ? Math.max(...s.drv.map((d) => abs(d.x) * 1000 * Math.SQRT2)) : 0);
     }
     res.radLabels = P.radiators.map((r) => r.label || 'radiator');
@@ -459,61 +608,147 @@
 
   // ---------------------------------------------------------------- DSP filters (analog prototypes)
   const poleCache = {};
-  function butterPoles(n) { const P = []; for (let k = 1; k <= n; k++) { const a = Math.PI * (2 * k + n - 1) / (2 * n); P.push(cx(Math.cos(a), Math.sin(a))); } return P; }
+  function butterPoles(n) {
+    const P = [];
+    for (let k = 1; k <= n; k++) {
+      const a = (Math.PI * (2 * k + n - 1)) / (2 * n);
+      P.push(cx(Math.cos(a), Math.sin(a)));
+    }
+    return P;
+  }
   /** Bessel low-pass poles for order n, normalised to -3 dB at 1 rad/s (roots of the reverse Bessel polynomial). */
   function besselPoles(n) {
-    const fact = (k) => { let v = 1; for (let i = 2; i <= k; i++) v *= i; return v; };
-    const a = []; for (let k = 0; k <= n; k++) a.push(fact(2 * n - k) / (Math.pow(2, n - k) * fact(k) * fact(n - k)));
-    const c = a.map((v) => v / a[n]);                                  // monic
-    const ev = (z) => { let r = cx(1); for (let k = n - 1; k >= 0; k--) r = add(mul(r, z), cx(c[k])); return r; };
-    let z = []; for (let k = 0; k < n; k++) z.push(mul(cx(Math.pow(c[0], 1 / n)), cexp(cx(0, 2 * Math.PI * (k + 0.25) / n))));
-    for (let it = 0; it < 500; it++) {                                 // Durand-Kerner
+    const fact = (k) => {
+      let v = 1;
+      for (let i = 2; i <= k; i++) v *= i;
+      return v;
+    };
+    const a = [];
+    for (let k = 0; k <= n; k++) a.push(fact(2 * n - k) / (Math.pow(2, n - k) * fact(k) * fact(n - k)));
+    const c = a.map((v) => v / a[n]); // monic
+    const ev = (z) => {
+      let r = cx(1);
+      for (let k = n - 1; k >= 0; k--) r = add(mul(r, z), cx(c[k]));
+      return r;
+    };
+    let z = [];
+    for (let k = 0; k < n; k++) z.push(mul(cx(Math.pow(c[0], 1 / n)), cexp(cx(0, (2 * Math.PI * (k + 0.25)) / n))));
+    for (let it = 0; it < 500; it++) {
+      // Durand-Kerner
       let delta = 0;
-      z = z.map((zi, i) => { let d = cx(1); z.forEach((zj, j) => { if (j !== i) d = mul(d, sub(zi, zj)); }); const step = div(ev(zi), d); delta = Math.max(delta, abs(step)); return sub(zi, step); });
+      z = z.map((zi, i) => {
+        let d = cx(1);
+        z.forEach((zj, j) => {
+          if (j !== i) d = mul(d, sub(zi, zj));
+        });
+        const step = div(ev(zi), d);
+        delta = Math.max(delta, abs(step));
+        return sub(zi, step);
+      });
       if (delta < 1e-14) break;
     }
-    const mag = (w) => { let h = cx(1); for (const p of z) h = mul(h, div(scl(p, -1), sub(cx(0, w), p))); return abs(h); };
-    let lo = 0.01, hi = 100; for (let i = 0; i < 100; i++) { const m = Math.sqrt(lo * hi); if (mag(m) > Math.SQRT1_2) lo = m; else hi = m; }
+    const mag = (w) => {
+      let h = cx(1);
+      for (const p of z) h = mul(h, div(scl(p, -1), sub(cx(0, w), p)));
+      return abs(h);
+    };
+    let lo = 0.01,
+      hi = 100;
+    for (let i = 0; i < 100; i++) {
+      const m = Math.sqrt(lo * hi);
+      if (mag(m) > Math.SQRT1_2) lo = m;
+      else hi = m;
+    }
     const w3 = Math.sqrt(lo * hi);
     return z.map((p) => scl(cx(p.r < 0 ? p.r : -Math.abs(p.r), p.i), 1 / w3));
   }
   /** unit-cutoff low-pass prototype poles. type: 'BW' Butterworth (-3 dB), 'LR' Linkwitz-Riley (-6 dB, even order), 'BS' Bessel (-3 dB) */
   function protoPoles(type, n) {
-    n = Math.max(1, Math.min(8, n | 0)); if (type === 'LR' && n % 2) n += 1;
-    const key = type + n; if (poleCache[key]) return poleCache[key];
-    const P = type === 'LR' ? butterPoles(n / 2).concat(butterPoles(n / 2)) : type === 'BS' ? besselPoles(n) : butterPoles(n);
+    n = Math.max(1, Math.min(8, n | 0));
+    if (type === 'LR' && n % 2) n += 1;
+    const key = type + n;
+    if (poleCache[key]) return poleCache[key];
+    const P =
+      type === 'LR' ? butterPoles(n / 2).concat(butterPoles(n / 2)) : type === 'BS' ? besselPoles(n) : butterPoles(n);
     return (poleCache[key] = P);
   }
   /** high-pass / low-pass section: {on, type, order, f} */
   function passH(fl, f, high) {
-    let H = cx(1); const s = cx(0, f / fl.f);
+    let H = cx(1);
+    const s = cx(0, f / fl.f);
     for (const p of protoPoles(fl.type, fl.order)) {
-      if (high) { const ps = mul(p, s); H = mul(H, div(scl(ps, -1), sub(cx(1), ps))); }   // s -> 1/s
+      if (high) {
+        const ps = mul(p, s);
+        H = mul(H, div(scl(ps, -1), sub(cx(1), ps)));
+      } // s -> 1/s
       else H = mul(H, div(scl(p, -1), sub(s, p)));
     }
     return H;
   }
   /** parametric band: {on, type: 'pk' | 'ls' | 'hs', f, g (dB), q} — analog (RBJ-style) biquads */
   function peqH(b, f) {
-    const A = Math.pow(10, b.g / 40), q = b.q > 0 ? b.q : 0.707, s = cx(0, f / b.f), s2 = mul(s, s);
-    if (b.type === 'ls') { const k = Math.sqrt(A) / q; return scl(div(add(add(s2, scl(s, k)), cx(A)), add(add(scl(s2, A), scl(s, k)), cx(1))), A); }
-    if (b.type === 'hs') { const k = Math.sqrt(A) / q; return scl(div(add(add(scl(s2, A), scl(s, k)), cx(1)), add(add(s2, scl(s, k)), cx(A))), A); }
+    const A = Math.pow(10, b.g / 40),
+      q = b.q > 0 ? b.q : 0.707,
+      s = cx(0, f / b.f),
+      s2 = mul(s, s);
+    if (b.type === 'ls') {
+      const k = Math.sqrt(A) / q;
+      return scl(div(add(add(s2, scl(s, k)), cx(A)), add(add(scl(s2, A), scl(s, k)), cx(1))), A);
+    }
+    if (b.type === 'hs') {
+      const k = Math.sqrt(A) / q;
+      return scl(div(add(add(scl(s2, A), scl(s, k)), cx(1)), add(add(s2, scl(s, k)), cx(A))), A);
+    }
     return div(add(add(s2, scl(s, A / q)), cx(1)), add(add(s2, scl(s, 1 / (A * q))), cx(1)));
   }
   /** whole DSP chain {hp, lp, peq: [...], gain} at frequency f */
   function dspH(d, f) {
-    let H = cx(1); if (!d) return H;
+    let H = cx(1);
+    if (!d) return H;
     if (d.hp && d.hp.on && d.hp.f > 0) H = mul(H, passH(d.hp, f, true));
     if (d.lp && d.lp.on && d.lp.f > 0) H = mul(H, passH(d.lp, f, false));
     for (const b of d.peq || []) if (b.on && b.f > 0 && b.g) H = mul(H, peqH(b, f));
     if (d.gain) H = scl(H, Math.pow(10, d.gain / 20));
-    if (d.inv) H = scl(H, -1);                                                     // polarity
-    if (d.delay > 0) H = mul(H, cexp(cx(0, -2 * Math.PI * f * d.delay / 1000)));   // delay (ms)
+    if (d.inv) H = scl(H, -1); // polarity
+    if (d.delay > 0) H = mul(H, cexp(cx(0, (-2 * Math.PI * f * d.delay) / 1000))); // delay (ms)
     return H;
   }
 
   root.HornCore = {
-    AIR, cx, add, sub, mul, div, inv, abs, arg, scl, cexp, linerBeta, layerZs, layerT, zRad, voiceCoilZ, segABCD, chainABCD, tsToDriver, driverToTS,
-    compositeDriver, prepare, solveAt, sweep, logFreqs, besselJ1, struveH1, protoPoles, dspH,
+    AIR,
+    cx,
+    add,
+    sub,
+    mul,
+    div,
+    inv,
+    abs,
+    arg,
+    scl,
+    cexp,
+    linerBeta,
+    layerZs,
+    layerT,
+    zRad,
+    voiceCoilZ,
+    segABCD,
+    chainABCD,
+    tsToDriver,
+    driverToTS,
+    compositeDriver,
+    prepare,
+    solveAt,
+    sweep,
+    logFreqs,
+    besselJ1,
+    struveH1,
+    protoPoles,
+    dspH,
   };
-})(typeof module !== 'undefined' && module.exports ? (module.exports = {}, module.exports) : (typeof window !== 'undefined' ? window : globalThis));
+})(
+  typeof module !== 'undefined' && module.exports
+    ? ((module.exports = {}), module.exports)
+    : typeof window !== 'undefined'
+      ? window
+      : globalThis,
+);
