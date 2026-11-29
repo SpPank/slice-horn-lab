@@ -5570,6 +5570,17 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
   const PXO_CACHE = new WeakMap();
   /** the fitted networks for cabinet d's crossover on its prepared net P (cached per net): null when it's off or the
    *  cabinet hasn't two different drivers */
+  /** a ladder of n parts for a low- ('lp') or high-pass ('hp') of this type at fc into the load Zload(i) at FIT[i]:
+   *  its values (H, F, series part first), fitted from a Butterworth ladder for an assumed load of R0 */
+  function pxoFitLadder(kind, type, n, fc, FIT, Zload, R0) {
+    const w0 = 2 * Math.PI * fc, tgt = (f) => HC.dspH(kind === 'lp' ? { lp: { on: true, type, order: n, f: fc } } : { hp: { on: true, type, order: n, f: fc } }, f);
+    const g0 = Array.from({ length: n }, (_, k) => 2 * Math.sin((2 * k + 1) * Math.PI / (2 * n)));   // a Butterworth ladder to start from
+    const v0 = g0.map((gk, k) => { const isL = (kind === 'lp') === (k % 2 === 0); return kind === 'lp' ? (isL ? gk * R0 / w0 : gk / (R0 * w0)) : (isL ? R0 / (gk * w0) : 1 / (gk * R0 * w0)); });
+    const l0 = v0.map(Math.log);   // each part kept within a factor of about 20 of its Butterworth start (no part running off to nothing)
+    const cost = (lx) => { const vals = lx.map(Math.exp); let e = 0; FIT.forEach((f, i) => { const h = pxoLadder(kind, vals, 2 * Math.PI * f, Zload(i)).H, t = tgt(f), dd = HC.sub(h, t), wt = HC.abs(t) > 0.05 ? 1 : 0.3; e += wt * (dd.r * dd.r + dd.i * dd.i); }); lx.forEach((v, j) => { const o = Math.abs(v - l0[j]) - 3; if (o > 0) e += 10 * o * o; }); return e; };
+    let best = pxoNelder(cost, l0, 400); best = pxoNelder(cost, best.x, 400);
+    return best.x.map(Math.exp);
+  }
   function pxoNet(P, d) {
     const x = d && d.pxo; if (!x || !x.on || !P || !P.drivers) return null;
     const W = pxoWays(P.drivers.map((o) => o.raw), d); if (!W) return null;
@@ -5580,17 +5591,8 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
     const med = (Z, a, b) => { const v = FIT.map((f, i) => (f >= a && f <= b ? HC.abs(Z[i]) : null)).filter((q) => q != null).sort((p, q) => p - q); return v.length ? v[v.length >> 1] : 8; };
     const att = Math.max(0, -(+x.hfDb || 0)), Rh = med(Zh, fc * 1.5, fc * 6), gg = Math.pow(10, -att / 20), Rs = att > 0.01 ? Rh * (1 - gg) : 0, Rp = att > 0.01 ? Rh * gg / (1 - gg) : Infinity;
     const net = { W, Rs, Rp, eg, inv: !!x.hfInv, hfLimited: (+x.hfDb || 0) > 0.01 };
-    const fit = (kind, Zload, R0) => {
-      const tgt = (f) => HC.dspH(kind === 'lp' ? { lp: { on: true, type: x.type, order: n, f: fc } } : { hp: { on: true, type: x.type, order: n, f: fc } }, f);
-      const g0 = Array.from({ length: n }, (_, k) => 2 * Math.sin((2 * k + 1) * Math.PI / (2 * n)));   // a Butterworth ladder to start from
-      const v0 = g0.map((gk, k) => { const isL = (kind === 'lp') === (k % 2 === 0); return kind === 'lp' ? (isL ? gk * R0 / w0 : gk / (R0 * w0)) : (isL ? R0 / (gk * w0) : 1 / (gk * R0 * w0)); });
-      const l0 = v0.map(Math.log);   // each part kept within a factor of about 20 of its Butterworth start (no part running off to nothing)
-      const cost = (lx) => { const vals = lx.map(Math.exp); let e = 0; FIT.forEach((f, i) => { const h = pxoLadder(kind, vals, 2 * Math.PI * f, Zload(i)).H, t = tgt(f), dd = HC.sub(h, t), wt = HC.abs(t) > 0.05 ? 1 : 0.3; e += wt * (dd.r * dd.r + dd.i * dd.i); }); lx.forEach((v, j) => { const o = Math.abs(v - l0[j]) - 3; if (o > 0) e += 10 * o * o; }); return e; };
-      let best = pxoNelder(cost, l0, 400); best = pxoNelder(cost, best.x, 400);
-      return best.x.map(Math.exp);
-    };
-    net.lf = fit('lp', (i) => Zl[i], med(Zl, fc / 4, fc));
-    net.hf = fit('hp', (i) => pxoHfLoad(net, Zh[i]), Rh);
+    net.lf = pxoFitLadder('lp', x.type, n, fc, FIT, (i) => Zl[i], med(Zl, fc / 4, fc));
+    net.hf = pxoFitLadder('hp', x.type, n, fc, FIT, (i) => pxoHfLoad(net, Zh[i]), Rh);
     PXO_CACHE.set(P, { sig, net });
     return net;
   }
@@ -8629,7 +8631,8 @@ input.scrubbable:not(:focus) { cursor: ew-resize; }
   /** room surfaces' scattering: the share of each bounce's energy sent off in all directions instead of the mirror one,
    *  rising with frequency (s_max (f/500)^2 / (1 + (f/500)^2)); bare walls 0.1, a furnished room 0.3, cluttered 0.5 */
   const SCATTER = { bare: { name: 'Bare walls', s: 0.1 }, furnished: { name: 'Furnished room', s: 0.3 }, cluttered: { name: 'Cluttered room', s: 0.5 } };
-  const scatOf = (f) => { const S = SCATTER[(proj.mic && proj.mic.scat) || 'furnished'] || SCATTER.furnished, x = f / 500; return S.s * x * x / (1 + x * x); };   // reflection tables: cos(theta) bins, powers (bounces)
+  const TEST = { scat0: false };   // test switches (test/room_checks.js): scat0 = no scattering, for exact image-source checks
+  const scatOf = (f) => { if (TEST.scat0) return 0; const S = SCATTER[(proj.mic && proj.mic.scat) || 'furnished'] || SCATTER.furnished, x = f / 500; return S.s * x * x / (1 + x * x); };   // reflection tables: cos(theta) bins, powers (bounces)
   /** images between two parallel surfaces at 0 and L (has0 / has1: is that surface there) of a source at u:
    *  [position, bounces off the 0 surface, bounces off the L surface], up to N round trips */
   function chain(u, L, has0, has1, N) {
@@ -8955,7 +8958,7 @@ fn boxLoc(bo: u32, p: vec3<f32>) -> vec3<f32> {   // into the box's own (unrotat
   var cax = P.ax; var cay = P.ay; var caz = P.az; var cc = P.card;
   if (Mv.w > 5.0) { let v = Mv.w - 10.0; let qa = floor(v / 2049.0); let an = qa / 4096.0 * TAU; let el = (v - qa * 2049.0) / 2048.0 * 3.14159265359 - 1.57079632679; cax = cos(el) * cos(an); cay = sin(el); caz = cos(el) * sin(an); cc = 1.0; }   // an ear's outward direction (packed: 4096 steps round x 2049 up)   // this mic point's own cardioid (an ear)
   var mg = 1.0; if (cc > 0.5) { mg = 0.5 * (1.0 + (-ex * cax - ey * cay + ez * caz) / D); }   // cardioid: (1 + cos) / 2
-  if (Mv.w > 5.0) { mg = 2.0 + (-ex * cax - ey * cay + ez * caz) / D; }   // an ear on a head: 2 + cos of the angle it arrives at (the head's level is looked up per frequency)
+  if (Mv.w > 5.0) { mg = 4.0 + (-ex * cax - ey * cay + ez * caz) / D; }   // an ear on a head: 4 + cos of the angle it arrives at, 3 to 5, clear of a cardioid's 0 to 1 (the head's level is looked up per frequency)
   recs[o + 54u] = bitcast<u32>(mg);
   var sx = 1.0; if ((nw % 2u) == 1u) { sx = -1.0; }
   var sy = 1.0; if (((nf + nc) % 2u) == 1u) { sy = -1.0; }
@@ -9111,7 +9114,7 @@ var<workgroup> red: array<vec4<f32>, 512>;
       for (var q = 0u; q < nbk; q = q + 1u) { G = cmul(G, blockT(recs[o + 14u + MAXPH + q], bitcast<f32>(recs[o + 14u + MAXPH + MAXB + q]), f)); }
       let nb = recs[o + 10u];
       var Dr = dirOf(ka, ct); if (isHorn) { Dr = hornDir(ct, bitcast<f32>(recs[o + 55u]), hN, hW); }
-      let g54 = bitcast<f32>(recs[o + 54u]); var gm = g54; if (g54 > 1.5) { gm = headMag(f, g54 - 2.0); }   // an ear: the sphere head's level
+      let g54 = bitcast<f32>(recs[o + 54u]); var gm = g54; if (g54 > 2.5) { gm = headMag(f, g54 - 4.0); }   // an ear: the sphere head's level
       let ks = pow(max(1.0 - sc, 1e-6), f32(nb)); let a = Dr * sqrt(ks) / d * gm;
       let ph = -TAU * fract(f * (d - P.r0) / P.c); let cs = cos(ph); let sn = sin(ph);
       var cv = vec4<f32>((G.x * cs - G.y * sn) * a, (G.x * sn + G.y * cs) * a, 0.0, 0.0);
@@ -9159,7 +9162,7 @@ var<workgroup> red: array<vec4<f32>, 512>;
   function tKey(geo) {
     if (geo._tk) return geo._tk;
     const mc = proj.mic;
-    return (geo._tk = JSON.stringify([geo.map((g) => g && [g.x, g.y, g.nx, g.ny, g.S, g.cp, g.cn, g.hz, g.va, g.cva]), geo.copies, geo.zc, geo.free, mc.x, mc.y, mc.ax, mc.ay, mc.z, micZAbs(), room, mc.scat, mc.vol && mc.vol.on ? mc.vol : 0, micAim()]));   // not the bounce counts: they're in each sample's key
+    return (geo._tk = JSON.stringify([geo.map((g) => g && [g.x, g.y, g.nx, g.ny, g.S, g.cp, g.cn, g.hz, g.va, g.cva]), geo.copies, geo.zc, geo.free, mc.x, mc.y, mc.ax, mc.ay, mc.z, micZAbs(), room, mc.scat, mc.vol && mc.vol.on ? mc.vol : 0, micAim(), TEST.scat0]));   // not the bounce counts: they're in each sample's key
   }
   const TCACHE = new Map(), TPEND = new Map();
   /** the GPU's answer for this geo at f, if it has one: { d: Float32Array, i: offset of radiator 0, nF } */
@@ -9634,7 +9637,9 @@ var<workgroup> red: array<vec4<f32>, 512>;
   gpuInit();
   regenAutoPaths();   // a design saved or shipped without its paths (the default project) gets them before the first solve
   analyse(); resize(); renderCabTabs(); npcKick();
-  window.SHL = { stack: () => stackSeries(), get T() { return T; }, headMag, headDif,quantizeBuild, quantizeIn, get design() { return design; }, get A() { return A; }, get R() { return R; }, get proj() { return proj; }, get room() { return room; }, roomUpdate, switchCab, addCab, cabGeo, micZAbs, subCab, bounceHits, chain, micPts, volOn, respOf, changed,
+  window.SHL = { stack: () => stackSeries(), get T() { return T; }, headMag, headDif,
+    /** test internals (test/room_checks.js) */
+    _t: { micP, micImgs, gpuRoom, ptKey, posKey, sKey, alphaOf, zOf, surfTabs, RNB, RNP, Z_TAB, scatOf, TEST, earQuant, earDir, pxoLadder, pxoFitLadder, solveCab, personA, surfAlpha, micAim, maxOrder, HC, FREQS, get room() { return room; } },quantizeBuild, quantizeIn, get design() { return design; }, get A() { return A; }, get R() { return R; }, get proj() { return proj; }, get room() { return room; }, roomUpdate, switchCab, addCab, cabGeo, micZAbs, subCab, bounceHits, chain, micPts, volOn, respOf, changed,
     /** test: one frequency at some of the volume's points, from the GPU's cache and from the CPU */
     micTest: (f, idxs) => { const Pp = HC.prepare(A.net), s = HC.solveAt(Pp, f), pts = micPts(); return idxs.map((i) => { const pt = pts[i], g = micP(s, curGeo, f, pt), keep = UI.gpu; UI.gpu = false; const c = micP(s, curGeo, f, pt); UI.gpu = keep; return { i, gpu: g, cpu: c }; }); }, w2s, s2w, hit: (x, y) => hit(...s2w(x, y)), moveDriverTo, driverHits, get drag() { return drag; },
     makePreset,   // the built-in designs, for other local tools (the 3D Modeler lists and opens them)
