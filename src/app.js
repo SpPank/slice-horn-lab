@@ -691,20 +691,23 @@
     if (!net.radiators.length && !net.drivers.some((d) => d.front === 'air' || d.rear === 'air')) { R = null; refreshSide(); return; }
     let Pp;
     try { Pp = HC.prepare(net); } catch (e) { R = null; A.warnings.push('Network error: ' + e.message); refreshSide(); return; }
-    const out = { f: FREQS, spl: [], splRaw: [], H: [], Hraw: [], velRaw: [], ze: [], zePh: [], x: [], xRaw: [], vel: [], ra: [], xa: [], W: [] };
+    const out = { f: FREQS, Hpts: null, spl: [], splRaw: [], H: [], Hraw: [], velRaw: [], ze: [], zePh: [], x: [], xRaw: [], vel: [], ra: [], xa: [], W: [] };
     const drv0 = net.drivers[0];
     const hr0 = HC.compositeDriver(drv0.d, drv0.n || 1, drv0.wiring);
     micUpdate();
     curGeo = micOn() ? radGeo(design, A, Pp) : null;
     if (curGeo && room) { const myGen = gen; if (gpuRoom(curGeo, FREQS, () => { if (myGen === gen) simulate(); }) === 'pending') return; }
-    const nCop = copiesOf(design);
+    const nCop = copiesOf(design), vpts = curGeo && room ? micPts() : null;
     for (const f of FREQS) {
       const s = HC.solveAt(Pp, f);
-      if (curGeo) s.pff = micP(s, curGeo, f);   // what the mic hears
+      let ps = null;
+      if (curGeo && vpts) { ps = vpts.map((pt) => micP(s, curGeo, f, pt)); s.pff = rmsC(ps); }   // averaged over the mic volume
+      else if (curGeo) s.pff = micP(s, curGeo, f);   // what the mic hears
       else if (nCop > 1) s.pff = HC.scl(s.pff, nCop);   // no mic: the copies add in phase at one point
       const F = xoverH(f), aF = HC.abs(F);
       const p = HC.mul(s.pff, F);
       out.H.push(p); out.Hraw.push(s.pff);
+      if (ps) (out.Hpts || (out.Hpts = [])).push(ps.map((q) => HC.mul(q, F)));
       out.splRaw.push(20 * Math.log10(HC.abs(s.pff) / 2e-5 + 1e-20));
       out.spl.push(20 * Math.log10(HC.abs(p) / 2e-5 + 1e-20));
       out.ze.push(HC.abs(s.Zin)); out.zePh.push(HC.arg(s.Zin) * 180 / Math.PI);
@@ -1219,15 +1222,16 @@
         const ir = Array.from(re);
         const stp = []; let acc = 0; for (const v of ir) { acc += v; stp.push(acc); }
         T = { fs, N, ir, step: stp };
-        T.csd = computeCSD(ir, fs);
+        T.csd = computeCSD(ir, fs, decayMs());
         drawChart(); refreshLegend();
       };
-      if (curGeo && room) { const fl = []; for (let kk = 1; kk < half && kk * df <= fTop; kk++) fl.push(kk * df); if (gpuRoom(curGeo, fl, () => { if (myGen === gen) step(); }) === 'pending') return; }
+      if (curGeo && room) { const fl = []; for (let kk = 1; kk < half && kk * df <= fTop; kk++) fl.push(kk * df); if (gpuRoom(curGeo, fl, () => { if (myGen === gen) step(); }, [null]) === 'pending') return; }
       step();
     }, 120);
   }
-  function computeCSD(ir, fs) {
-    const NF = 8192, slices = [], tStep = 0.002, nSl = 60, win = Math.round(0.4 * fs);
+  const decayMs = () => Math.max(20, Math.min(1000, +UI.decayMs || 120));   // the Decay tab's time range
+  function computeCSD(ir, fs, rangeMs = decayMs()) {
+    const NF = 8192, slices = [], nSl = 60, tStep = rangeMs / 1000 / (nSl - 1), win = Math.round(0.4 * fs);   // 60 slices over the range
     let ref = 0;
     for (let s = 0; s < nSl; s++) {
       const t0 = Math.round(s * tStep * fs);
@@ -1554,7 +1558,15 @@
     if (drag) {
       if (drag.kind === 'pan') { view.tx = drag.tx + sx - drag.sx; view.ty = drag.ty + sy - drag.sy; if (hyp(sx - drag.sx, sy - drag.sy) > 3) { drag.click = false; view.auto = false; } draw(); return; }
       if (drag.kind === 'marquee') { drag.x2 = wx; drag.y2 = wy; draw(); return; }
-      if (drag.kind === 'mic') { proj.mic.x = wx; proj.mic.y = wy; proj.mic.auto = false; drag.moved = true; micLive(); return; }
+      if (drag.kind === 'mic') {
+        if (volOn()) {   // the whole volume moves with it
+          const v = proj.mic.vol, into = -(room.side || 1);
+          let dc = into * (wx - room.xw) - (v.d[0] + v.d[1]) / 2, hc = (wy - room.yf) - (v.h[0] + v.h[1]) / 2;
+          dc = Math.max(dc, -v.d[0]); hc = Math.max(hc, -v.h[0]); if (room.ceil) hc = Math.min(hc, room.H - v.h[1]);
+          v.d = [v.d[0] + dc, v.d[1] + dc]; v.h = [v.h[0] + hc, v.h[1] + hc]; volCentre();
+        } else { proj.mic.x = wx; proj.mic.y = wy; proj.mic.auto = false; }
+        drag.moved = true; micLive(); return;
+      }
       if (drag.kind === 'ceil' && room) { let H = wy - room.yf; if (snapMode().step) H = Math.round(H / snapMode().step) * snapMode().step; proj.mic.ceilH = Math.max(300, H); roomUpdate(); micLive(); return; }
       if (drag.kind === 'wall' && room) { let g = room.side * (wx - room.back); if (snapMode && snapMode().step) g = Math.round(g / snapMode().step) * snapMode().step; proj.mic.gap = Math.max(0, g); roomUpdate(); micLive(); return; }
       if (drag.kind === 'pend' || drag.kind === 'bend') {
@@ -2112,7 +2124,7 @@
     design.paths = [...manual, ...fresh];
     fresh.forEach((q) => { if (!q.name) q.name = nextPathName(); });
   }
-  function saveProject() { proj.cabs[proj.active] = design; LS.set('shl.project', JSON.stringify({ cabs: proj.cabs.map((d, i) => (i === proj.active ? null : d)), active: proj.active, stack: proj.stack, mic: proj.mic, meas: proj.meas || [], names: proj.cabs.map((d) => d.name) })); }
+  function saveProject() { proj.cabs[proj.active] = design; LS.set('shl.design', JSON.stringify(design)); LS.set('shl.project', JSON.stringify({ cabs: proj.cabs.map((d, i) => (i === proj.active ? null : d)), active: proj.active, stack: proj.stack, mic: proj.mic, meas: proj.meas || [], names: proj.cabs.map((d) => d.name) })); }
   function changed() { sliding = false; syncArcsIn(design); syncDrivers(); regenAutoPaths(); analyse(); draw(); refreshSide(); clearTimeout(saveTimer); saveTimer = setTimeout(() => { LS.set('shl.design', JSON.stringify(design)); saveProject(); }, 400); renderCabTabs(); }
   function liveChanged() { if (liveRaf) return; liveRaf = requestAnimationFrame(() => { liveRaf = 0; syncArcsIn(design); syncDrivers(); if (design.autoPaths && performance.now() - lastAuto > 180 && !(drag && drag.kind === 'vert')) regenAutoPaths(); analyse(); draw(); }); }
   let flashTimer = null;
@@ -2247,9 +2259,15 @@
       ctx.lineWidth = hot ? 2.5 : 1.8; ctx.strokeStyle = C.warn; ctx.fillStyle = rgba(C.warn, 0.25);
       ctx.beginPath(); ctx.arc(mx, my, 8, 0, 7); ctx.fill(); ctx.stroke();                      // capsule
       ctx.beginPath(); ctx.moveTo(mx, my + 8); ctx.lineTo(mx, my + 20); ctx.moveTo(mx - 6, my + 20); ctx.lineTo(mx + 6, my + 20); ctx.stroke();   // stand
-      const dist = Math.hypot(mc.x - mc.ax, mc.y - mc.ay, mc.z || 0) / 1000;
+      const dist = Math.hypot(mc.x - mc.ax, mc.y - mc.ay, mc.z || 0) / 1000, vp = volOn() ? micPts() : null;
+      if (vp) {   // the volume it averages over: its side-view extent, and the points
+        const v = mc.vol, into = -(room.side || 1), [p0x, p0y] = w2s(room.xw + into * v.d[0], room.yf + v.h[0]), [p1x, p1y] = w2s(room.xw + into * v.d[1], room.yf + v.h[1]);
+        ctx.fillStyle = rgba(C.warn, 0.09); ctx.fillRect(Math.min(p0x, p1x), Math.min(p0y, p1y), Math.abs(p1x - p0x), Math.abs(p1y - p0y));
+        ctx.setLineDash([5, 4]); ctx.strokeStyle = rgba(C.warn, 0.85); ctx.lineWidth = 1.2; ctx.strokeRect(Math.min(p0x, p1x), Math.min(p0y, p1y), Math.abs(p1x - p0x), Math.abs(p1y - p0y)); ctx.setLineDash([]);
+        ctx.fillStyle = C.warn; for (const q of vp) { const [qx, qy] = w2s(q.x, q.y); ctx.fillRect(qx - 1.5, qy - 1.5, 3, 3); }
+      }
       ctx.font = `600 11.5px ${C.font}`; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillStyle = C.warn;
-      ctx.fillText(`Mic · ${dist.toFixed(2)} m from ${mc.auto ? `${mc.cab}'s ${mc.what}` : 'the reference'}`, mx + 13, my);
+      ctx.fillText(`Mic · ${dist.toFixed(2)} m from ${mc.auto ? `${mc.cab}'s ${mc.what}` : 'the reference'}${vp ? ` · average over ${vp.length} points` : ''}`, mx + 13, my);
       ctx.restore(); ctx.textBaseline = 'alphabetic';
     }
     // panels
@@ -2848,7 +2866,7 @@
     const base = { xlog: true, xmin: f0, xmax: f1, series: [] };
     if (tab === 'spl') {
       const dB = pdB(), ov = overRatio(kAmp()), up = (a) => a.map((v) => v + dB);
-      base.yLabel = `dB SPL ${micOn() ? 'at the mic' : '@ 1 m'}, ${driveLabel(pw())}`; base.series.push({ x: f, y: up(R.spl), color: C.accent, width: 2.2, label: 'This design', over: ov });
+      base.yLabel = `dB SPL ${micOn() ? (volOn() ? `averaged over the mic volume (${(micPts() || []).length} points)` : 'at the mic') : '@ 1 m'}, ${driveLabel(pw())}`; base.series.push({ x: f, y: up(R.spl), color: C.accent, width: 2.2, label: 'This design', over: ov });
       if (ov) base.bands = overBands(f, ov);
       if (dspActive()) base.series.push({ x: f, y: up(R.splRaw), color: C.accent, width: 1, dash: [4, 3], label: 'Unfiltered' });
       const stk = stackSeries(); if (stk.length) { base.series[0].label = `${design.name || 'This cabinet'} (${fmtW(pw())})`; base.series.push(...stk); }
@@ -3064,7 +3082,8 @@
     c.fillStyle = C.muted; c.font = `10.5px ${C.mono}`; c.textAlign = 'center';
     drawLogLabels(c, f0, f1, (v) => L + Math.log(v / f0) / Math.log(f1 / f0) * pw, H - B + 14);
     c.textAlign = 'right'; const tMax = (nT - 1) * csd.tStep * 1000;
-    for (let t = 0; t <= tMax; t += 20) c.fillText(t + ' ms', L - 4, Tp + t / tMax * ph + 3.5);
+    const tSt = [1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500].find((v) => tMax / v <= 7) || 500;   // about 6 labels
+    for (let t = 0; t <= tMax + 1e-6; t += tSt) c.fillText(+t.toFixed(1) + ' ms', L - 4, Tp + t / tMax * ph + 3.5);
     c.textAlign = 'right'; c.font = `11px ${C.font}`; c.fillText('Hz · colour = level re. first slice (0 to −40 dB)', L + pw, H - 4);
   }
   const chartInv = (px, py) => { const c = chartCfg; return [c.xmin * Math.pow(c.xmax / c.xmin, (px - c.L) / c.pw), c.ymin + (1 - (py - c.Tp) / c.ph) * (c.ymax - c.ymin)]; };
@@ -3161,7 +3180,7 @@
     if (cfg && cfg.series) cfg.series.slice().reverse().forEach((s) => parts.push(`<span><i style="background:${s.color}"></i>${esc(s.label)}</span>`));
     if (cfg && cfg.series2 && cfg.series2.legend) parts.push(`<span><i style="background:${cfg.series2.color}"></i>${cfg.series2.legend}</span>`);
     if (cfg && cfg.bands) parts.push(`<span><i style="background:${C.bad}"></i>${tab === 'vel' ? 'Over the chuff limit' : 'Over Xmax'}</span>`);
-    if (tab === 'decay') parts.push('<span>Long bright streaks = ringing (pipe or chamber resonance).</span>');
+    if (tab === 'decay') parts.push(`<span>Long bright streaks = ringing (pipe or chamber resonance).</span><label class="row decayrng" title="How much time the plot covers, from the first sound: 60 slices spread over it. Longer shows the room's and the pipes' slow decay; shorter shows the first moments in detail.">Range <input type="range" id="decayMs" min="20" max="1000" step="10" value="${decayMs()}"><input class="num" id="decayMs_t" type="text" inputmode="decimal" value="${decayMs()}" style="width:4em"><span class="u">ms</span></label>`);
     if (tab === 'step') parts.push(`<span>${dspActive() ? 'Through the DSP filters' : 'Unfiltered (DSP off)'} · time from amplifier.</span>`);
     const pc = $('pwrCol'), showP = !!(R && R.Re), pwrTab = ['spl', 'exc', 'vel'].includes(tab);   // always on the left; it changes SPL, excursion and air velocity
     pc.hidden = !showP;
@@ -3242,6 +3261,14 @@
       $('pwrNum').onchange = (e) => { const v = parseFloat(String(e.target.value).replace(/k/i, 'e3')); if (v > 0) setW(v, false); };
     }
     bindDspBar();
+    if ($('decayMs')) {   // the decay plot's range: re-slice the impulse response already worked out
+      let raf = 0; const r = $('decayMs'), t = $('decayMs_t');
+      const apply = (v, save) => {
+        UI.decayMs = Math.max(20, Math.min(1000, Math.round(+v) || 120)); r.value = UI.decayMs; t.value = UI.decayMs; if (save) saveUI();
+        if (raf) return; raf = requestAnimationFrame(() => { raf = 0; if (T && T.ir) { T.csd = computeCSD(T.ir, T.fs, decayMs()); drawChart(); } });
+      };
+      r.oninput = () => apply(r.value, false); r.onchange = () => apply(r.value, true); t.onchange = () => apply(parseFloat(t.value), true);
+    }
     if ($('smoothSel')) $('smoothSel').onchange = (e) => { UI.smooth = +e.target.value || 0; saveUI(); drawChart(); refreshLegend(); };
     if ($('measBtn')) $('measBtn').onclick = measDialog;
     const fr = $('fRangeSel'); fr.value = fRange().join(','); fr.onchange = () => { design.fRange = fr.value.split(',').map(Number); drawChart(); };
@@ -3301,6 +3328,11 @@
       if (k % every === 0) h += `<b style="left:${x}">${k}${ft ? '′' : ' m'}</b>`;
     }
     return `<div class="ticks" aria-hidden="true">${h}</div>`;
+  }
+  /** a from-to slider: two thumbs on one track, a number box for each end */
+  function rangeRow(id, labelTxt, lo, hi, min, max, step) {
+    const pc = (v) => (100 * (v - min) / ((max - min) || 1)).toFixed(2);
+    return `<div class="sl sl2"><label>${labelTxt}</label><div class="rw dual"><span class="fill" style="left:${pc(lo)}%;width:${(pc(hi) - pc(lo)).toFixed(2)}%"></span><input type="range" id="${id}A" min="${min}" max="${max}" step="${step}" value="${lo}" aria-label="${labelTxt} from"><input type="range" id="${id}B" min="${min}" max="${max}" step="${step}" value="${hi}" aria-label="${labelTxt} to">${sliderTicks(min, max)}</div><input class="num" id="${id}A_t" type="text" inputmode="decimal" data-len="1" value="${toU(lo)}" aria-label="${labelTxt} from"><input class="num" id="${id}B_t" type="text" inputmode="decimal" data-len="1" value="${toU(hi)}" aria-label="${labelTxt} to"><span class="u">${USUF[unit()].trim()}</span></div>`;
   }
   function sliderRow(id, labelTxt, val, min, max, step, isAngle) {
     const shown = isAngle ? val.toFixed(1) : toU(val);
@@ -4471,8 +4503,12 @@
         else { const zw = q.surf === 'left' ? -rm.Wr / 2 : rm.Wr / 2, zi = q.surf === 'left' ? zw + q.d : zw - q.d, a = Math.min(zx(zw), zx(zi)), b = Math.max(zx(zw), zx(zi));
           slab3(rect(Math.min(ox(q.u - q.w / 2), ox(q.u + q.w / 2)), Math.max(ox(q.u - q.w / 2), ox(q.u + q.w / 2)), rm.yf + q.v - q.h / 2, rm.yf + q.v + q.h / 2), a, b); }
       }
-      // the mic: a small orange block on a thin stand down to the floor
+      // the mic: a small orange block on a thin stand down to the floor (and the volume it averages over)
       const mz = zx(micZAbs()), micCol = col01(C.warn);
+      if (volOn()) {
+        const v = mc.vol, into = -(rm.side || 1), sz = cabZ(subCab()), xa = rm.xw + into * v.d[0], xb2 = rm.xw + into * v.d[1], za = zx(sz + v.z[0]), zb2 = zx(sz + v.z[1]);
+        objs.push({ key: 'mic', mesh: H3.prism(rect(Math.min(xa, xb2), Math.max(xa, xb2), rm.yf + v.h[0], rm.yf + v.h[1]), Math.min(za, zb2), Math.max(za, zb2) + 0.01), color: micCol, edge: micCol, alpha: 0.14, nopick: true, nofit: true });
+      }
       objs.push({ key: 'mic', mesh: H3.prism(rect(mc.x - 30, mc.x + 30, mc.y - 30, mc.y + 30), mz - 30, mz + 30), color: micCol, edge: micCol, nopick: true, nofit: true });
       if (rm.floor && mc.y - 30 > rm.yf) objs.push({ key: 'mic', mesh: H3.prism(rect(mc.x - 4, mc.x + 4, rm.yf, mc.y - 30), mz - 4, mz + 4), color: micCol, edge: micCol, alpha: 0.6, nopick: true, nofit: true });
     }
@@ -5317,6 +5353,7 @@
       if (!b.M) { out.push(x); continue; } const d = [x - b.c[0], y - b.c[1], z - b.c[2]]; out.push(b.c[0] + b.M[0][0] * d[0] + b.M[0][1] * d[1] + b.M[0][2] * d[2]); } return out; };
     let deep = Math.max(0, into * (x0 - xw), into * (x1 - xw), isFinite(mc.x) ? into * (mc.x - xw) : 0);
     for (const b of absorb.blocks) for (const x of cornersOf(b)) deep = Math.max(deep, into * (x - xw));
+    if (mc.vol && mc.vol.on) deep = Math.max(deep, mc.vol.d[1] || 0);
     room = { xf: xw + into * deep, L: deep, absorbers: absorb.info, blocks: absorb.blocks, panels: own.concat(absorb.panels), mat, sides: !!mc.sides, Wr, cabW, floor: !!mc.floor, wall: !!mc.wall, ceil: !!mc.ceil, H, yc: y0 + H, yf: y0, xw, side, x0, x1, back, held, bottom: bot && (bot.name || 'the bottom cabinet'), gap: side * (xw - back) };
   }
   /** absorber cabinets (no driver, filled with fiberglass) standing against a room surface (within 3"): each copy becomes
@@ -5356,6 +5393,31 @@
       info.push({ name: d.name || 'Cabinet', sf: best && best.sf, ok: !!best && best.gap <= 76.2, gap: best && best.gap, d: pl && pl.d, ag: pl && pl.gap, dens, thick: Math.min(b.x1 - b.x0, b.y1 - b.y0, 2 * half) });
     }
     return { panels, info, blocks };
+  }
+  // ---- the mic volume (Average over a volume). proj.mic.vol: { on, z: [lo, hi] sideways from the sub's middle,
+  //      d: [lo, hi] out from the back wall, h: [lo, hi] above the floor } (mm). The response is averaged over a grid of
+  //      mic points in that box: the energy mean at each frequency, after the cabinets are added point by point.
+  const volOn = () => !!(proj.mic && proj.mic.vol && proj.mic.vol.on && room && room.wall && room.floor);
+  /** the points to average over, evenly spread end to end: on the GPU 9 across the room x 9 out from the back wall x 3
+   *  up the room's height (243); on the CPU 2 x 2 x 2; 1 where a range is a single value. null for a single mic point. */
+  function micPts() {
+    if (!volOn()) return null;
+    const v = proj.mic.vol, g = gpuWanted(), ax = (r, n) => (Math.abs(r[1] - r[0]) < 1 ? [(r[0] + r[1]) / 2] : Array.from({ length: n }, (_, i) => r[0] + (r[1] - r[0]) * i / (n - 1)));
+    const into = -(room.side || 1), sz = cabZ(subCab()), pts = [];
+    for (const zz of ax(v.z, g ? 9 : 2)) for (const dd of ax(v.d, g ? 9 : 2)) for (const hh of ax(v.h, g ? 3 : 2)) { const p = { x: room.xw + into * dd, y: room.yf + hh, z: sz + zz }; p.k = ptKey(p); pts.push(p); }
+    return pts;
+  }
+  /** the mic itself (its distance and time reference) sits at the middle of its volume */
+  function volCentre() {
+    const v = proj.mic.vol, mc = proj.mic; if (!v || !room) return;
+    mc.x = room.xw - (room.side || 1) * (v.d[0] + v.d[1]) / 2; mc.y = room.yf + (v.h[0] + v.h[1]) / 2; mc.z = (v.z[0] + v.z[1]) / 2; mc.auto = false;
+  }
+  const ptKey = (pt) => (pt ? pt.k || `${pt.x.toFixed(1)},${pt.y.toFixed(1)},${pt.z.toFixed(1)}` : 'c');
+  /** the average over the volume's points: the energy mean, carrying the middle point's phase */
+  function rmsC(ps) {
+    let e = 0; for (const p of ps) e += p.r * p.r + p.i * p.i;
+    const m = Math.sqrt(e / ps.length), c = ps[ps.length >> 1], cm = HC.abs(c);
+    return cm > 0 ? { r: c.r / cm * m, i: c.i / cm * m } : { r: m, i: 0 };
   }
   /** the mic's sideways position in the room: Mic off centre is measured from the sub's middle */
   function micZAbs() { return cabZ(subCab()) + ((proj.mic && proj.mic.z) || 0); }
@@ -5435,9 +5497,9 @@
   /** per radiator: every path to the mic as its distance (m) and how many times it bounces off each surface
    *  (floor, ceiling, back wall, left wall, right wall), worked out once per mic / room / geometry change */
   const imgCache = new WeakMap();
-  function micImgs(geo) {
-    const mc = proj.mic, rm = room, mz = micZAbs(), key = JSON.stringify([mc.x, mc.y, mz, rm, geo.zc, mc.order]), order = +mc.order || 16;
-    const c0 = imgCache.get(geo); if (c0 && c0.key === key) return c0.list;
+  function micImgs(geo, pt) {
+    const mc0 = proj.mic, mc = pt ? { x: pt.x, y: pt.y } : mc0, rm = room, mz = pt ? pt.z : micZAbs(), key = JSON.stringify([mc.x, mc.y, mz, rm, geo.zc, mc0.order]), order = +mc0.order || 16;
+    let cm = imgCache.get(geo); if (!cm) imgCache.set(geo, (cm = new Map())); if (cm.has(key)) return cm.get(key);
     // drop paths that lose 98 % even off the most reflective surface each could be
     const list = geo.map((g) => {
       if (!g) return null;
@@ -5471,7 +5533,7 @@
       }
       return out;
     });
-    imgCache.set(geo, { key, list }); return list;
+    if (cm.size > 40) cm.clear(); cm.set(key, list); return list;
   }
   /** length (mm) of the segment A -> B inside box bx (axis-aligned, x/y/z bounds) */
   function segInBox(A, B, bx) {
@@ -5570,22 +5632,22 @@
   }
   /** pressure at the mic from one solve of a cabinet: every radiator over every path, 1/r, r/c delay and the
    *  reflection of each surface it bounced off, at this frequency */
-  function micP(s, geo, f) {
+  function micP(s, geo, f, pt) {
     const mc = proj.mic, w = 2 * Math.PI * f, c = HC.AIR.c, rm = room;
     const r0 = Math.hypot(mc.x - mc.ax, mc.y - mc.ay, mc.z || 0) / 1000;   // time zero: sound leaving the anchor
     const k = rm ? geo.free : 1;
-    const TC = rm && gpuWanted() ? roomCached(geo, f) : null;
+    const TC = rm && gpuWanted() ? roomCached(geo, f, pt) : null;
     if (TC) {   // the GPU already summed the room for each radiator
       let pr = 0, pi = 0, Ed = 0;
       s.rad.forEach((r, i) => {
         if (!r.p1) return; if (!geo[i]) { pr += r.p1.r; pi += r.p1.i; return; }
-        const o = (i * TC.nF + TC.fi) * 4, tr = TC.d[o], ti = TC.d[o + 1];
+        const o = TC.base + (i * TC.nF + TC.fi) * 4, tr = TC.d[o], ti = TC.d[o + 1];
         pr += r.p1.r * tr - r.p1.i * ti; pi += r.p1.r * ti + r.p1.i * tr; Ed += (r.p1.r * r.p1.r + r.p1.i * r.p1.i) * TC.d[o + 2];
       });
       if (Ed > 0) { const m2 = pr * pr + pi * pi, s2 = m2 > 0 ? Math.sqrt((m2 + Ed) / m2) : 0; if (m2 > 0) { pr *= s2; pi *= s2; } else pr = Math.sqrt(Ed); }
       return { r: pr, i: pi };
     }
-    const imgs = micImgs(geo);
+    const imgs = micImgs(geo, pt);
     const rt = rm ? surfTabs(rm, f) : null;   // per surface: its reflection at each angle, to each power
     const gainOf = (im) => { const n = im.n, b = im.cb; if (!rt || !b) return 1; return rt[0][b[0] * RNP + n[0]] * rt[1][b[0] * RNP + n[1]] * rt[2][b[1] * RNP + n[2]] * rt[3][b[2] * RNP + n[3] + n[4]]; };
     const pR = rm && rm.panels.length ? panelRs(rm, f) : null;   // each panel's reflection at this frequency
@@ -5632,7 +5694,7 @@
   const WGSL = `
 struct Params {
   nRad: u32, nF: u32, nSrc: u32, nPanel: u32, nBlock: u32, panOff: u32, blkOff: u32, radOff: u32,
-  nRec: u32, N: u32, order: u32, flags: u32,
+  nRec: u32, N: u32, order: u32, flags: u32, nMic: u32, q1: u32, q2: u32, q3: u32,
   xw: f32, side: f32, yf: f32, yc: f32, H: f32, Wr: f32, mx: f32, my: f32, mz: f32, r0: f32, c: f32, kfree: f32,
 };
 @group(0) @binding(0) var<uniform> P: Params;
@@ -5643,6 +5705,7 @@ struct Params {
 @group(0) @binding(5) var<storage, read> pist: array<f32>;        // 2 J1(x) / x
 @group(0) @binding(6) var<storage, read_write> recs: array<u32>;  // traced paths
 @group(0) @binding(7) var<storage, read_write> outv: array<vec4<f32>>;
+@group(0) @binding(8) var<storage, read> mics: array<vec4<f32>>;   // the mic points (x, y, z)
 const RNB: u32 = 48u; const RS: u32 = ${56}u; const MAXPH: u32 = ${16}u; const MAXB: u32 = ${12}u;
 const TAU: f32 = 6.28318530718; const RHO: f32 = 1.205;
 
@@ -5709,10 +5772,12 @@ fn boxLoc(bo: u32, p: vec3<f32>) -> vec3<f32> {   // into the box's own (unrotat
 }
 @compute @workgroup_size(64) fn trace(@builtin(global_invocation_id) gid: vec3<u32>) {
   let s = gid.y; if (s >= P.nSrc) { return; }
+  let mi = gid.z; if (mi >= P.nMic) { return; }
+  let Mv = mics[mi];
   let so = s * 16u;
   let nxI = bitcast<u32>(srcs[so + 8u]); let nyI = bitcast<u32>(srcs[so + 9u]); let nzI = bitcast<u32>(srcs[so + 10u]);
   let idx = gid.x; if (idx >= nxI * nyI * nzI) { return; }
-  let o = (bitcast<u32>(srcs[so + 7u]) + idx) * RS;
+  let o = (mi * P.nRec + bitcast<u32>(srcs[so + 7u]) + idx) * RS;
   let S = vec3<f32>(srcs[so], srcs[so + 1u], srcs[so + 2u]); let nrm = vec3<f32>(srcs[so + 3u], srcs[so + 4u], srcs[so + 5u]);
   let ix = idx / (nyI * nzI); let rem = idx % (nyI * nzI); let iy = rem / nzI; let iz = rem % nzI;
   let a0 = -0.5 * P.Wr;
@@ -5722,7 +5787,7 @@ fn boxLoc(bo: u32, p: vec3<f32>) -> vec3<f32> {   // into the box's own (unrotat
   let nf = u32(cy.y + 0.5); let nc = u32(cy.z + 0.5); let nl = u32(cz.y + 0.5); let nr = u32(cz.z + 0.5);
   let tot = nw + nf + nc + nl + nr;
   if (tot > P.order) { recs[o + 13u] = 0u; return; }   // more bounces than asked for
-  let ex = P.mx - x; let ey = P.my - P.yf - cy.x; let ez = a0 + cz.x - P.mz;
+  let ex = Mv.x - x; let ey = Mv.y - P.yf - cy.x; let ez = a0 + cz.x - Mv.z;
   var D = sqrt(ex * ex + ey * ey + ez * ez); if (D == 0.0) { D = 1.0; }
   var sx = 1.0; if ((nw % 2u) == 1u) { sx = -1.0; }
   var sy = 1.0; if (((nf + nc) % 2u) == 1u) { sy = -1.0; }
@@ -5734,7 +5799,7 @@ fn boxLoc(bo: u32, p: vec3<f32>) -> vec3<f32> {   // into the box's own (unrotat
   recs[o + 4u] = min(RNB - 1u, u32(floor(abs(ez) / D * f32(RNB))));
   var nn = array<u32, 5>(nf, nc, nw, nl, nr);
   var ph: array<u32, ${16}>; var nph = 0u;
-  let I = vec3<f32>(x, P.yf + cy.x, a0 + cz.x); let M = vec3<f32>(P.mx, P.my, P.mz); let dd = M - I;
+  let I = vec3<f32>(x, P.yf + cy.x, a0 + cz.x); let M = vec3<f32>(Mv.x, Mv.y, Mv.z); let dd = M - I;
   if (P.nPanel > 0u && tot > 0u) {   // every bounce: where it lands (the line through the mirrored rooms, folded back), and the panel there
     for (var ev = 0u; ev < 3u; ev = ev + 1u) {
       var lo = 0; var hi = -1; var base = 0.0; var L = 1.0; var k = 0;
@@ -5833,15 +5898,16 @@ fn blockT(j: u32, L: f32, f: f32) -> vec2<f32> {
 }
 var<workgroup> red: array<vec4<f32>, 64>;
 @compute @workgroup_size(64) fn sumMain(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) li: u32) {
-  let idx = wg.x + wg.y * 65535u; let valid = idx < P.nRad * P.nF;
+  let idx = wg.x + wg.y * 65535u; let valid = idx < P.nMic * P.nRad * P.nF;
   var acc = vec4<f32>(0.0);
   if (valid) {
-    let ri = idx / P.nF; let fi = idx % P.nF;
+    let per = P.nRad * P.nF; let mi = idx / per; let rest = idx % per;
+    let ri = rest / P.nF; let fi = rest % P.nF;
     let ro = P.radOff + ri * 4u; let start = bitcast<u32>(scene[ro]); let count = bitcast<u32>(scene[ro + 1u]);
     let fo = fi * 8u; let f = fq[fo]; let sc = fq[fo + 1u];
     let ka = TAU * f / P.c * scene[ro + 2u];
     for (var j = li; j < count; j = j + 64u) {
-      let o = (start + j) * RS;
+      let o = (mi * P.nRec + start + j) * RS;
       if (recs[o + 13u] == 0u) { continue; }
       let d = bitcast<f32>(recs[o]); let ct = bitcast<f32>(recs[o + 1u]);
       let b0 = recs[o + 2u]; let b1 = recs[o + 3u]; let b2 = recs[o + 4u];
@@ -5874,7 +5940,7 @@ var<workgroup> red: array<vec4<f32>, 64>;
       const errs = info ? info.messages.filter((m) => m.type === 'error') : [];
       if (errs.length) throw new Error('WGSL: ' + errs.map((m) => `${m.lineNum}:${m.linePos} ${m.message}`).join('; '));
       const st = (type) => ({ visibility: GPUShaderStage.COMPUTE, buffer: { type } });
-      GPU.bgl = dev.createBindGroupLayout({ entries: [st('uniform'), st('read-only-storage'), st('read-only-storage'), st('read-only-storage'), st('read-only-storage'), st('read-only-storage'), st('storage'), st('storage')].map((e, i) => ({ binding: i, ...e })) });
+      GPU.bgl = dev.createBindGroupLayout({ entries: [st('uniform'), st('read-only-storage'), st('read-only-storage'), st('read-only-storage'), st('read-only-storage'), st('read-only-storage'), st('storage'), st('storage'), st('read-only-storage')].map((e, i) => ({ binding: i, ...e })) });
       const layout = dev.createPipelineLayout({ bindGroupLayouts: [GPU.bgl] });
       [GPU.trace, GPU.sum] = await Promise.all([
         dev.createComputePipelineAsync({ layout, compute: { module: mod, entryPoint: 'trace' } }),
@@ -5889,13 +5955,14 @@ var<workgroup> red: array<vec4<f32>, 64>;
   function tKey(geo) {
     if (geo._tk) return geo._tk;
     const mc = proj.mic;
-    return (geo._tk = JSON.stringify([geo.map((g) => g && [g.x, g.y, g.nx, g.ny, g.S, g.cp, g.cn]), geo.copies, geo.zc, geo.free, mc.x, mc.y, mc.ax, mc.ay, mc.z, micZAbs(), room, mc.scat, mc.order]));
+    return (geo._tk = JSON.stringify([geo.map((g) => g && [g.x, g.y, g.nx, g.ny, g.S, g.cp, g.cn]), geo.copies, geo.zc, geo.free, mc.x, mc.y, mc.ax, mc.ay, mc.z, micZAbs(), room, mc.scat, mc.order, mc.vol && mc.vol.on ? mc.vol : 0]));
   }
   const TCACHE = new Map(), TPEND = new Map();
   /** the GPU's answer for this geo at f, if it has one: { d: Float32Array, i: offset of radiator 0, nF } */
-  function roomCached(geo, f) {
+  function roomCached(geo, f, pt) {
     const L = TCACHE.get(tKey(geo)); if (!L) return null;
-    for (const e of L) { const fi = e.fIndex.get(f); if (fi != null) return { d: e.data, fi, nF: e.nF }; }
+    const pk = ptKey(pt);
+    for (const e of L) { const fi = e.fIndex.get(f), mi = e.pIndex.get(pk); if (fi != null && mi != null) return { d: e.data, fi, nF: e.nF, base: mi * e.nR * e.nF * 4 }; }
     return null;
   }
   /** per surface at f: its reflection at each angle bin (cos), to each power (bounces) */
@@ -5916,26 +5983,27 @@ var<workgroup> red: array<vec4<f32>, 64>;
   }
   /** start (or join) the GPU job for this geo over freqs; 'ready' when it's cached, 'pending' while it runs (cb runs after),
    *  'cpu' when there's no GPU to use */
-  function gpuRoom(geo, freqs, cb) {
+  function gpuRoom(geo, freqs, cb, ptsIn) {
     if (!gpuWanted() || !room) return 'cpu';
-    const key = tKey(geo), L = TCACHE.get(key);
-    if (L && L.some((e) => freqs.every((f) => e.fIndex.has(f)))) return 'ready';
-    const jk = key + '|' + freqs.length + ':' + freqs[0] + ':' + freqs[freqs.length - 1];
+    const pts = ptsIn || micPts() || [null], pks = pts.map(ptKey), key = tKey(geo), L = TCACHE.get(key);
+    if (L && L.some((e) => freqs.every((f) => e.fIndex.has(f)) && pks.every((k) => e.pIndex.has(k)))) return 'ready';
+    const jk = key + '|' + freqs.length + ':' + freqs[0] + ':' + freqs[freqs.length - 1] + '|' + pks.length + ':' + pks[0];
     if (TPEND.has(jk)) { TPEND.get(jk).push(cb); return 'pending'; }
     TPEND.set(jk, [cb]);
     const t0 = performance.now();
-    gpuRun(geo, freqs).then((data) => {
+    gpuRun(geo, freqs, pts).then((data) => {
       if (data) {
         if (TCACHE.size > 12) TCACHE.delete(TCACHE.keys().next().value);
-        const arr = TCACHE.get(key) || []; arr.push({ data, nF: freqs.length, fIndex: new Map(freqs.map((f, i) => [f, i])) }); TCACHE.set(key, arr);
-        GPU.last = `${freqs.length} frequencies in ${(performance.now() - t0).toFixed(0)} ms`;
+        const arr = TCACHE.get(key) || []; arr.push({ data, nF: freqs.length, nR: geo.length, fIndex: new Map(freqs.map((f, i) => [f, i])), pIndex: new Map(pks.map((k, i) => [k, i])) }); TCACHE.set(key, arr);
+        GPU.last = `${freqs.length} frequencies${pts.length > 1 ? ` × ${pts.length} mic points` : ''} in ${(performance.now() - t0).toFixed(0)} ms`;
       } else GPU.ok = false;
       const cbs = TPEND.get(jk) || []; TPEND.delete(jk); cbs.forEach((f) => { try { f(); } catch (e) { console.warn(e); } });
     });
     return 'pending';
   }
-  async function gpuRun(geo, freqs) {
+  async function gpuRun(geo, freqs, ptsIn) {
     try {
+      const mcp = proj.mic, mics = (ptsIn || [null]).map((p) => p || { x: mcp.x, y: mcp.y, z: micZAbs() });
       const rm = room, mc = proj.mic, c = HC.AIR.c, nF = freqs.length, nR = geo.length, mz = micZAbs();
       const order = +mc.order || 16, N = Math.ceil(order / 2), a0 = -rm.Wr / 2;
       const r0 = Math.hypot(mc.x - mc.ax, mc.y - mc.ay, mc.z || 0) / 1000;
@@ -5976,22 +6044,31 @@ var<workgroup> red: array<vec4<f32>, 64>;
         ['floor', 'ceil', 'wall', 'sides'].forEach((sf, s) => { fq[o + 2 + s] = zOf(alphaOf(rm.mat[sf], f)); });
         if (nPanel) panelRs(rm, f).forEach((z, q) => { cplx[(fi * nPanel + q) * 2] = z.r; cplx[(fi * nPanel + q) * 2 + 1] = z.i; });
       });
-      const par = new ArrayBuffer(96), pU = new Uint32Array(par), pF = new Float32Array(par);
-      [nR, nF, nSrc, nPanel, blocks.length, panOff, blkOff, radOff, nRec, N, order, (rm.wall ? 1 : 0) | (rm.floor ? 2 : 0) | (rm.ceil ? 4 : 0) | (rm.sides ? 8 : 0)].forEach((v, k) => { pU[k] = v; });
-      [rm.xw, rm.side || 1, rm.yf, rm.yc, rm.H, rm.Wr, mc.x, mc.y, mz, r0, c, geo.free].forEach((v, k) => { pF[12 + k] = v; });
       const dev = GPU.dev, U = GPUBufferUsage;
       const buf = (arr, usage = U.STORAGE) => { const b = dev.createBuffer({ size: Math.max(16, Math.ceil(arr.byteLength / 16) * 16), usage: usage | U.COPY_DST }); dev.queue.writeBuffer(b, 0, arr); return b; };
-      const outSize = nR * nF * 16;
-      const recs = dev.createBuffer({ size: nRec * GPU_RS * 4, usage: U.STORAGE });
-      const out = dev.createBuffer({ size: outSize, usage: U.STORAGE | U.COPY_SRC }), read = dev.createBuffer({ size: outSize, usage: U.MAP_READ | U.COPY_DST });
-      const bufs = [buf(par, U.UNIFORM), buf(fq), buf(sb), buf(scene), buf(cplx), buf(PIST32 || (PIST32 = Float32Array.from(PIST))), recs, out];
-      const bg = dev.createBindGroup({ layout: GPU.bgl, entries: bufs.map((b, i) => ({ binding: i, resource: { buffer: b } })) });
-      const enc = dev.createCommandEncoder();
-      let pass = enc.beginComputePass(); pass.setPipeline(GPU.trace); pass.setBindGroup(0, bg); pass.dispatchWorkgroups(Math.ceil(per / 64), nSrc); pass.end();
-      const nWG = nR * nF; pass = enc.beginComputePass(); pass.setPipeline(GPU.sum); pass.setBindGroup(0, bg); pass.dispatchWorkgroups(Math.min(nWG, 65535), Math.ceil(nWG / 65535)); pass.end();
-      enc.copyBufferToBuffer(out, 0, read, 0, outSize); dev.queue.submit([enc.finish()]);
-      await read.mapAsync(GPUMapMode.READ); const data = new Float32Array(read.getMappedRange().slice(0)); read.unmap();
-      bufs.forEach((b) => b.destroy()); read.destroy();
+      const common = [buf(fq), buf(sb), buf(scene), buf(cplx), buf(PIST32 || (PIST32 = Float32Array.from(PIST)))];
+      // as many mic points per pass as the traced paths fit in (about 100 MB of them)
+      const perMic = nRec * GPU_RS * 4, step = Math.max(1, Math.min(mics.length, Math.floor(1e8 / perMic))), data = new Float32Array(mics.length * nR * nF * 4);
+      for (let m0 = 0; m0 < mics.length; m0 += step) {
+        const ms = mics.slice(m0, m0 + step), nM = ms.length;
+        const par = new ArrayBuffer(112), pU = new Uint32Array(par), pF = new Float32Array(par);
+        [nR, nF, nSrc, nPanel, blocks.length, panOff, blkOff, radOff, nRec, N, order, (rm.wall ? 1 : 0) | (rm.floor ? 2 : 0) | (rm.ceil ? 4 : 0) | (rm.sides ? 8 : 0), nM, 0, 0, 0].forEach((v, k) => { pU[k] = v; });
+        [rm.xw, rm.side || 1, rm.yf, rm.yc, rm.H, rm.Wr, ms[0].x, ms[0].y, ms[0].z, r0, c, geo.free].forEach((v, k) => { pF[16 + k] = v; });
+        const mA = new Float32Array(nM * 4); ms.forEach((p, i) => { mA[i * 4] = p.x; mA[i * 4 + 1] = p.y; mA[i * 4 + 2] = p.z; });
+        const outSize = nM * nR * nF * 16;
+        const recs = dev.createBuffer({ size: nM * perMic, usage: U.STORAGE });
+        const out = dev.createBuffer({ size: outSize, usage: U.STORAGE | U.COPY_SRC }), read = dev.createBuffer({ size: outSize, usage: U.MAP_READ | U.COPY_DST });
+        const own = [buf(par, U.UNIFORM), recs, out, buf(mA)];
+        const bufs = [own[0], ...common, recs, out, own[3]];
+        const bg = dev.createBindGroup({ layout: GPU.bgl, entries: bufs.map((b, i) => ({ binding: i, resource: { buffer: b } })) });
+        const enc = dev.createCommandEncoder();
+        let pass = enc.beginComputePass(); pass.setPipeline(GPU.trace); pass.setBindGroup(0, bg); pass.dispatchWorkgroups(Math.ceil(per / 64), nSrc, nM); pass.end();
+        const nWG = nM * nR * nF; pass = enc.beginComputePass(); pass.setPipeline(GPU.sum); pass.setBindGroup(0, bg); pass.dispatchWorkgroups(Math.min(nWG, 65535), Math.ceil(nWG / 65535)); pass.end();
+        enc.copyBufferToBuffer(out, 0, read, 0, outSize); dev.queue.submit([enc.finish()]);
+        await read.mapAsync(GPUMapMode.READ); data.set(new Float32Array(read.getMappedRange().slice(0)), m0 * nR * nF * 4); read.unmap();
+        own.forEach((b) => b.destroy()); read.destroy();
+      }
+      common.forEach((b) => b.destroy());
       return data;
     } catch (e) { console.warn('GPU room', e); GPU.err = String(e && e.message || e); return null; }
   }
@@ -6010,9 +6087,16 @@ var<workgroup> red: array<vec4<f32>, 64>;
       <span class="surf"><label class="row" title="A wall behind the cabinets (the side away from the mic; the menu sets what it's made of), at this gap from the back of the furthest-back cabinet. You can also drag the wall in the drawing."><input type="checkbox" id="micWall" ${mc.wall ? 'checked' : ''}> Back wall, <input type="text" id="micGap" data-len="1" class="num" style="width:4.5em" value="${toU(room && room.wall ? room.gap : mc.gap || 0)}" ${mc.wall ? '' : 'disabled'}> ${USUF[unit()].trim()} behind ${esc(room && room.bottom ? room.bottom : 'the bottom cabinet')}</label><select class="matsel" data-mat="wall" title="What this surface is made of: sets how much it absorbs at each frequency">${Object.entries(MATERIALS).map(([k, M]) => `<option value="${k}" ${((mc.mat || {}).wall || 'sheetrock') === k ? 'selected' : ''} title="${M.tip}">${M.name}</option>`).join('')}</select></span>
       ${room && room.wall && room.held ? '<span class="note warn">A cabinet above sticks out further back, so the wall can\'t come closer.</span>' : ''}
       <span class="surf"><label class="row" title="A ceiling this high above the floor; the menu sets what it's made of. You can also drag the ceiling in the drawing. With the floor it makes a chain of reflections; the floor-to-ceiling mode is at 172 / height in m (Hz)."><input type="checkbox" id="micCeil" ${mc.ceil ? 'checked' : ''}> Ceiling <input type="text" id="micCeilH" data-len="1" class="num" style="width:4.5em" value="${toU(mc.ceilH || 3657.6)}" ${mc.ceil ? '' : 'disabled'}> ${USUF[unit()].trim()} up</label><select class="matsel" data-mat="ceil" title="What this surface is made of: sets how much it absorbs at each frequency">${Object.entries(MATERIALS).map(([k, M]) => `<option value="${k}" ${((mc.mat || {}).ceil || 'sheetrock') === k ? 'selected' : ''} title="${M.tip}">${M.name}</option>`).join('')}</select></span>
-      <div class="roomsl" title="Sideways from ${esc(subCab().name || 'the sub')}'s middle (the cabinet the mic is in front of): + toward the right-hand wall as you face the speakers from the mic.">${(() => { const sz = cabZ(subCab()), lo = room && room.sides ? -sz - room.Wr / 2 + 50 : -5000, hi = room && room.sides ? -sz + room.Wr / 2 - 50 : 5000, z = Math.max(lo, Math.min(hi, mc.z || 0)); return sliderRow('micZ', 'Mic off centre', z, Math.ceil(lo), Math.floor(hi), snapMode().step); })()}</div>
+      ${room && room.wall && room.floor ? `<label class="row" title="Average the response over a box of mic positions (a seat, a listening area) instead of one point: the energy mean over a grid of points in it (9 across x 9 deep x 3 high = 243 on the GPU; 2 x 2 x 2 on the CPU), with the cabinets added at each point first. The three sliders become from-to ranges; drag the mic to move the whole box."><input type="checkbox" id="micVol" ${volOn() ? 'checked' : ''}> Average over a volume</label>` : ''}
+      ${volOn() ? (() => {
+        const v = mc.vol, sz = cabZ(subCab()), zlo = room.sides ? -sz - room.Wr / 2 + 50 : -5000, zhi = room.sides ? -sz + room.Wr / 2 - 50 : 5000, dhi = Math.max(6096, Math.ceil((room.L || 0) + 1524), Math.ceil(v.d[1])), hhi = room.ceil ? Math.floor(room.H) : Math.max(3048, Math.ceil(v.h[1]));
+        return `<div class="roomsl" title="Sideways from ${esc(subCab().name || 'the sub')}'s middle: from, to (+ toward the right-hand wall as you face the speakers from the mic).">${rangeRow('volZ', 'Mic off centre', v.z[0], v.z[1], Math.ceil(zlo), Math.floor(zhi), snapMode().step)}</div>
+          <div class="roomsl" title="Out from the back wall toward the listening side: from, to.">${rangeRow('volD', 'Mic from back wall', v.d[0], v.d[1], 0, dhi, snapMode().step)}</div>
+          <div class="roomsl" title="Above the floor: from, to (seated ears are about 3.5–4 ft, standing about 5–5.5 ft).">${rangeRow('volH', 'Mic height', v.h[0], v.h[1], 0, hhi, snapMode().step)}</div>`;
+      })() : `      <div class="roomsl" title="Sideways from ${esc(subCab().name || 'the sub')}'s middle (the cabinet the mic is in front of): + toward the right-hand wall as you face the speakers from the mic.">${(() => { const sz = cabZ(subCab()), lo = room && room.sides ? -sz - room.Wr / 2 + 50 : -5000, hi = room && room.sides ? -sz + room.Wr / 2 - 50 : 5000, z = Math.max(lo, Math.min(hi, mc.z || 0)); return sliderRow('micZ', 'Mic off centre', z, Math.ceil(lo), Math.floor(hi), snapMode().step); })()}</div>
       ${room && room.wall ? (() => { const into = -(room.side || 1), dv = Math.max(0, into * (mc.x - room.xw)), hi = Math.max(6096, Math.ceil((room.L || 0) + 1524), Math.ceil(dv)); return `<div class="roomsl" title="Out from the back wall toward the listening side (the same as dragging the mic left or right in the drawing).">${sliderRow('micD', 'Mic from back wall', dv, 0, hi, snapMode().step)}</div>`; })() : ''}
       ${room && room.floor ? (() => { const hv = Math.max(0, mc.y - room.yf), hi = room.ceil ? Math.floor(room.H) : Math.max(3048, Math.ceil(hv)); return `<div class="roomsl" title="Above the floor: seated ears are about 3.5–4 ft, standing about 5–5.5 ft (the same as dragging the mic up or down).">${sliderRow('micH', 'Mic height', Math.min(hv, hi), 0, hi, snapMode().step)}</div>`; })() : ''}
+`}
       <span class="surf"><label class="row" title="The most reflections any one path to the mic takes (each off a wall, the floor, the ceiling or a panel). More is more complete and slower; with the room open at the far end, 8 to 16 is usually plenty.">Bounces <select id="micOrder">${[1, 2, 4, 8, 16].map((v) => `<option value="${v}" ${(+mc.order || 16) === v ? 'selected' : ''}>${v}</option>`).join('')}</select></label></span>
       <span class="surf"><label class="row" title="${GPU.ok ? 'Sum the room on the graphics card (WebGPU): every path at every frequency at once' : 'No WebGPU in this browser' + (GPU.err ? ' (' + esc(GPU.err) + ')' : '') + ': the room is summed on the CPU'}"><input type="checkbox" id="micGpu" ${UI.gpu !== false ? 'checked' : ''} ${GPU.ok ? '' : 'disabled'}> GPU</label><span class="note">${GPU.ok ? (UI.gpu !== false ? `on the GPU${GPU.last ? ': ' + GPU.last : ''}` : 'on the CPU') : GPU.ok === false ? 'CPU (no WebGPU here)' : ''}</span></span>
       <span class="surf"><label class="row" title="How much the room's surfaces scatter sound instead of mirroring it (furniture, trim, uneven walls): each bounce sends that share off in all directions, more at higher frequencies, and it comes back as a smooth background that fills the deepest dips. Bare walls 0.1, furnished 0.3, cluttered 0.5 at the top.">Scattering <select id="micScat">${Object.entries(SCATTER).map(([k2, S]) => `<option value="${k2}" ${((mc.scat || 'furnished') === k2) ? 'selected' : ''}>${S.name}</option>`).join('')}</select></label></span>
@@ -6045,6 +6129,33 @@ var<workgroup> red: array<vec4<f32>, 64>;
       r.onchange = () => { roomHold = false; simulate(); if (key === 'off') LS.set('shl.design', JSON.stringify(design)); saveProject(); };
       if (t) t.onchange = () => { const v = parseL(t.value); if (isFinite(v)) setv(v); simulate(); if (key === 'off') LS.set('shl.design', JSON.stringify(design)); saveProject(); draw(); };
     }
+    if ($('micVol')) $('micVol').onchange = (e) => {   // a box around where the mic is now: 4 ft across, 4 ft deep, 2 ft high
+      const mc = proj.mic;
+      if (e.target.checked && room) {
+        if (!mc.vol) {
+          const into = -(room.side || 1), dv = Math.max(0, into * (mc.x - room.xw)), hv = Math.max(0, mc.y - room.yf), zv = mc.z || 0, Hh = room.ceil ? room.H : 1e9;
+          mc.vol = { z: [zv - 609.6, zv + 609.6], d: [Math.max(0, dv - 609.6), dv + 609.6], h: [Math.max(0, hv - 304.8), Math.min(Hh, hv + 304.8)] };
+        }
+        mc.vol.on = true; volCentre();
+      } else if (mc.vol) mc.vol.on = false;
+      roomUpdate(); simulate(); saveProject(); draw();
+    };
+    for (const [id, key] of [['volZ', 'z'], ['volD', 'd'], ['volH', 'h']]) {   // from-to: the volume's ranges
+      const A = $(id + 'A'), B = $(id + 'B'), At = $(id + 'A_t'), Bt = $(id + 'B_t'); if (!A || !B) continue;
+      const min = +A.min, max = +A.max, fill = A.parentElement.querySelector('.fill');
+      const paint = () => { const pc = (v) => 100 * (v - min) / ((max - min) || 1); fill.style.left = pc(+A.value) + '%'; fill.style.width = Math.max(0, pc(+B.value) - pc(+A.value)) + '%'; };
+      const set = (lo, hi) => {
+        lo = Math.max(min, Math.min(max, lo)); hi = Math.max(min, Math.min(max, hi)); if (lo > hi) [lo, hi] = [hi, lo];
+        proj.mic.vol[key] = [lo, hi]; volCentre(); roomUpdate();
+        A.value = lo; B.value = hi; if (At) At.value = toU(lo); if (Bt) Bt.value = toU(hi); paint();
+      };
+      for (const r of [A, B]) r.onpointerdown = () => { roomHold = true; };
+      A.oninput = () => { set(Math.min(+A.value, +B.value), +B.value); micLive(); };
+      B.oninput = () => { set(+A.value, Math.max(+A.value, +B.value)); micLive(); };
+      A.onchange = B.onchange = () => { roomHold = false; simulate(); saveProject(); };
+      if (At) At.onchange = () => { const v = parseL(At.value); if (isFinite(v)) set(v, +B.value); simulate(); saveProject(); draw(); };
+      if (Bt) Bt.onchange = () => { const v = parseL(Bt.value); if (isFinite(v)) set(+A.value, v); simulate(); saveProject(); draw(); };
+    }
     if ($('micCeil')) $('micCeil').onchange = (e) => { proj.mic.ceil = e.target.checked; simulate(); saveProject(); draw(); };
     if ($('micCeilH')) $('micCeilH').onchange = (e) => { const v = parseL(e.target.value); if (isFinite(v) && v >= 300) proj.mic.ceilH = v; simulate(); saveProject(); draw(); };
     if ($('micGap')) $('micGap').onchange = (e) => { const v = parseL(e.target.value); if (isFinite(v) && v >= 0) proj.mic.gap = v; simulate(); saveProject(); draw(); };
@@ -6063,7 +6174,11 @@ var<workgroup> red: array<vec4<f32>, 64>;
         const P = d.power > 0 ? d.power : 1, k = Math.sqrt(P * Z2) / (A2.net.eg || 2.83);   // its own amp: P watts into Z2
         const geo = micOn() ? radGeo(d, A2, P2) : null;
         if (geo && room && gpuRoom(geo, FREQS, () => { cabResp.delete(key); simulate(); }) === 'pending') return lastResp.get(d) || null;   // not cached: the GPU calls back
-        out = { H: FREQS.map((f) => { const s2 = HC.solveAt(P2, f); return HC.scl(HC.mul(geo ? micP(s2, geo, f) : HC.scl(s2.pff, copiesOf(d)), HC.dspH(dsp, f)), k); }), P };
+        const vpts = geo && room ? micPts() : null;
+        if (vpts) {   // each mic point, then averaged
+          const Hpts = FREQS.map((f) => { const s2 = HC.solveAt(P2, f), D = HC.dspH(dsp, f); return vpts.map((pt) => HC.scl(HC.mul(micP(s2, geo, f, pt), D), k)); });
+          out = { H: Hpts.map(rmsC), Hpts, P };
+        } else out = { H: FREQS.map((f) => { const s2 = HC.solveAt(P2, f); return HC.scl(HC.mul(geo ? micP(s2, geo, f) : HC.scl(s2.pff, copiesOf(d)), HC.dspH(dsp, f)), k); }), P };
       }
     } catch (e) { console.warn('cabinet', d.name, e); out = null; } finally { design = keep; designLive = null; }
     if (cabResp.size > 20) cabResp.clear();
@@ -6076,12 +6191,17 @@ var<workgroup> red: array<vec4<f32>, 64>;
     if (proj.cabs.length < 2 || (R && !proj.stack)) return [];
     const ka = kAmp(), out = [], fx = R ? R.f : FREQS, sum = R && R.H && !design.hidden ? R.H.map((h) => HC.scl(h, ka)) : FREQS.map(() => ({ r: 0, i: 0 })); let k = 0;   // every cabinet at its own power
     const up = (a) => a;
+    let PT = null;   // with a mic volume: per frequency, per mic point, the cabinets added up
+    const addPts = (Hp, sc) => { if (!Hp) return; if (!PT) PT = Hp.map((a) => a.map(() => ({ r: 0, i: 0 }))); if (PT[0].length !== Hp[0].length) return; Hp.forEach((a, j) => a.forEach((h, q) => { PT[j][q] = HC.add(PT[j][q], HC.scl(h, sc)); })); };
+    if (R && R.Hpts && !design.hidden) addPts(R.Hpts, ka);
     proj.cabs.forEach((d, i) => {
       if (i === proj.active || !d || d.hidden) return;
       const r = respOf(d); if (!r) return;
       r.H.forEach((h, j) => { sum[j] = HC.add(sum[j], h); });
+      if (r.Hpts) addPts(r.Hpts, 1);
       out.push({ x: fx, y: up(r.H.map((h) => 20 * Math.log10(HC.abs(h) / 2e-5 + 1e-20))), color: STACK_COL[k++ % STACK_COL.length], width: 1.6, label: `${d.name || 'Cabinet ' + (i + 1)} (${fmtW(r.P)})` });
     });
+    if (PT) PT.forEach((a, j) => { sum[j] = rmsC(a); });   // the stack averaged over the volume, point by point
     if (out.length > (R ? 0 : 1)) out.push({ x: fx, y: up(sum.map((h) => 20 * Math.log10(HC.abs(h) / 2e-5 + 1e-20))), color: C.ink || C.text || '#888', width: 2.6, label: 'Stack: all cabinets together' });
     return out;
   }
@@ -6195,6 +6315,10 @@ var<workgroup> red: array<vec4<f32>, 64>;
     const pj = JSON.parse(LS.get('shl.project') || 'null');
     if (pj && pj.mic && typeof pj.mic === 'object') proj.mic = Object.assign({ auto: true, on: true, floor: true, wall: true, gap: 0, ceil: true, ceilH: 3657.6, sides: true, roomW: 4876.8, z: 0, mat: { floor: 'hardwood', ceil: 'sheetrock', wall: 'sheetrock', sides: 'sheetrock' }, panels: [] }, pj.mic);
     if (pj && Array.isArray(pj.meas)) proj.meas = pj.meas;
+    // the project was saved but not the cabinet on screen (a first visit where only the mic or room changed): that cabinet
+    // is the shipped project's, so take it from there rather than the single-cabinet default
+    if (!saved && pj && Array.isArray(pj.cabs) && pj.cabs[pj.active] === null && DEF && DEF.project && DEF.project.cabs && DEF.project.cabs[pj.active] && (pj.names || [])[pj.active] === DEF.project.cabs[pj.active].name)
+      design = Object.assign(baseDesign('Untitled'), JSON.parse(JSON.stringify(DEF.project.cabs[pj.active])));
     if (!saved && !pj && DEF && DEF.project && Array.isArray(DEF.project.cabs) && DEF.project.cabs.length) {   // a first visit: the shipped project (Room sim 6th order)
       const dp = JSON.parse(JSON.stringify(DEF.project));
       proj.cabs = dp.cabs.map((c) => Object.assign(baseDesign('Cabinet'), c)); proj.active = Math.max(0, Math.min(proj.cabs.length - 1, dp.active || 0)); proj.stack = dp.stack !== false;
@@ -6227,7 +6351,9 @@ var<workgroup> red: array<vec4<f32>, 64>;
   gpuInit();
   regenAutoPaths();   // a design saved or shipped without its paths (the default project) gets them before the first solve
   analyse(); resize(); renderCabTabs();
-  window.SHL = { stack: () => stackSeries(), quantizeBuild, quantizeIn, get design() { return design; }, get A() { return A; }, get R() { return R; }, get proj() { return proj; }, get room() { return room; }, roomUpdate, switchCab, addCab, cabGeo, micZAbs, subCab, bounceHits, chain, changed, w2s, s2w, hit: (x, y) => hit(...s2w(x, y)), moveDriverTo, driverHits, get drag() { return drag; },
+  window.SHL = { stack: () => stackSeries(), quantizeBuild, quantizeIn, get design() { return design; }, get A() { return A; }, get R() { return R; }, get proj() { return proj; }, get room() { return room; }, roomUpdate, switchCab, addCab, cabGeo, micZAbs, subCab, bounceHits, chain, micPts, volOn, changed,
+    /** test: one frequency at some of the volume's points, from the GPU's cache and from the CPU */
+    micTest: (f, idxs) => { const Pp = HC.prepare(A.net), s = HC.solveAt(Pp, f), pts = micPts(); return idxs.map((i) => { const pt = pts[i], g = micP(s, curGeo, f, pt), keep = UI.gpu; UI.gpu = false; const c = micP(s, curGeo, f, pt); UI.gpu = keep; return { i, gpu: g, cpu: c }; }); }, w2s, s2w, hit: (x, y) => hit(...s2w(x, y)), moveDriverTo, driverHits, get drag() { return drag; },
     makePreset,   // the built-in designs, for other local tools (the 3D Modeler lists and opens them)
     UI, runCmd, setControls, setLayout, get sel() { return sel; }, set sel(v) { sel = v; refreshSide(); draw(); }, get cmd() { return cmd; }, get view3d() { return VPS.map((v) => ({ id: v.id, v3: v.v3 })); } };
 })();
