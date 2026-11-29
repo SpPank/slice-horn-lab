@@ -2862,7 +2862,7 @@
     if (!R) {   // this cabinet has no driver (an absorber, say): show the others as the mic hears them
       if (tab !== 'spl' || proj.cabs.length < 2) return null;
       const st = stackSeries(), [f0, f1] = fRange(); if (!st.length) return null;
-      const all = [...st, ...measSeries()]; if (UI.smooth) all.forEach((q) => { q.y = smoothDb(q.x, q.y, UI.smooth); });
+      const all = [...st, ...measSeries()]; if (UI.smooth) all.forEach((q) => smoothSeries(q, UI.smooth));
       return { xlog: true, xmin: f0, xmax: f1, series: all, yLabel: `dB SPL at the mic: the other cabinets (this one has no driver)${UI.smooth ? `, 1/${UI.smooth} octave smoothed` : ''}` };
     }
     const f = R.f, [f0, f1] = fRange();
@@ -2875,7 +2875,8 @@
       const stk = stackSeries(); if (stk.length) { base.series[0].label = `${design.name || 'This cabinet'} (${fmtW(pw())})`; base.series.push(...stk); }
       overlays().forEach((p) => base.series.unshift({ x: p.f, y: up(p.spl), color: p.col, dash: p.dash, width: 1.4, label: p.name }));
       base.series.push(...measSeries());
-      if (UI.smooth) { base.series.forEach((q) => { q.y = smoothDb(q.x, q.y, UI.smooth); }); base.yLabel += `, 1/${UI.smooth} octave smoothed`; }
+      if (R.Hpts && !base.series.some((q) => q.band)) base.series.push(volSpread(R.Hpts, f, up(R.spl), C.accent));   // no stack: this cabinet's spread over the volume
+      if (UI.smooth) { base.series.forEach((q) => smoothSeries(q, UI.smooth)); base.yLabel += `, 1/${UI.smooth} octave smoothed`; }
       if (design.target && design.target.pts.length >= 2) {
         const [tl, th] = targetBand(), tf = HC.logFreqs(tl, th, 60);
         const toff = tdrag ? tdrag.off : targetOffset() + dB;
@@ -3002,7 +3003,7 @@
     let ymin = cfg.ymin, ymax = cfg.ymax;
     if (ymin == null || ymax == null) {
       let lo = Infinity, hi = -Infinity;
-      for (const s of cfg.series) s.x.forEach((x, i) => { if (x >= cfg.xmin && x <= cfg.xmax && isFinite(s.y[i])) { lo = Math.min(lo, s.y[i]); hi = Math.max(hi, s.y[i]); } });
+      for (const s of cfg.series) s.x.forEach((x, i) => { if (x >= cfg.xmin && x <= cfg.xmax && isFinite(s.y[i])) { lo = Math.min(lo, s.band ? s.lo[i] : s.y[i]); hi = Math.max(hi, s.band ? s.hi[i] : s.y[i]); } });
       (cfg.hlines || []).forEach((h) => { hi = Math.max(hi, h.y * 1.1); });
       if (!isFinite(lo)) { lo = 0; hi = 1; }
       if (ymin == null) ymin = lo - (hi - lo) * 0.05; if (ymax == null) ymax = hi + (hi - lo) * 0.08 + 1e-9;
@@ -3031,7 +3032,14 @@
       if (s2.zero) { c.strokeStyle = s2.color; c.globalAlpha = 0.35; c.setLineDash([2, 4]); c.lineWidth = 1; c.beginPath(); c.moveTo(L, Y2(0)); c.lineTo(L + pw, Y2(0)); c.stroke(); c.globalAlpha = 1; }
       c.strokeStyle = s2.color; c.lineWidth = s2.width || 1; c.setLineDash(s2.dash || [2, 3]); c.beginPath(); let st = false; s2.x.forEach((x, i) => { if (x < cfg.xmin || x > cfg.xmax) return; const px = X(x), py = Y2(s2.y[i]); st ? c.lineTo(px, py) : c.moveTo(px, py); st = true; }); c.stroke(); c.setLineDash([]);
     }
+    for (const s of cfg.series) if (s.band) {   // a spread: shaded between its low and high edges
+      const idx = s.x.map((x, i) => i).filter((i) => s.x[i] >= cfg.xmin * 0.98 && s.x[i] <= cfg.xmax * 1.02 && isFinite(s.lo[i]) && isFinite(s.hi[i]));
+      if (idx.length < 2) continue;
+      c.beginPath(); idx.forEach((i, k) => (k ? c.lineTo(X(s.x[i]), Y(s.hi[i])) : c.moveTo(X(s.x[i]), Y(s.hi[i])))); idx.slice().reverse().forEach((i) => c.lineTo(X(s.x[i]), Y(s.lo[i]))); c.closePath();
+      c.fillStyle = rgba(s.color, 0.16); c.fill();
+    }
     for (const s of cfg.series) {
+      if (s.band) continue;
       c.strokeStyle = s.color; c.lineWidth = s.width || 1.5; c.setLineDash(s.dash || []); c.beginPath(); let st = false;
       s.x.forEach((x, i) => { const y = s.y[i]; if (x < cfg.xmin * 0.98 || x > cfg.xmax * 1.02 || !isFinite(y)) { st = false; return; } const px = X(x), py = Y(y); st ? c.lineTo(px, py) : c.moveTo(px, py); st = true; });
       c.stroke(); c.setLineDash([]);
@@ -3057,7 +3065,7 @@
       const px = chartHover.x; c.strokeStyle = C.muted; c.lineWidth = 1; c.beginPath(); c.moveTo(px + 0.5, Tp); c.lineTo(px + 0.5, Tp + ph); c.stroke();
       const xv = cfg.xlog ? cfg.xmin * Math.pow(cfg.xmax / cfg.xmin, (px - L) / pw) : cfg.xmin + (px - L) / pw * (cfg.xmax - cfg.xmin);
       const lines = [`${cfg.xlog ? xv.toFixed(xv < 100 ? 1 : 0) + ' Hz' : xv.toFixed(1) + ' ' + (cfg.xLabel || '')}`];
-      for (const s of cfg.series.slice().reverse()) { let bi = 0, bd = Infinity; s.x.forEach((x, i) => { const d = Math.abs(x - xv); if (d < bd) { bd = d; bi = i; } }); const v = s.y[bi]; if (isFinite(v)) { lines.push(`${s.label}: ${Math.abs(v) >= 100 ? v.toFixed(1) : v.toFixed(2)}${s.over && tab === 'spl' ? ` · ${(s.over[bi] * R.Xmax).toFixed(1)} mm${s.over[bi] > 1 ? ' OVER' : ''}` : ''}`); const py = Y(v); if (py >= Tp && py <= Tp + ph) { c.fillStyle = s.color; c.beginPath(); c.arc(px, py, 3, 0, 7); c.fill(); } } }
+      for (const s of cfg.series.slice().reverse()) { let bi = 0, bd = Infinity; s.x.forEach((x, i) => { const d = Math.abs(x - xv); if (d < bd) { bd = d; bi = i; } }); const v = s.y[bi]; if (s.band) { if (isFinite(s.sd[bi])) lines.push(`Spread over the volume: ±${s.sd[bi].toFixed(1)} dB`); continue; } if (isFinite(v)) { lines.push(`${s.label}: ${Math.abs(v) >= 100 ? v.toFixed(1) : v.toFixed(2)}${s.over && tab === 'spl' ? ` · ${(s.over[bi] * R.Xmax).toFixed(1)} mm${s.over[bi] > 1 ? ' OVER' : ''}` : ''}`); const py = Y(v); if (py >= Tp && py <= Tp + ph) { c.fillStyle = s.color; c.beginPath(); c.arc(px, py, 3, 0, 7); c.fill(); } } }
       if (cfg.series2 && cfg.series2.unit) { const s2 = cfg.series2; let bi = 0, bd = Infinity; s2.x.forEach((x, i) => { const d = Math.abs(Math.log(x / xv)); if (d < bd) { bd = d; bi = i; } }); const v = s2.y[bi]; lines.push(`${s2.label}: ${v >= 0 ? '+' : ''}${v.toFixed(1)}${s2.unit}`); const py = Tp + (1 - (v - s2.min) / (s2.max - s2.min)) * ph; if (py >= Tp && py <= Tp + ph) { c.fillStyle = s2.color; c.beginPath(); c.arc(px, py, 3, 0, 7); c.fill(); } }
       c.font = `11px ${C.mono}`; const w = Math.max(...lines.map((l) => c.measureText(l).width)) + 12, h = lines.length * 15 + 6;
       const bx = px + 10 + w > L + pw ? px - 10 - w : px + 10;
@@ -5429,6 +5437,19 @@
   }
   const ptKey = (pt) => (pt ? pt.k || `${pt.x.toFixed(1)},${pt.y.toFixed(1)},${pt.z.toFixed(1)}` : 'c');
   /** the average over the volume's points: the energy mean, carrying the middle point's phase */
+  /** how much the level varies over the volume's points: per frequency, the standard deviation of their levels (dB),
+   *  drawn as a band of +-1 sigma around the averaged curve y */
+  function volSpread(P, x, y, color) {
+    const sd = P.map((a) => { const L = a.map((p) => 10 * Math.log10(p.r * p.r + p.i * p.i + 1e-30)), m = L.reduce((u, v) => u + v, 0) / L.length; return Math.sqrt(L.reduce((u, v) => u + (v - m) * (v - m), 0) / L.length); });
+    return { x, y: y.slice(), sd, lo: y.map((v, i) => v - sd[i]), hi: y.map((v, i) => v + sd[i]), band: true, color, label: 'Spread over the volume (±1 std dev)', key: 'volspread' };
+  }
+  /** a plain moving average over 1/N octave (for a spread that's smoothed along with its curve) */
+  function smoothLin(x, v, N) {
+    if (!N) return v; const half = Math.pow(2, 1 / (2 * N)), out = new Array(v.length); let lo = 0, hi = 0, acc = 0, cnt = 0;
+    for (let i = 0; i < x.length; i++) { const a = x[i] / half, b = x[i] * half; while (hi < x.length && x[hi] <= b) { acc += v[hi]; cnt++; hi++; } while (lo < hi && x[lo] < a) { acc -= v[lo]; cnt--; lo++; } out[i] = cnt ? acc / cnt : v[i]; }
+    return out;
+  }
+  const smoothSeries = (q, N) => { q.y = smoothDb(q.x, q.y, N); if (q.band) { q.sd = smoothLin(q.x, q.sd, N); q.lo = q.y.map((v, i) => v - q.sd[i]); q.hi = q.y.map((v, i) => v + q.sd[i]); } };
   function rmsC(ps) {
     let e = 0; for (const p of ps) e += p.r * p.r + p.i * p.i;
     const m = Math.sqrt(e / ps.length), c = ps[ps.length >> 1], cm = HC.abs(c);
@@ -6178,7 +6199,7 @@ var<workgroup> red: array<vec4<f32>, 64>;
   /** another cabinet's pressure response (with its own DSP and drive), on the same frequencies as R. Cached. */
   const cabResp = new Map(), lastResp = new WeakMap();
   function respOf(d) {
-    const key = JSON.stringify(d) + pwrRef + (micOn() ? JSON.stringify([proj.mic, room, micZAbs()]) : '')   /* every mic and room setting: a change to any of them re-solves the other cabinets */; if (cabResp.has(key)) return cabResp.get(key);
+    const key = JSON.stringify(d) + pwrRef + (micOn() ? JSON.stringify([proj.mic, room, micZAbs(), volOn() ? (micPts() || []).length : 0]) : '')   /* every mic and room setting: a change to any of them re-solves the other cabinets */; if (cabResp.has(key)) return cabResp.get(key);
     const keep = design; let out = null;
     try {
       designLive = keep; design = d;   // driver lookups (custom drivers) read the design on screen
@@ -6207,17 +6228,22 @@ var<workgroup> red: array<vec4<f32>, 64>;
     const ka = kAmp(), out = [], fx = R ? R.f : FREQS, sum = R && R.H && !design.hidden ? R.H.map((h) => HC.scl(h, ka)) : FREQS.map(() => ({ r: 0, i: 0 })); let k = 0;   // every cabinet at its own power
     const up = (a) => a;
     let PT = null;   // with a mic volume: per frequency, per mic point, the cabinets added up
-    const addPts = (Hp, sc) => { if (!Hp) return; if (!PT) PT = Hp.map((a) => a.map(() => ({ r: 0, i: 0 }))); if (PT[0].length !== Hp[0].length) return; Hp.forEach((a, j) => a.forEach((h, q) => { PT[j][q] = HC.add(PT[j][q], HC.scl(h, sc)); })); };
+    let ptBad = false;   // a cabinet without the same points (not worked out yet): fall back to the plain sum
+    const addPts = (Hp, sc) => { if (!Hp) { ptBad = true; return; } if (!PT) PT = Hp.map((a) => a.map(() => ({ r: 0, i: 0 }))); if (PT[0].length !== Hp[0].length) { ptBad = true; return; } Hp.forEach((a, j) => a.forEach((h, q) => { PT[j][q] = HC.add(PT[j][q], HC.scl(h, sc)); })); };
     if (R && R.Hpts && !design.hidden) addPts(R.Hpts, ka);
     proj.cabs.forEach((d, i) => {
       if (i === proj.active || !d || d.hidden) return;
       const r = respOf(d); if (!r) return;
       r.H.forEach((h, j) => { sum[j] = HC.add(sum[j], h); });
-      if (r.Hpts) addPts(r.Hpts, 1);
+      if (volOn()) addPts(r.Hpts, 1);
       out.push({ x: fx, y: up(r.H.map((h) => 20 * Math.log10(HC.abs(h) / 2e-5 + 1e-20))), color: STACK_COL[k++ % STACK_COL.length], width: 1.6, label: `${d.name || 'Cabinet ' + (i + 1)} (${fmtW(r.P)})` });
     });
+    if (PT && ptBad) PT = null;
     if (PT) PT.forEach((a, j) => { sum[j] = rmsC(a); });   // the stack averaged over the volume, point by point
-    if (out.length > (R ? 0 : 1)) out.push({ x: fx, y: up(sum.map((h) => 20 * Math.log10(HC.abs(h) / 2e-5 + 1e-20))), color: C.ink || C.text || '#888', width: 2.6, label: 'Stack: all cabinets together' });
+    if (out.length > (R ? 0 : 1)) {
+      out.push({ x: fx, y: up(sum.map((h) => 20 * Math.log10(HC.abs(h) / 2e-5 + 1e-20))), color: C.ink || C.text || '#888', width: 2.6, label: 'Stack: all cabinets together' });
+      if (PT) out.push(volSpread(PT, fx, out[out.length - 1].y, C.ink || C.text || '#888'));   // how much the stack varies over the volume
+    }
     return out;
   }
 
@@ -6366,7 +6392,7 @@ var<workgroup> red: array<vec4<f32>, 64>;
   gpuInit();
   regenAutoPaths();   // a design saved or shipped without its paths (the default project) gets them before the first solve
   analyse(); resize(); renderCabTabs();
-  window.SHL = { stack: () => stackSeries(), quantizeBuild, quantizeIn, get design() { return design; }, get A() { return A; }, get R() { return R; }, get proj() { return proj; }, get room() { return room; }, roomUpdate, switchCab, addCab, cabGeo, micZAbs, subCab, bounceHits, chain, micPts, volOn, changed,
+  window.SHL = { stack: () => stackSeries(), quantizeBuild, quantizeIn, get design() { return design; }, get A() { return A; }, get R() { return R; }, get proj() { return proj; }, get room() { return room; }, roomUpdate, switchCab, addCab, cabGeo, micZAbs, subCab, bounceHits, chain, micPts, volOn, respOf, changed,
     /** test: one frequency at some of the volume's points, from the GPU's cache and from the CPU */
     micTest: (f, idxs) => { const Pp = HC.prepare(A.net), s = HC.solveAt(Pp, f), pts = micPts(); return idxs.map((i) => { const pt = pts[i], g = micP(s, curGeo, f, pt), keep = UI.gpu; UI.gpu = false; const c = micP(s, curGeo, f, pt); UI.gpu = keep; return { i, gpu: g, cpu: c }; }); }, w2s, s2w, hit: (x, y) => hit(...s2w(x, y)), moveDriverTo, driverHits, get drag() { return drag; },
     makePreset,   // the built-in designs, for other local tools (the 3D Modeler lists and opens them)
