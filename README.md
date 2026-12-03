@@ -20,7 +20,7 @@ To start something new, pick from **Start from — preset —**:
 
 | Preset | What it is |
 |---|---|
-| **Default project** | The 18" tapped horn variant the app opens with (B&C 18DS115). |
+| **18in Tapped Horn** | Our own 18" tapped horn (B&C 18DS115). |
 | **18" tapped horn (Speaker Box Maker)** | Traced from Speaker Box Maker's published SketchUp views. |
 | **1850 folded horn (Rog Mogale)** | Traced from the published side view. |
 | **SKRAM 21" (Josh Ricci)** | Josh Ricci's single-21" sub (B&C 21DS115), from his panel layout and 3-D model. Windowed braces and the three vent dividers are left out; the model's vent tuning comes out at about 32 Hz against the published 29.5 Hz with all vents open. |
@@ -89,7 +89,7 @@ Every number box in the app (filters, PEQs, width, power, driver parameters, del
 | **D** | Driver | Click a board to mount a driver; it faces the side you clicked. **F** flips it. |
 | **G** | Fiberglass | Click **inside a chamber** to fill it, or **on a board** to line it (the lining goes on the face with air behind it). Select one to set its amount (fill, %) or thickness (lining) and its **density in kg/m³**; Del removes it. See *Fiberglass* below. |
 | **0** | Fit | Zoom to fit. Wheel zooms; right-drag or Space-drag pans. |
-| **?** | Help | Opens the quick how-to panel (also the **?** button at the bottom of the toolbar). It opens by itself on your first visit. |
+| **?** | Help | Opens the quick how-to panel (also the **?** button at the bottom of the toolbar). **Take the tour** in it runs the first-visit tour again. |
 | **Ctrl Z / Ctrl Shift Z** | Undo / redo | Also the Undo / Redo buttons. |
 
 **Tips**
@@ -411,9 +411,24 @@ The room's effect on each radiator (all paths, delays, bounces, panels, absorber
 
 **Measurements…** on the SPL tab imports a measurement to overlay on the graph: from REW, File → Export → Export measurement as text (or .frd); any text or CSV with frequency and dB columns works. It is lined up with the sim's level on import (the median difference over the shown range, both 1/6 octave smoothed); change the offset or press **Align to the sim** again. Measurements are kept with the project. The **smoothing** menu next to it (1/48 to 1/3 octave, power averaged as REW does) applies to the sim and the measurements alike.
 
-### Room sim 6th order (the starting project)
+### The tour (a first visit)
 
-A first visit opens **Room sim 6th order**: a 6th-order bandpass sub pair and a pair of 2-way tops (an Eminence Deltalite II 2510 with a Lavoce DF10.172KS on a Dayton H6512 horn above it, on a 1.6 kHz passive crossover with a Zobel and a resonance trap, HF -6 dB) in a furnished room (bookshelf, corner traps, a cloud, wall panels and a couch) with two NPC Mics, one dancing and one on the couch, heard through **Dancing sim**, from data/default_design.json; the sub's paths have rounded ends, and a first visit opens with the side view stacked above the 3-D view. Pick it again from **Start from** at any time; it replaces the whole project. The previous starting design is listed as **18in Tapped Horn**.
+A first visit opens on a blank design with a tour: pop-ups that walk you through building a sealed box. Each one rings the part of the page it is about and dims the rest; the page stays usable. Next and Skip sit at the bottom right of each pop-up, and Skip ends the whole tour.
+
+1. An introduction.
+2. The driver picker: search, Brand and Size, Import driver.
+3. Pick the Panel tool and draw the first board, the baffle.
+4. Pick the Driver tool and mount the driver on the baffle.
+5. Pick the Panel tool again.
+6. Draw the top, bottom and back: a sealed box.
+7. Open the 3-D view (the cube button).
+8. Change the box width (the Width slider under Position in the side panel).
+
+A step that asks you to do something ticks off when it is done, and steps 3 to 6 then move on by themselves; Next always works. The tour runs once; **Take the tour** in the help panel runs it again, building its box in a new cabinet tab if the design already has boards.
+
+### Room sim 6th order
+
+**Start from → Room sim 6th order** loads a whole project: a 6th-order bandpass sub pair and a pair of 2-way tops (an Eminence Deltalite II 2510 with a Lavoce DF10.172KS on a Dayton H6512 horn above it, on a 1.6 kHz passive crossover with a Zobel and a resonance trap, HF -6 dB) in a furnished room (bookshelf, corner traps, a cloud, wall panels and a couch) with two NPC Mics, one dancing and one on the couch, heard through **Dancing sim**, from data/default_design.json; the sub's paths have rounded ends. It replaces the whole project. **18in Tapped Horn**, also from that file, is our own 18" tapped horn.
 
 ### Room depth
 

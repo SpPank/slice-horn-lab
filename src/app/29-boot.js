@@ -25,12 +25,14 @@ $('preset').onchange = (e) => {
 $('btnUndo').onclick = doUndo;
 $('btnRedo').onclick = doRedo;
 const saved = LS.get('shl.design');
+// a first visit: nothing saved in this browser yet. It opens on a blank design, with the tour (30-tour.js).
+const FIRST_VISIT = !saved && !LS.get('shl.project');
 try {
   design = saved ? Object.assign(baseDesign('Untitled'), JSON.parse(saved)) : null;
 } catch (e) {
   design = null;
 }
-if (!design) design = makePreset(DEF ? 'default' : 'th');
+if (!design) design = makePreset(FIRST_VISIT ? 'blank' : DEF ? 'default' : 'th');
 try {
   // the other cabinets of the project (the one on screen is shl.design)
   const pj = JSON.parse(LS.get('shl.project') || 'null');
@@ -68,34 +70,6 @@ try {
     (pj.names || [])[pj.active] === DEF.project.cabs[pj.active].name
   )
     design = Object.assign(baseDesign('Untitled'), JSON.parse(JSON.stringify(DEF.project.cabs[pj.active])));
-  if (!saved && !pj && DEF && DEF.project && Array.isArray(DEF.project.cabs) && DEF.project.cabs.length) {
-    // a first visit: the shipped project (Room sim 6th order)
-    const dp = JSON.parse(JSON.stringify(DEF.project));
-    proj.cabs = dp.cabs.map((c) => Object.assign(baseDesign('Cabinet'), c));
-    proj.active = Math.max(0, Math.min(proj.cabs.length - 1, dp.active || 0));
-    proj.stack = dp.stack !== false;
-    if (dp.mic)
-      proj.mic = Object.assign(
-        {
-          auto: true,
-          on: true,
-          floor: true,
-          wall: true,
-          gap: 0,
-          ceil: true,
-          ceilH: 3657.6,
-          sides: true,
-          roomW: 4876.8,
-          z: 0,
-          mat: { floor: 'hardwood', ceil: 'sheetrock', wall: 'sheetrock', sides: 'sheetrock' },
-          panels: [],
-        },
-        dp.mic,
-      );
-    proj.meas = Array.isArray(dp.meas) ? dp.meas : [];
-    proj.npcs = Array.isArray(dp.npcs) ? dp.npcs : [];
-    design = proj.cabs[proj.active];
-  }
   if (pj && Array.isArray(pj.cabs) && pj.cabs.length > 1 && pj.cabs[pj.active] === null) {
     proj.cabs = pj.cabs.map((d, i) => (i === pj.active ? design : Object.assign(baseDesign('Cabinet'), d)));
     proj.active = pj.active;
@@ -123,7 +97,9 @@ new MutationObserver(reTheme).observe(document.documentElement, {
 });
 loadUserDrivers().forEach(registerUser);
 $('helpClose').onclick = () => setHelp(false);
-if (!LS.get('shl.helpSeen')) setTimeout(() => setHelp(true), 300); // first visit: show how it works
+if (FIRST_VISIT)
+  LS.set('shl.helpSeen', '1'); // a first visit gets the tour instead of the help panel
+else if (!LS.get('shl.helpSeen')) setTimeout(() => setHelp(true), 300); // an older visit that never saw the help
 Object.values(design.custom || {}).forEach((d) => {
   if (d && /^user:/.test(d.k || '') && !LIBMAP.has(d.k)) registerUser({ ...d });
 });
@@ -134,7 +110,7 @@ setTool('select');
 setPickerText();
 renderSnap();
 renderViewSide();
-defLayout = $('board').clientWidth >= 700 ? 'split' : '2d';
+defLayout = !FIRST_VISIT && $('board').clientWidth >= 700 ? 'split' : '2d'; // a first visit: the tour opens the 3-D view
 {
   const hr = $('helpRhino');
   if (hr && !RH_OK) hr.style.display = 'none';

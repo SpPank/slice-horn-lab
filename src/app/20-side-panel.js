@@ -14,7 +14,7 @@ function setSideWidth(px, save) {
   return w;
 }
 if (splitter) {
-  const saved = +LS.get('shl.sideW') || (DEF && DEF.ui && DEF.ui.sideW);
+  const saved = +LS.get('shl.sideW');
   if (saved) setSideWidth(saved, false);
   let sd = null;
   splitter.addEventListener('pointerdown', (e) => {

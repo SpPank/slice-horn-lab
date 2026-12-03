@@ -33,7 +33,10 @@ cv.addEventListener('pointerdown', (e) => {
       return;
     }
   }
-  if (micOn() && e.button === 0 && room && room.ceil) {
+  // the room's ceiling and back wall move with a drag, but not while a drawing tool is out: the back wall sits flush
+  // with the cabinet's back, so a board started on the back face would grab the wall instead
+  const drawingTool = ['panel', 'fabric', 'boundary', 'arc', 'box', 'path'].includes(tool);
+  if (micOn() && e.button === 0 && !drawingTool && room && room.ceil) {
     const [, cys] = w2s(0, room.yc);
     if (Math.abs(sy - cys) < 7) {
       drag = { kind: 'ceil' };
@@ -42,7 +45,7 @@ cv.addEventListener('pointerdown', (e) => {
       return;
     }
   }
-  if (micOn() && e.button === 0 && room && room.wall) {
+  if (micOn() && e.button === 0 && !drawingTool && room && room.wall) {
     const [wxs, wys] = w2s(room.xw, room.yf);
     if (Math.abs(sx - wxs) < 7 && (!room.floor || sy <= wys + 4)) {
       drag = { kind: 'wall' };

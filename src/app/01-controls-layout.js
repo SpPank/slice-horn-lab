@@ -22,7 +22,6 @@ const UI = Object.assign(
     mode3d: 'shaded',
     sides: 'ghost',
   },
-  (!LS.get('shl.ui') && window.DEFAULT_PROJECT && window.DEFAULT_PROJECT.ui && window.DEFAULT_PROJECT.ui.view) || {}, // a first visit: the shipped project's views
   (() => {
     try {
       return JSON.parse(LS.get('shl.ui') || '{}');

@@ -24,9 +24,11 @@
   --font-ui: "Archivo", "Segoe UI", system-ui, sans-serif;
   --font-data: "IBM Plex Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
   --r: 6px;
+  --tour-shade: rgba(16, 20, 19, 0.5);
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
+    --tour-shade: rgba(0, 0, 0, 0.62);
     --bg: #131716;
     --panel: #1a1f1e;
     --raised: #212726;
@@ -52,6 +54,7 @@
   }
 }
 :root[data-theme="dark"] {
+  --tour-shade: rgba(0, 0, 0, 0.62);
   --bg: #131716;
   --panel: #1a1f1e;
   --raised: #212726;
@@ -275,6 +278,84 @@ select:focus-visible {
   width: 28px;
   height: 28px;
   padding: 0;
+}
+.helphead #helpTour {
+  width: auto;
+  padding: 0 10px;
+  margin-left: auto;
+}
+/* the tour (30-tour.js): four shades round the part a step is about, a ring round it, the pop-up beside it. The
+   shades only dim: clicks go through, so the page stays usable during the tour. */
+.tour {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  pointer-events: none;
+}
+.tourshade {
+  position: fixed;
+  background: var(--tour-shade);
+  transition:
+    left 0.2s,
+    top 0.2s,
+    width 0.2s,
+    height 0.2s;
+}
+.tourring {
+  position: fixed;
+  border: 2px solid var(--accent);
+  border-radius: var(--r);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent);
+  transition:
+    left 0.2s,
+    top 0.2s,
+    width 0.2s,
+    height 0.2s;
+}
+.tourring[hidden] {
+  display: none;
+}
+.tourpop {
+  position: fixed;
+  width: min(340px, calc(100vw - 24px));
+  pointer-events: auto;
+  background: var(--panel);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 10px 32px rgba(0, 0, 0, 0.35);
+  padding: 14px 16px 12px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.tourpop h3 {
+  margin: 0 0 6px;
+  font-size: 15px;
+}
+.tourpop p {
+  margin: 0 0 8px;
+}
+.tourpop .tourok {
+  color: var(--ok);
+  font-weight: 600;
+}
+.tourpop .tourok[hidden] {
+  display: none;
+}
+.tourfoot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+.tourcount {
+  margin-right: auto;
+  color: var(--muted);
+  font-family: var(--font-data);
+  font-size: 11px;
+}
+.tourfoot button[hidden] {
+  display: none;
 }
 .helpbody {
   flex: 1;

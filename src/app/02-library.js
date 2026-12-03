@@ -7,7 +7,7 @@
 const LIB = (window.DRIVER_LIB || []).slice();
 const LIBMAP = new Map(LIB.map((d) => [d.k, d]));
 function specOf(key) {
-  return (design.custom && design.custom[key]) || LIBMAP.get(key) || null;
+  return (design && design.custom && design.custom[key]) || LIBMAP.get(key) || null; // (no design yet at start-up)
 }
 const hrCache = new Map();
 function hrOf(key) {

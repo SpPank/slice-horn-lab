@@ -169,6 +169,25 @@ function switchCab(i) {
   takeHist();
   showCab();
 }
+/** Add cabinet d to the project, stacked on top of the others and centred, and switch to it. */
+function pushCab(d) {
+  const top = proj.cabs.reduce(
+      (m, c, i) => {
+        const b = boxOf(i === proj.active ? design : c);
+        return b && b.y1 > m.y1 ? b : m;
+      },
+      { y1: -Infinity },
+    ),
+    me = boxOf(design),
+    b = boxOf(d);
+  if (top && me && b && isFinite(top.y1)) shiftDesign(d, (me.x0 + me.x1) / 2 - (b.x0 + b.x1) / 2, top.y1 - b.y0); // stacked on top, centred
+  proj.cabs[proj.active] = design;
+  parkHist();
+  proj.cabs.push(d);
+  proj.active = proj.cabs.length - 1;
+  design = d;
+  showCab();
+}
 function addCab() {
   modal(
     `<h3 style="margin:0">Add a cabinet</h3><div class="note">Each cabinet has its own boards, width, drivers and DSP. They share one space: the new one is placed on top of the others, and the others show faded while you edit it. Select all (Ctrl+A) and move to place it somewhere else.</div>
@@ -176,23 +195,8 @@ function addCab() {
       <label class="note">Or start from a preset:</label><div class="row"><select id="aPre">${$('preset').innerHTML}</select></div>`,
     (m, close) => {
       const add = (d) => {
-        const top = proj.cabs.reduce(
-            (m, c, i) => {
-              const b = boxOf(i === proj.active ? design : c);
-              return b && b.y1 > m.y1 ? b : m;
-            },
-            { y1: -Infinity },
-          ),
-          me = boxOf(design),
-          b = boxOf(d);
-        if (top && me && b && isFinite(top.y1)) shiftDesign(d, (me.x0 + me.x1) / 2 - (b.x0 + b.x1) / 2, top.y1 - b.y0); // stacked on top, centred
-        proj.cabs[proj.active] = design;
-        parkHist();
-        proj.cabs.push(d);
-        proj.active = proj.cabs.length - 1;
-        design = d;
         close();
-        showCab();
+        pushCab(d);
         flash(`Added “${d.name}”. Double-click its tab to rename it.`);
       };
       m.querySelector('#aCopy').onclick = () => {

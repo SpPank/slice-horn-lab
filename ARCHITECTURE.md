@@ -47,8 +47,8 @@ use.
 The files are numbered because order matters: `build.js` joins them inside one `(function () { 'use strict'; ... })()`,
 so they share one scope and run top to bottom. A function declared in any file can be called from any other (function
 declarations are hoisted), but a top-level `const` or `let` exists only once its file has run. Code that runs at load
-time must not use a `const` from a later file. Start-up itself (the first solve and draw) is in `29-boot.js`, the last
-file.
+time must not use a `const` from a later file. Start-up itself (the first solve and draw) is in `29-boot.js`; only the
+tour (`30-tour.js`) comes after it.
 
 | File | Holds |
 |---|---|
@@ -81,7 +81,8 @@ file.
 | `26-ears.js` | Directivity, head and pinna, reflection images, `micP()` |
 | `27-room-gpu.js` | WebGPU room kernels, `respOf()` / `stackSeries()` / `micSeries()` |
 | `28-number-drag.js` | Dragging number fields |
-| `29-boot.js` | Start-up and `window.SHL` |
+| `29-boot.js` | Start-up and `window.SHL`; `FIRST_VISIT` (nothing saved yet: a blank design) |
+| `30-tour.js` | The first-visit tour: pop-ups that build a sealed box step by step (`TOUR`, `startTour()`) |
 
 Each file starts with a header saying what it holds; inside, sections start with a `// ----` comment.
 
@@ -140,5 +141,5 @@ directions.
 ## Data (`data/`)
 
 Driver tables (`pe_*.json`, `mfr_drivers.json`, `dims_overrides.json`, `profiles.json` traced outlines), horns and
-compression drivers (`horns.json`), the default project (`default_design.json`), NPC motion clips (`npc_*.json`).
+compression drivers (`horns.json`), the Start from menu's Room sim 6th order project and 18in Tapped Horn (`default_design.json`), NPC motion clips (`npc_*.json`).
 `tools/` holds the Python scripts that made some of them.

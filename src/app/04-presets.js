@@ -252,7 +252,7 @@ function makePreset(kind) {
   }
   if (design && design.custom && design.custom[key])
     d.custom[key] = JSON.parse(JSON.stringify(design.custom[key])); // a design-local driver travels with it
-  else if (!specOf(key) && key !== DEFAULT_DRIVER) d.driverKey = DEFAULT_DRIVER;
+  else if (key !== DEFAULT_DRIVER && !specOf(key)) d.driverKey = DEFAULT_DRIVER;
   const t = d.t,
     h = t / 2;
   const drv = (x, y, nx, ny) =>
