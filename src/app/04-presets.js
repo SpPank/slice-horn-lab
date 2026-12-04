@@ -16,7 +16,8 @@ function baseDesign(name) {
     ref1W: true,
     losses: false,
     QL: 7,
-    xover: { on: true, lp: 100, hp: 0 },
+    chamberModes: true, // box standing waves: each chamber an air line along its length (geom.js)
+    xover: { on: false, lp: 100, hp: 0 }, // DSP starts off (the 100 Hz low-pass is there to switch on)
     panels: [],
     arcs: [],
     boundaries: [],
@@ -219,6 +220,9 @@ function buildScooper(d, g, key) {
 function makePreset(kind) {
   if (kind === 'default' && DEF)
     return Object.assign(baseDesign(DEF.design.name), JSON.parse(JSON.stringify(DEF.design)));
+  // a whole design kept as a preset (data/presets/<kind>.json)
+  const kept = window.PRESET_DESIGNS && window.PRESET_DESIGNS[kind];
+  if (kept) return Object.assign(baseDesign(kept.name), JSON.parse(JSON.stringify(kept)));
   const key = design ? design.driverKey : DEFAULT_DRIVER;
   const d = baseDesign(
     {
@@ -242,6 +246,7 @@ function makePreset(kind) {
       sealed: 'Sealed box',
       cdhorn: 'Horn + compression driver',
       blank: 'Untitled',
+      tutorial: 'Tutorial',
     }[kind],
   );
   d.driverKey = key;
@@ -289,7 +294,7 @@ function makePreset(kind) {
       loss: 1,
     });
     drv(520 + h, 380, 1, 0);
-  } else if (kind === 'sealed' || kind === 'blank') {
+  } else if (kind === 'sealed' || kind === 'blank' || kind === 'tutorial') {
     // nothing
   } else if (kind === 'th') {
     // 3-leg tapped horn, internal 1150 high x 640 deep, W 500
@@ -854,10 +859,10 @@ function makePreset(kind) {
       ],
     };
   }
-  if (['th', 'flh', 'vented', 'sealed', 'blank'].includes(kind)) d.W = widthRange(d).def; // starting templates: driver + 3"
+  if (['th', 'flh', 'vented', 'sealed', 'blank', 'tutorial'].includes(kind)) d.W = widthRange(d).def; // starting templates: one driver size up
   syncArcsIn(d);
   if (kind !== 'default') faceLeft(d); // every preset's mouth faces the drawing's left; the View switch turns them all together
-  if (kind === 'blank') d.drivers = [];
+  if (kind === 'blank' || kind === 'tutorial') d.drivers = [];
   d.paths.forEach((q) => {
     q.auto = true;
   });

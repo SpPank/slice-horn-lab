@@ -82,7 +82,10 @@ tour (`30-tour.js`) comes after it.
 | `27-room-gpu.js` | WebGPU room kernels, `respOf()` / `stackSeries()` / `micSeries()` |
 | `28-number-drag.js` | Dragging number fields |
 | `29-boot.js` | Start-up and `window.SHL`; `FIRST_VISIT` (nothing saved yet: a blank design) |
-| `30-tour.js` | The first-visit tour: pop-ups that build a sealed box step by step (`TOUR`, `startTour()`) |
+| `30-tour.js` | The tour: its intro opens with the app; pop-ups that build a box and read its results step by step (`TOUR`, `startTour()`) |
+| `31-menus.js` | The View menu, the Edit menu (Undo, Redo, Add a tool, Preferences) and the Preferences window for the shortcut keys (`KEYS` in 08) |
+| `32-flat-views.js` | The drawing pane's Top, Bottom, Front and Back views: the model drawn flat from that side; drag a side panel for the width, a board to move it |
+| `33-outliner-properties.js` | The side panel under the graph, laid out like Blender's: the Outliner (the project as a tree: select, rename, fold, hide) and the Properties editor (tabs System, Mic, Cabinet, DSP, Object; fold-up panels). The sections are drawn elsewhere and parked in `#legend2` / `#foldHome`; `organizeProps()` moves the open tab's into its panels |
 
 Each file starts with a header saying what it holds; inside, sections start with a `// ----` comment.
 

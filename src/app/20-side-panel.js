@@ -7,7 +7,7 @@ const mainEl = document.querySelector('.main'),
 const SIDE_DEFAULT = 440;
 function setSideWidth(px, save) {
   const total = mainEl.getBoundingClientRect().width;
-  const w = Math.round(clamp(px, 300, Math.max(320, total - 46 - 8 - 420))); // the drawing + 3-D view keep at least 420 px
+  const w = Math.round(clamp(px, 300, Math.max(320, total - 51 - 8 - 420))); // the drawing + 3-D view keep at least 420 px
   mainEl.style.setProperty('--side-w', w + 'px');
   if (splitter) splitter.setAttribute('aria-valuenow', String(w));
   if (save) LS.set('shl.sideW', String(w));
@@ -85,7 +85,13 @@ function renderViewSide() {
         `<button class="${(design.mirror ? 'right' : 'left') === k ? 'on' : ''}" data-side="${k}" title="${tip}">${v}</button>`,
     )
     .join('');
-  el.querySelectorAll('button').forEach((b) => (b.onclick = () => setMirror(b.dataset.side === 'right')));
+  el.querySelectorAll('button').forEach(
+    (b) =>
+      (b.onclick = () => {
+        setMirror(b.dataset.side === 'right');
+        if (flatView()) setView2d(''); // back to the side view
+      }),
+  );
   markVps();
 }
 function renderSnap() {

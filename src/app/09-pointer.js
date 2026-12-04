@@ -25,11 +25,30 @@ cv.addEventListener('pointerdown', (e) => {
     cmdGotPoint(cmdPoint(wx, wy));
     return;
   } // a running command is asking for a point
+  const gt = e.button === 0 && gapTags.find((g) => sx >= g.x && sx <= g.x + g.w && sy >= g.y && sy <= g.y + g.h);
+  if (gt) {
+    e.preventDefault();
+    editGap(gt);
+    return;
+  } // a distance label (a driver's gaps, a board's lengths): type the distance
+  if (flatView()) {
+    if (e.button === 0) flatDown(e, sx, sy);
+    return;
+  } // Top, Bottom, Front, Back: a side, a board or a driver to drag
   if (micOn() && !danceOn() && e.button === 0) {
     const [mx, my] = w2s(proj.mic.x, proj.mic.y);
     if (Math.hypot(sx - mx, sy - (my + 6)) < 15) {
       drag = { kind: 'mic', moved: false };
       draw();
+      return;
+    }
+  }
+  // a free board corner with the Select tool: drag it inward to bevel it (the size), or drag the bevel's end on the
+  // long face along it (the angle)
+  if (e.button === 0 && tool === 'select') {
+    const bc = boardCornerAt(sx, sy);
+    if (bc) {
+      drag = { kind: 'bevel', bc, moved: false };
       return;
     }
   }
@@ -171,7 +190,16 @@ cv.addEventListener('pointerdown', (e) => {
     return;
   }
   if (tool === 'panel' || tool === 'boundary' || tool === 'fabric') {
-    const s = snap(wx, wy);
+    const s = draft ? snap(wx, wy) : alignStart(snap(wx, wy), { x: wx, y: wy }); // (a new board's start: flush with faces)
+    // a click on a driver (not on a board's end or corner, where a new board may start) selects it with Select
+    const drv = !draft && s.kind !== 'end' && s.kind !== 'corner' && driverAt(wx, wy);
+    if (drv) {
+      setTool('select');
+      sel = [{ t: 'driver', id: drv.id }];
+      refreshSide();
+      draw();
+      return;
+    }
     if (!draft)
       draft = {
         kind: tool === 'fabric' ? 'panel' : tool,
@@ -215,6 +243,13 @@ cv.addEventListener('pointerdown', (e) => {
     return;
   }
   if (tool === 'box') {
+    const base = boxBase(wx, wy);
+    if (base) {
+      // pressed on a board: drag out from it, square to it, and the other three sides of a box are added
+      draft = { kind: 'boxon', id: base.id, side: 1, d: 0 };
+      draw();
+      return;
+    }
     const s = snap(wx, wy, { noObjects: true });
     draft = { kind: 'box', x1: s.x, y1: s.y, x2: s.x, y2: s.y };
     return;
@@ -234,6 +269,16 @@ cv.addEventListener('pointerdown', (e) => {
     return;
   }
   if (tool === 'driver') {
+    // on a driver that is already there (any of its drawing, the part over the baffle too): select it with the Select
+    // tool instead of mounting another on top
+    const there = driverAt(wx, wy);
+    if (there) {
+      setTool('select');
+      sel = [{ t: 'driver', id: there.id }];
+      refreshSide();
+      draw();
+      return;
+    }
     placeDriver(wx, wy);
     return;
   }
@@ -270,6 +315,10 @@ cv.addEventListener('pointermove', (e) => {
     [wx, wy] = s2w(sx, sy);
   mouse = { x: sx, y: sy, wx, wy };
   if (RH()) showCoords(wx, wy);
+  if (flatView() && !(drag && drag.kind === 'pan')) {
+    flatMove(sx, sy);
+    return;
+  }
   if (drag) {
     if (drag.kind === 'pan') {
       view.tx = drag.tx + sx - drag.sx;
@@ -281,6 +330,7 @@ cv.addEventListener('pointermove', (e) => {
       draw();
       return;
     }
+    if (flatView()) return;
     if (drag.kind === 'marquee') {
       drag.x2 = wx;
       drag.y2 = wy;
@@ -325,6 +375,49 @@ cv.addEventListener('pointermove', (e) => {
       micLive();
       return;
     }
+    if (drag.kind === 'bevel') {
+      cv.style.cursor = bevelCursor(drag.bc);
+      const { p, F, handle } = drag.bc,
+        mx = wx - F.c.x,
+        my = wy - F.c.y;
+      if (!drag.moved) {
+        commit();
+        drag.moved = true;
+      }
+      const cur = { mm: 0, shape: 0, ang: 45, ...(F.bev || {}) }; // a new bevel starts rounded
+      if (handle === 'angle' && cur.mm > 0) {
+        // along the long face, 1 mm steps: the angle follows from the two lengths
+        const b = Math.max(1, Math.min(0.45 * F.L, Math.round(mx * F.ex[0] + my * F.ex[1])));
+        cur.ang = Math.max(15, Math.min(75, (Math.atan(cur.mm / b) * 180) / Math.PI));
+      } else if (F.mitre) {
+        // a mitre's outer corner: inward along the joint's bisector; the size is each face's length, 1 mm steps
+        const most = Math.floor(F.mitre.most);
+        cur.mm = Math.max(0, Math.min(most, Math.round((mx * F.ey[0] + my * F.ey[1]) * F.mitre.k)));
+        setMitreBev(p, F.key, drag.bc.i, cur.mm > 0 ? { mm: cur.mm, shape: cur.shape, ang: 45 } : null);
+        drag.bc = { ...drag.bc, F: HG.cornerFrame(p, design.t, drag.bc.i) };
+        liveChanged();
+        return;
+      } else {
+        // inward along the board's end, 1 mm steps
+        cur.mm = Math.max(0, Math.min(Math.floor(F.T), Math.round(mx * F.ey[0] + my * F.ey[1])));
+      }
+      p.bev = { ...(p.bev || {}) };
+      if (cur.mm > 0) p.bev[F.key] = { mm: cur.mm, shape: cur.shape, ang: cur.ang };
+      else delete p.bev[F.key];
+      // the two bevels at one end share the board's end: past the meeting point, this one pushes the other back
+      const other = F.key[0] + (F.key[1] === '+' ? '-' : '+'),
+        ob = p.bev[other];
+      if (ob && cur.mm + ob.mm > F.T) {
+        const left = Math.floor(F.T - cur.mm);
+        if (left > 0) p.bev[other] = { ...ob, mm: left };
+        else delete p.bev[other];
+      }
+      if (!Object.keys(p.bev).length) delete p.bev;
+      drag.bc = { ...drag.bc, F: HG.cornerFrame(p, design.t, drag.bc.i) };
+      drag.bc.F.c = F.c; // (the square corner stays the reference)
+      liveChanged();
+      return;
+    }
     if (drag.kind === 'pend' || drag.kind === 'bend') {
       const arr = drag.kind === 'pend' ? design.panels : design.boundaries;
       const p = arr.find((q) => q.id === drag.id);
@@ -332,7 +425,8 @@ cv.addEventListener('pointermove', (e) => {
       // ends joined at this corner move together; holding Shift pulls this end loose on its own
       const together = !looseKey(e) && drag.joints.length;
       const excl = new Set([p.id, ...(together ? drag.joints.filter((j) => j.kind === 'pend').map((j) => j.id) : [])]);
-      const s = snap(wx, wy, { from: other, exclude: excl, free: e.altKey });
+      let s = snap(wx, wy, { from: other, exclude: excl, free: e.altKey });
+      if (s.kind !== 'corner') s = alignEnd(s, other, excl, { x: wx, y: wy }); // Align: line up with other faces
       if (drag.end === 1) {
         p.x1 = r2(s.x);
         p.y1 = r2(s.y);
@@ -429,6 +523,31 @@ cv.addEventListener('pointermove', (e) => {
         else dx = 0;
       }
       const o = drag.orig;
+      // faces snap onto faces: a moved board's outline lines up, across and up, with the other boards' outlines
+      // (its bottom face lands on a shelf's top face, its side flush with a wall) when within 10 px
+      {
+        const ids = new Set(sel.filter((q) => q.t === 'panel').map((q) => q.id));
+        if (ids.size) {
+          const mine = o.panels.filter((q) => ids.has(q.id)).flatMap((q) => HG.panelOutline(q, design.t)),
+            theirs = design.panels.filter((q) => !ids.has(q.id) && !q.arc).flatMap((q) => HG.panelOutline(q, design.t)),
+            rx = wx - drag.wx,
+            ry = wy - drag.wy,
+            tol = 10 / view.k;
+          const near = (k, raw) => {
+            let best = null;
+            for (const m of mine)
+              for (const t of theirs) {
+                const d = t[k] - (m[k] + raw);
+                if (Math.abs(d) < tol && (!best || Math.abs(d) < Math.abs(best))) best = d;
+              }
+            return best == null ? null : raw + best;
+          };
+          const sx2 = near('x', rx),
+            sy2 = near('y', ry);
+          if (sx2 != null && !(orthoKey(e) && dx === 0)) dx = sx2;
+          if (sy2 != null && !(orthoKey(e) && dy === 0)) dy = sy2;
+        }
+      }
       for (const s of sel) {
         if (s.t === 'arc') {
           const p = (design.arcs || []).find((q) => q.id === s.id),
@@ -489,7 +608,8 @@ cv.addEventListener('pointermove', (e) => {
   }
   if (draft) {
     if (draft.kind === 'panel' || draft.kind === 'boundary') {
-      const s = snap(wx, wy, { from: { x: draft.x1, y: draft.y1 }, free: e.shiftKey });
+      let s = snap(wx, wy, { from: { x: draft.x1, y: draft.y1 }, free: e.shiftKey });
+      if (s.kind !== 'corner') s = alignEnd(s, { x: draft.x1, y: draft.y1 }, null, { x: wx, y: wy }); // Align
       draft.x2 = s.x;
       draft.y2 = s.y;
       snapInfo = s;
@@ -500,6 +620,20 @@ cv.addEventListener('pointermove', (e) => {
       const s = snap(wx, wy, { noObjects: true });
       draft.x2 = s.x;
       draft.y2 = s.y;
+      draw();
+      return;
+    }
+    if (draft.kind === 'boxon') {
+      const p = design.panels.find((q) => q.id === draft.id);
+      if (p) {
+        const L = hyp(p.x2 - p.x1, p.y2 - p.y1) || 1,
+          d = ((wx - p.x1) * -(p.y2 - p.y1) + (wy - p.y1) * (p.x2 - p.x1)) / L, // how far square off the board
+          face = (p.t || design.t) / 2,
+          step = gridStep(),
+          inside = Math.max(step, Math.round((Math.abs(d) - face - design.t) / step) * step); // the inside, on the grid
+        draft.side = d < 0 ? -1 : 1;
+        draft.d = inside + face + design.t;
+      }
       draw();
       return;
     }
@@ -522,13 +656,26 @@ cv.addEventListener('pointermove', (e) => {
       return;
     }
   }
-  if (tool === 'panel' || tool === 'boundary' || tool === 'fabric') snapInfo = snap(wx, wy);
+  if (tool === 'panel' || tool === 'boundary' || tool === 'fabric')
+    snapInfo = draft ? snap(wx, wy) : alignStart(snap(wx, wy), { x: wx, y: wy });
   else snapInfo = null;
   const h = tool === 'select' ? hit(wx, wy) : null;
   hover = h;
-  cv.style.cursor = cursorFor(h);
+  const bc = tool === 'select' ? boardCornerAt(sx, sy) : null;
+  cv.style.cursor = bc ? bevelCursor(bc) : cursorFor(h);
   draw();
 });
+/** a bevel handle's cursor: on the corner and the size's dot, a two-way arrow at 45° to the board, pointing at the
+ *  corner (on a level board, a diagonal); on the angle's dot, the ordinary pointer */
+function bevelCursor(bc) {
+  if (bc.handle === 'angle') return 'default';
+  const d = bc.F.mitre ? bc.F.ey : [bc.F.ex[0] + bc.F.ey[0], bc.F.ex[1] + bc.F.ey[1]], // (a mitre's: its bisector)
+    [x0, y0] = w2s(0, 0),
+    [x1, y1] = w2s(d[0], d[1]),
+    a = ((Math.atan2(y1 - y0, x1 - x0) * 180) / Math.PI + 180) % 180, // 0..180 on screen
+    k = Math.round(a / 45) % 4;
+  return ['ew-resize', 'nwse-resize', 'ns-resize', 'nesw-resize'][k];
+}
 cv.addEventListener('pointerleave', () => {
   if (drag) return;
   mouse.out = true;
@@ -536,6 +683,7 @@ cv.addEventListener('pointerleave', () => {
   draw();
 });
 cv.addEventListener('pointerup', (e) => {
+  if (flatDrag) return flatUp();
   if (e.button === 0 && !(cmd && cmd.step)) rh.dist = rh.ang = null; // a typed distance / angle lasts for one point
   if (drag && drag.kind === 'ceil') {
     drag = null;
@@ -610,6 +758,7 @@ cv.addEventListener('pointerup', (e) => {
     } else if (
       drag.kind === 'driver' ||
       drag.kind === 'move' ||
+      (drag.kind === 'bevel' && drag.moved) ||
       drag.kind === 'pend' ||
       drag.kind === 'vert' ||
       drag.kind === 'bend' ||
@@ -631,6 +780,22 @@ cv.addEventListener('pointerup', (e) => {
     draw();
     return;
   }
+  if (draft && draft.kind === 'boxon') {
+    const boards = boxOnBoards(draft);
+    draft = null;
+    if (boards) {
+      commit();
+      const ids = boards.map((b) => {
+        const id = nid();
+        design.panels.push({ id, x1: r1(b.x1), y1: r1(b.y1), x2: r1(b.x2), y2: r1(b.y2) });
+        return id;
+      });
+      sel = [{ t: 'panel', id: ids[2] }]; // the far board: the box's inside sizes show, to type into
+      changed();
+    }
+    draw();
+    return;
+  }
   if (draft && draft.kind === 'box') {
     const x0 = Math.min(draft.x1, draft.x2),
       x1 = Math.max(draft.x1, draft.x2),
@@ -641,6 +806,41 @@ cv.addEventListener('pointerup', (e) => {
     draw();
   }
 });
+/** the straight board under a point, for the Box tool to build on */
+function boxBase(wx, wy) {
+  return (
+    design.panels.find(
+      (p) =>
+        !p.arc &&
+        !p.fabric &&
+        HG.pointInQuad(HG.panelQuad({ ...p, t: (p.t || design.t) + 4 / view.k }, design.t), wx, wy),
+    ) || null
+  );
+}
+/** the three boards that make a box on board draft.id, reaching draft.d from its centre-line to the box's outside on
+ *  side draft.side: two square to it that cap its ends (an upright baffle gets a top and bottom over its ends, a
+ *  level board gets uprights over its ends), and the far one fitted between those. null: too small */
+function boxOnBoards(d) {
+  const p = design.panels.find((q) => q.id === d.id);
+  if (!p) return null;
+  const L = hyp(p.x2 - p.x1, p.y2 - p.y1) || 1,
+    t = design.t,
+    h = t / 2,
+    face = (p.t || t) / 2,
+    D = d.d;
+  if (!(D - face - t >= t && L > 3 * t)) return null;
+  const ux = (p.x2 - p.x1) / L,
+    uy = (p.y2 - p.y1) / L,
+    nx = -uy * d.side,
+    ny = ux * d.side,
+    at = (a, b) => [p.x1 + ux * a + nx * b, p.y1 + uy * a + ny * b],
+    board = (from, to) => {
+      const [x1, y1] = at(...from),
+        [x2, y2] = at(...to);
+      return { x1, y1, x2, y2 };
+    };
+  return [board([-h, -face], [-h, D]), board([L + h, -face], [L + h, D]), board([0, D - h], [L, D - h])];
+}
 /** four boards inside the outline x0..x1, y0..y1 (the box tool and the Rectangle command); false if it is too small */
 function addBoxShell(x0, y0, x1, y1) {
   if (!(x1 - x0 > 3 * design.t && y1 - y0 > 3 * design.t)) return false;
@@ -658,6 +858,19 @@ function addBoxShell(x0, y0, x1, y1) {
 cv.addEventListener('dblclick', (e) => {
   const [sx, sy] = pt(e),
     [wx, wy] = s2w(sx, sy);
+  if (tool === 'select') {
+    // a bevel: double-click switches it between straight and round
+    const bc = boardCornerAt(sx, sy);
+    if (bc && bc.cut) {
+      const b = bc.p.bev[bc.F.key],
+        nb = { ...b, shape: (b.shape == null ? 1 : b.shape) >= 0.5 ? 0 : 1 };
+      commit();
+      if (bc.F.mitre) setMitreBev(bc.p, bc.F.key, bc.i, nb);
+      else bc.p.bev = { ...bc.p.bev, [bc.F.key]: nb };
+      changed();
+      return;
+    }
+  }
   if (tool === 'path' && draft) {
     finishPath();
     return;
@@ -760,6 +973,16 @@ function moveDriverTo(d, wx, wy, keepFacing, rel) {
     L = hyp(p.x2 - p.x1, p.y2 - p.y1) || 1,
     nx = -(p.y2 - p.y1) / L,
     ny = (p.x2 - p.x1) / L;
+  // along the board it steps by the grid (the selected units), counted from the board's end; near the middle of the
+  // board it locks to the middle (within 1.5", or 18 px when zoomed far out)
+  const mid = { x: (p.x1 + p.x2) / 2, y: (p.y1 + p.y2) / 2 };
+  if (hyp(b.n.x - mid.x, b.n.y - mid.y) < Math.max(38.1, 18 / view.k)) b = { ...b, n: mid };
+  else {
+    const L = hyp(p.x2 - p.x1, p.y2 - p.y1) || 1,
+      s0 = (b.n.x - p.x1) * ((p.x2 - p.x1) / L) + (b.n.y - p.y1) * ((p.y2 - p.y1) / L),
+      st = Math.max(0, Math.min(L, Math.round(s0 / gridStep()) * gridStep()));
+    b = { ...b, n: { x: p.x1 + ((p.x2 - p.x1) / L) * st, y: p.y1 + ((p.y2 - p.y1) / L) * st } };
+  }
   d.x = r1(b.n.x);
   d.y = r1(b.n.y);
   if (keepFacing) {
@@ -815,23 +1038,285 @@ function syncDrivers() {
     }
     const L = hyp(p.x2 - p.x1, p.y2 - p.y1) || 1,
       nx = -(p.y2 - p.y1) / L,
-      ny = (p.x2 - p.x1) / L;
+      ny = (p.x2 - p.x1) / L,
+      w = d.mount.was; // the board's ends when the driver was last placed on it
+    if (w) {
+      // one end of the board moved (a board stretched or shrunk by its neighbour, or its end dragged): the driver keeps
+      // its distance from the end that stayed put, so it stays where it is. A board moved whole carries it along.
+      const m1 = hyp(p.x1 - w[0], p.y1 - w[1]) > 0.01,
+        m2 = hyp(p.x2 - w[2], p.y2 - w[3]) > 0.01,
+        L0 = hyp(w[2] - w[0], w[3] - w[1]) || 1;
+      if (m1 !== m2) d.mount.f = clamp(m2 ? (d.mount.f * L0) / L : 1 - ((1 - d.mount.f) * L0) / L, 0, 1);
+    }
+    d.mount.was = [p.x1, p.y1, p.x2, p.y2];
     d.x = Math.round((p.x1 + (p.x2 - p.x1) * d.mount.f) * 100) / 100;
     d.y = Math.round((p.y1 + (p.y2 - p.y1) * d.mount.f) * 100) / 100;
     d.nx = nx * d.mount.side;
     d.ny = ny * d.mount.side;
   }
 }
-function placeDriver(wx, wy) {
+/** the driver whose drawing covers a point, or null */
+function driverAt(wx, wy) {
+  return (
+    design.drivers.find((d) => {
+      const loc = driverLocal(d);
+      return (
+        hyp(d.x - wx, d.y - wy) < 16 / view.k ||
+        (loc.outline
+          ? inPoly(driverWorld(d, loc.outline), wx, wy)
+          : [loc.flange, loc.basket, loc.magnet, loc.cone].some((a) => HG.pointInQuad(driverWorld(d, a), wx, wy)))
+      );
+    }) || null
+  );
+}
+/** a new driver on the board nearest a point, facing as the View switch says (not yet in the design), or null */
+function newDriverAt(wx, wy) {
   const b = nearestPanel(wx, wy);
-  if (!b || b.d > 120 / view.k + design.t) {
-    flash('Click on (or next to) a board to mount the driver.');
+  if (!b || b.d > 120 / view.k + design.t) return null;
+  const d = { id: -1, x: 0, y: 0, nx: 1, ny: 0, key: design.driverKey, n: 1, wiring: 'parallel' };
+  moveDriverTo(d, wx, wy, false);
+  // on an upright board it fires out the cabinet's front, which the View switch puts on screen: left in the Left view,
+  // right in the Right view (design -x either way), whichever side was pointed at. F flips it.
+  if (Math.abs(d.nx) > Math.abs(d.ny) && d.nx > 0) {
+    d.nx = -d.nx;
+    d.ny = -d.ny;
+    mountDriver(d);
+  }
+  return d;
+}
+function placeDriver(wx, wy) {
+  const d = newDriverAt(wx, wy);
+  if (!d) {
+    flash('Drop it on (or next to) a board to mount the driver.');
     return;
   }
   commit();
-  const d = { id: nid(), x: 0, y: 0, nx: 1, ny: 0, key: design.driverKey, n: 1, wiring: 'parallel' };
-  moveDriverTo(d, wx, wy, false);
+  d.id = nid();
   design.drivers.push(d);
   sel = [{ t: 'driver', id: d.id }];
+  changed();
+}
+// ---- the driver button beside the search box: drag it onto a board to mount the picked driver. While it is over a
+// board the driver shows there faded (dropGhost, painted by draw()); dropped on a driver already there, that one is
+// selected instead. The tool in hand stays as it is.
+let dropGhost = null;
+/** the point of the drawing under a pointer at page (x, y), or null when it is not over the drawing */
+function dropPoint(x, y) {
+  const r = cv.getBoundingClientRect();
+  return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom ? s2w(x - r.left, y - r.top) : null;
+}
+/** show the dragged driver at page (x, y): the tag under the pointer, and faded on the board it would go on */
+function dragDriverTo(tag, x, y) {
+  tag.style.left = x + 12 + 'px';
+  tag.style.top = y + 12 + 'px';
+  const w = dropPoint(x, y);
+  dropGhost = w && !driverAt(...w) ? newDriverAt(...w) : null;
+  draw();
+}
+function driverTag() {
+  const tag = document.createElement('div'),
+    s = specOf(design.driverKey);
+  tag.className = 'drvtag';
+  tag.textContent = s ? label(s) : 'Driver';
+  document.body.appendChild(tag);
+  return tag;
+}
+function dropDriver(tag, x, y) {
+  tag.remove();
+  dropGhost = null;
+  const w = dropPoint(x, y);
+  if (!w) return draw();
+  const there = driverAt(...w);
+  if (there) {
+    sel = [{ t: 'driver', id: there.id }];
+    refreshSide();
+    return draw();
+  }
+  placeDriver(...w);
+  draw();
+}
+$('drvDrag').addEventListener('pointerdown', (e) => {
+  if (e.button !== 0) return;
+  e.preventDefault();
+  if (!specOf(design.driverKey)) {
+    flash('Pick a driver first, then drag it onto a board.');
+    return;
+  }
+  const tag = driverTag();
+  dragDriverTo(tag, e.clientX, e.clientY);
+  const move = (ev) => dragDriverTo(tag, ev.clientX, ev.clientY);
+  const up = (ev) => {
+    window.removeEventListener('pointermove', move);
+    window.removeEventListener('pointerup', up);
+    window.removeEventListener('pointercancel', up);
+    if (ev.type === 'pointercancel') {
+      tag.remove();
+      dropGhost = null;
+      draw();
+    } else dropDriver(tag, ev.clientX, ev.clientY);
+  };
+  window.addEventListener('pointermove', move);
+  window.addEventListener('pointerup', up);
+  window.addEventListener('pointercancel', up);
+});
+
+// ---- typing into a hole-gap label: the distance from that end of the board to the edge of the driver's cutout
+function editGap(g) {
+  const d = g.kind === 'in' || g.kind === 'len' ? null : design.drivers.find((q) => q.id === g.id),
+    p = d && d.mount && design.panels.find((q) => q.id === d.mount.pid);
+  if (!p && !d && g.kind !== 'in' && g.kind !== 'len') return;
+  const inp = document.createElement('input'),
+    host = $('vp2d'),
+    hr = host.getBoundingClientRect(),
+    cr = cv.getBoundingClientRect(),
+    bare = unit() === 'in' ? 'inches' : 'mm';
+  // sits exactly over the label, with its text selected; it only grows (to the right) once the text outgrows it
+  inp.className = 'gapedit';
+  inp.value = g.text || '';
+  inp.title = `Type a distance: 2, 2.5", 1 1/2 in, 60 mm, 6 cm… (no unit: ${bare})`;
+  Object.assign(inp.style, {
+    left: cr.left - hr.left + g.x + 'px',
+    top: cr.top - hr.top + g.y + 'px',
+    width: g.w + 'px',
+  });
+  host.appendChild(inp);
+  const fit = () => {
+    ctx.font = `600 11px ${C.font}`;
+    inp.style.width = Math.max(g.w, ctx.measureText(inp.value).width + 12) + 'px';
+  };
+  inp.addEventListener('input', fit);
+  setTimeout(() => {
+    inp.focus();
+    inp.select();
+  }, 0);
+  let done = false;
+  const finish = (ok) => {
+    if (done) return;
+    done = true;
+    const txt = inp.value.trim(),
+      v = parseLen(txt);
+    inp.remove();
+    if (!ok || !txt) return;
+    if (!isFinite(v)) {
+      flash(`Couldn't read "${txt}". Try 2, 2.5", 1 1/2 in, 60 mm or 6 cm.`);
+      return;
+    }
+    if (g.kind === 'in') return setInside(g, v);
+    if (g.kind === 'zgap') return setZGap(g, v);
+    if (g.kind === 'len') return setPanelLen(g, v);
+    const L = hyp(p.x2 - p.x1, p.y2 - p.y1) || 1,
+      r = driverDims(d.key).cutout / 2,
+      s = g.end === 0 ? v + r : L - r - v; // where the driver's middle goes along the board
+    commit();
+    d.mount.f = clamp(s / L, 0, 1);
+    d.x = r1(p.x1 + (p.x2 - p.x1) * d.mount.f);
+    d.y = r1(p.y1 + (p.y2 - p.y1) * d.mount.f);
+    changed();
+  };
+  inp.addEventListener('keydown', (e) => {
+    e.stopPropagation(); // the app's own keys (F, numbers…) stay out of the box
+    if (e.key === 'Enter') finish(true);
+    else if (e.key === 'Escape') finish(false);
+  });
+  inp.addEventListener('blur', () => finish(true));
+}
+
+// ---- square boxes: four straight boards, two level and two upright, closing a rectangle. Their inside width and
+// height show (and can be typed) while one of the four is selected.
+/** every such box: {L, R, B, T: the boards, x0, x1, y0, y1: the inside} */
+function squareBoxes() {
+  const ps = design.panels.filter((p) => !p.arc && !p.fabric),
+    up = ps.filter((p) => Math.abs(p.x1 - p.x2) < 0.5 && Math.abs(p.y1 - p.y2) > 1),
+    lev = ps.filter((p) => Math.abs(p.y1 - p.y2) < 0.5 && Math.abs(p.x1 - p.x2) > 1),
+    th = (p) => (p.t || design.t) / 2,
+    span = (p, a, b, k) => Math.min(p[k + 1], p[k + 2]) <= a + 1 && Math.max(p[k + 1], p[k + 2]) >= b - 1,
+    out = [];
+  if (up.length > 30 || lev.length > 30) return out;
+  for (const L of up)
+    for (const R of up) {
+      if (R.x1 <= L.x1) continue;
+      const x0 = L.x1 + th(L),
+        x1 = R.x1 - th(R);
+      if (x1 - x0 < 1) continue;
+      for (const B of lev)
+        for (const T of lev) {
+          if (T.y1 <= B.y1) continue;
+          const y0 = B.y1 + th(B),
+            y1 = T.y1 - th(T);
+          if (y1 - y0 < 1) continue;
+          if (!span(B, x0, x1, 'x') || !span(T, x0, x1, 'x') || !span(L, y0, y1, 'y') || !span(R, y0, y1, 'y'))
+            continue;
+          // the smallest box only: no other board of the four kinds sits between these
+          out.push({ L, R, B, T, x0, x1, y0, y1 });
+        }
+    }
+  // keep the tightest box for each board set (nested combinations are larger)
+  return out.filter(
+    (b) =>
+      !out.some(
+        (o) =>
+          o !== b &&
+          o.x0 >= b.x0 - 0.5 &&
+          o.x1 <= b.x1 + 0.5 &&
+          o.y0 >= b.y0 - 0.5 &&
+          o.y1 <= b.y1 + 0.5 &&
+          (o.x1 - o.x0) * (o.y1 - o.y0) < (b.x1 - b.x0) * (b.y1 - b.y0) - 1,
+      ),
+  );
+}
+const holdsDriver = (p) => design.drivers.some((d) => d.mount && d.mount.pid === p.id);
+/** type a new inside width ('w') or height ('h') for the square box of boards g.ids: the board that moves is the far
+ *  one (not the one carrying a driver), and the boards running into it stretch or shrink with it */
+function setInside(g, v) {
+  const b = squareBoxes().find(
+    (q) => q.L.id === g.ids.L && q.R.id === g.ids.R && q.B.id === g.ids.B && q.T.id === g.ids.T,
+  );
+  if (!b || !(v > design.t)) {
+    if (b) flash('Too small for a box.');
+    return;
+  }
+  const W = g.axis === 'w',
+    delta = v - (W ? b.x1 - b.x0 : b.y1 - b.y0),
+    [lo, hi] = W ? [b.L, b.R] : [b.B, b.T],
+    moveHi = !holdsDriver(hi) || holdsDriver(lo),
+    mover = moveHi ? hi : lo,
+    sign = moveHi ? 1 : -1,
+    k = W ? 'x' : 'y',
+    old = mover[k + 1],
+    cross = W ? [b.B, b.T] : [b.L, b.R];
+  commit();
+  mover[k + 1] += sign * delta;
+  mover[k + 2] += sign * delta;
+  for (const p of cross) {
+    // the end of each crossing board nearer the moved board goes with it
+    const e = Math.abs(p[k + 1] - old) < Math.abs(p[k + 2] - old) ? 1 : 2;
+    p[k + e] += sign * delta;
+  }
+  changed();
+}
+
+/** type a board's outside (g.end 'out') or inside ('in') length. A side of a square box moves the way the box's inside
+ *  sizes do (the far board, the others stretching to it); any other board grows or shrinks at its end point. */
+function setPanelLen(g, v) {
+  const p = design.panels.find((q) => q.id === g.id);
+  if (!p) return;
+  const L = hyp(p.x2 - p.x1, p.y2 - p.y1) || 1,
+    inn = panelInside(p),
+    now = g.end === 'in' && inn ? inn.s1 - inn.s0 : L,
+    delta = v - now;
+  if (!(L + delta > design.t)) {
+    flash('Too short for a board.');
+    return;
+  }
+  const level = Math.abs(p.y1 - p.y2) < 0.5,
+    b = squareBoxes().find((q) => (level ? [q.B, q.T] : [q.L, q.R]).includes(p));
+  if (b) {
+    const axis = level ? 'w' : 'h',
+      cur = level ? b.x1 - b.x0 : b.y1 - b.y0;
+    return setInside({ axis, ids: { L: b.L.id, R: b.R.id, B: b.B.id, T: b.T.id } }, cur + delta);
+  }
+  commit(); // (a driver on it keeps its place: syncDrivers)
+  p.x2 = r1(p.x2 + ((p.x2 - p.x1) / L) * delta);
+  p.y2 = r1(p.y2 + ((p.y2 - p.y1) / L) * delta);
   changed();
 }

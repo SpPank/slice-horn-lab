@@ -3,56 +3,103 @@
 // One of the app's parts: build.js joins src/app/*.js in order inside one function, so they share one scope.
 
 // ---------------------------------------------------------------- tools / interaction state
+// the toolbar's tools; key: its shortcut, 1 to 7 down the toolbar (8, 9, 0 and - are the buttons below them)
 const TOOLS = [
   {
     id: 'select',
-    key: 'V',
+    key: '1',
     name: 'Select & move',
     icon: '<path d="M5 3l12 8-5 1 3 6-2 1-3-6-4 4z" fill="currentColor"/>',
   },
   {
     id: 'panel',
-    key: 'P',
+    key: '2',
     name: 'Panel (3/4" board)',
     icon: '<rect x="3" y="9" width="18" height="6" rx="1" fill="none" stroke="currentColor" stroke-width="2"/>',
   },
   {
+    id: 'box',
+    key: '3',
+    name: 'Box shell',
+    icon: '<rect x="4" y="4" width="16" height="16" fill="none" stroke="currentColor" stroke-width="3"/>',
+  },
+  {
     id: 'fabric',
-    key: 'T',
+    key: '4',
     name: 'Acoustically transparent wall: a speaker grille or fabric face that sound passes through (line it with the Fiberglass tool)',
     icon: '<rect x="3" y="9" width="18" height="6" rx="1" fill="none" stroke="currentColor" stroke-width="1.6" stroke-dasharray="2.5 2"/><path d="M6 12h2M11 12h2M16 12h2" stroke="currentColor" stroke-width="1.4"/>',
   },
   {
     id: 'arc',
-    key: 'C',
+    key: '5',
     name: 'Curved board (bent ply)',
     icon: '<path d="M4 19 C5 9, 11 5, 20 5" fill="none" stroke="currentColor" stroke-width="3"/>',
   },
   {
-    id: 'box',
-    key: 'R',
-    name: 'Box shell',
-    icon: '<rect x="4" y="4" width="16" height="16" fill="none" stroke="currentColor" stroke-width="3"/>',
-  },
-  {
     id: 'path',
-    key: 'A',
+    key: '6',
     name: 'Air path',
     icon: '<path d="M4 18 C4 6, 12 6, 12 12 S 20 18, 20 6" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="3 2"/><path d="M17 7l3-2 1 4" fill="none" stroke="currentColor" stroke-width="2"/>',
   },
   {
-    id: 'driver',
-    key: 'D',
-    name: 'Driver',
-    icon: '<path d="M4 6h3l6 4v4l-6 4H4z M13 10h4v4h-4z" fill="none" stroke="currentColor" stroke-width="2"/>',
-  },
-  {
     id: 'fiber',
-    key: 'G',
+    key: '7',
     name: 'Fiberglass: click inside a chamber to fill it, or on a board face to line it',
     icon: '<path d="M3 8c2-3 4 3 6 0s4 3 6 0 4 3 6 0M3 14c2-3 4 3 6 0s4 3 6 0 4 3 6 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
   },
 ];
+// The toolbar's eleven buttons, top to bottom: the tools above, then fit, automatic air paths, centre paths and the
+// 3-D view. KEY_DEFAULTS gives their default order and keys. The user can drag the buttons into another order
+// (shl.order) and change the keys (shl.keys), both in Edit -> Preferences (31-menus.js). A key belongs to its place
+// on the toolbar, not to a button: whatever is dragged there answers to it. The divider stays after the seventh.
+const KEY_DEFAULTS = {
+  select: '1',
+  panel: '2',
+  box: '3',
+  fabric: '4',
+  arc: '5',
+  path: '6',
+  fiber: '7',
+  fit: '8',
+  autopath: '9',
+  center: '0',
+  v3d: '-',
+  align: '=',
+};
+const SLOT_DEFAULTS = Object.values(KEY_DEFAULTS);
+let ORDER = [], // the buttons, top to bottom
+  KEYS = [...SLOT_DEFAULTS]; // the key of each place
+/** the key of the place a toolbar button is in, as shown (upper case) */
+const keyOf = (id) => String(KEYS[ORDER.indexOf(id)] || '').toUpperCase();
+function applyKeys() {
+  for (const t of TOOLS) t.key = keyOf(t.id);
+}
+function loadOrder(json) {
+  let own = [];
+  try {
+    own = JSON.parse(json || '[]');
+  } catch (e) {}
+  const all = Object.keys(KEY_DEFAULTS);
+  ORDER = [...new Set((Array.isArray(own) ? own : []).filter((id) => all.includes(id)))];
+  ORDER.push(...all.filter((id) => !ORDER.includes(id)));
+  applyKeys();
+}
+function loadKeys(json) {
+  let own = null;
+  try {
+    own = JSON.parse(json || 'null');
+  } catch (e) {}
+  // (keys saved before a button was added: the new ones take their defaults)
+  if (Array.isArray(own) && own.length < SLOT_DEFAULTS.length) own = [...own, ...SLOT_DEFAULTS.slice(own.length)];
+  KEYS = Array.isArray(own) && own.length === SLOT_DEFAULTS.length ? own.map(String) : [...SLOT_DEFAULTS];
+  applyKeys();
+}
+loadOrder(LS.get('shl.order'));
+loadKeys(LS.get('shl.keys'));
+
+/** the board end's handle: a ring this many screen pixels in radius, and the same circle to grab it by */
+var END_R = 10;
+
 let tool = 'select',
   sel = [],
   hover = null,
@@ -68,9 +115,10 @@ const HINTS = {
   panel:
     'Click-drag (or click, click) to draw a board · snaps to corners, faces and grid · X switches which face you draw · Shift frees the angle',
   arc: 'Click the start of the curved board, click its end, then move to bend it and click · drag its ends or the round middle handle later · Esc cancels',
-  box: 'Drag the outside corners of the cabinet · four boards are placed inside that outline',
+  box: 'Drag the outside corners of the cabinet · or drag out from a board, square to it, to build a box on it',
   path: 'Click through the middle of the air channel from the throat/closed end to the mouth · Enter or double-click to finish · Esc cancels',
-  driver: 'Click on a board to mount a driver there · it faces the side you clicked · F flips it',
+  driver:
+    'Click on a board to mount a driver there · it faces the way the View switch says (Left or Right) · F flips it',
   boundary: 'Draw a line that seals off a chamber without adding wood (e.g. to split one volume into two)',
 };
 // Rhino mode: prompts are on the command line, so the chip over the drawing stays empty (hidden) while selecting
@@ -109,16 +157,24 @@ function setTool(t) {
 }
 function renderTools() {
   const el = $('tools');
+  const html = {
+    fit: `<button data-act="fit" title="Zoom to fit (${keyOf('fit')})" aria-label="Zoom to fit"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>`,
+    autopath: `<button data-act="autopath" class="${design && design.autoPaths ? 'on' : ''}" title="Find air paths automatically (${design && design.autoPaths ? 'on' : 'off'}) (${keyOf('autopath')})" aria-label="Automatic air paths"><svg viewBox="0 0 24 24"><path d="M4 19c3-9 6-12 16-14" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="3 2"/><path d="M15 15l2 2 4-5" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="4" cy="19" r="2" fill="currentColor"/></svg></button>`,
+    center: `<button data-act="center" title="Centre the air paths: found paths laid down afresh, drawn ones centred in their channels (${keyOf('center')})" aria-label="Centre paths"><svg viewBox="0 0 24 24"><path d="M3 5h18M3 19h18M6 12h12" stroke="currentColor" stroke-width="2"/></svg></button>`,
+    align: `<button data-act="align" class="${UI.alignEnds !== false ? 'on' : ''}" title="Align: a board's end lines up with the faces of the other boards (inside or outside of the baffle, say), with a dashed guide (${keyOf('align')})" aria-label="Align ends" aria-pressed="${UI.alignEnds !== false}"><svg viewBox="0 0 24 24"><path d="M6 3v18" stroke="currentColor" stroke-width="1.6" stroke-dasharray="2.5 2"/><rect x="6" y="6" width="13" height="4" fill="currentColor"/><rect x="6" y="14" width="8" height="4" fill="currentColor"/></svg></button>`,
+    v3d: `<button data-act="v3d" class="${layoutNow() !== '2d' ? 'on' : ''}" title="3-D view beside the drawing (${keyOf('v3d')})" aria-label="3-D view" aria-pressed="${layoutNow() !== '2d'}"><svg viewBox="0 0 24 24"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z M4 7.5l8 4.5 8-4.5 M12 12v9" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg></button>`,
+  };
+  for (const t of TOOLS)
+    html[t.id] =
+      `<button class="${tool === t.id ? 'on' : ''}" data-tool="${t.id}" title="${esc(t.name)} (${RH() ? TOOLCMD[t.id] || 'Esc' : t.key})" aria-label="${esc(t.name)}"><svg viewBox="0 0 24 24">${t.icon}</svg></button>`;
+  const rows = ORDER.map((id) => html[id]).filter(Boolean);
+  rows.splice(7, 0, '<hr>');
   el.innerHTML =
-    TOOLS.map(
-      (t) =>
-        `<button class="${tool === t.id ? 'on' : ''}" data-tool="${t.id}" title="${t.name} (${RH() ? TOOLCMD[t.id] || 'Esc' : t.key})" aria-label="${t.name}"><svg viewBox="0 0 24 24">${t.icon}</svg></button>`,
-    ).join('') +
-    '<hr><button data-act="fit" title="Zoom to fit (0)" aria-label="Zoom to fit"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>' +
-    `<button data-act="autopath" class="${design && design.autoPaths ? 'on' : ''}" title="Find air paths automatically (${design && design.autoPaths ? 'on' : 'off'})" aria-label="Automatic air paths"><svg viewBox="0 0 24 24"><path d="M4 19c3-9 6-12 16-14" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="3 2"/><path d="M15 15l2 2 4-5" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="4" cy="19" r="2" fill="currentColor"/></svg></button>` +
-    '<button data-act="center" title="Centre all paths in their channels" aria-label="Centre paths"><svg viewBox="0 0 24 24"><path d="M3 5h18M3 19h18M6 12h12" stroke="currentColor" stroke-width="2"/></svg></button>' +
-    `<button data-act="v3d" class="${layoutNow() !== '2d' ? 'on' : ''}" title="3-D view beside the drawing" aria-label="3-D view" aria-pressed="${layoutNow() !== '2d'}"><svg viewBox="0 0 24 24"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z M4 7.5l8 4.5 8-4.5 M12 12v9" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg></button>` +
+    rows.join('') +
     `<button data-act="help" class="helpbtn ${helpOpen ? 'on' : ''}" title="How to use it (?)" aria-label="Help" aria-expanded="${helpOpen}"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M9.2 9.3a2.9 2.9 0 1 1 4.3 2.5c-.9.5-1.5 1.1-1.5 2.2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="12" cy="17.3" r="1.3" fill="currentColor"/></svg></button>`;
+  el.querySelectorAll('button:not([data-act=help])').forEach(
+    (b) => (b.dataset.key = keyOf(b.dataset.tool || b.dataset.act)),
+  );
   el.querySelectorAll('[data-tool]').forEach((b) => (b.onclick = () => pickTool(b.dataset.tool)));
   el.querySelector('[data-act=v3d]').onclick = () => setLayout(layoutNow() === '2d' ? 'split' : '2d');
   markTool();
@@ -135,15 +191,24 @@ function renderTools() {
     flash(
       design.autoPaths
         ? 'Air paths are found automatically from the boards.'
-        : 'Automatic air paths off — draw paths with the path tool (A).',
+        : `Automatic air paths off — draw paths with the path tool (${keyOf('path')}).`,
     );
   };
   el.querySelector('[data-act=center]').onclick = () => {
+    // the found paths are laid down again from scratch (centred, from the chamber's opening to the mouth), and the
+    // bends of the paths drawn by hand are centred in their channels
     commit();
+    if (design.autoPaths) design.paths = design.paths.filter((p) => !p.auto);
     design.paths.forEach(centerPath);
     changed();
   };
   el.querySelector('[data-act=help]').onclick = () => setHelp(!helpOpen);
+  el.querySelector('[data-act=align]').onclick = () => {
+    UI.alignEnds = UI.alignEnds === false;
+    saveUI();
+    renderTools();
+    flash(UI.alignEnds ? 'Align on: board ends line up with the other boards’ faces.' : 'Align off.');
+  };
 }
 // ---- help panel (slides out over the left of the drawing)
 let helpOpen = false;
@@ -182,6 +247,18 @@ function lineIntersect(p, d, a, b) {
     u = (wx * d.y - wy * d.x) / den;
   if (u < -1e-6 || u > 1 + 1e-6) return null;
   return { x: a.x + ex * u, y: a.y + ey * u };
+}
+// the object snaps: board ends and corners, the nearest point on a face, middles (the others are there for later)
+const OS_DEFAULT = { end: true, near: true, mid: true, cen: false, int: false, perp: false, off: false };
+/** where segments a-b and c-d cross, or null */
+function segSegPoint(a, b, c, d) {
+  const r = { x: b.x - a.x, y: b.y - a.y },
+    s = { x: d.x - c.x, y: d.y - c.y },
+    den = r.x * s.y - r.y * s.x;
+  if (Math.abs(den) < 1e-9) return null;
+  const t = ((c.x - a.x) * s.y - (c.y - a.y) * s.x) / den,
+    u = ((c.x - a.x) * r.y - (c.y - a.y) * r.x) / den;
+  return t >= 0 && t <= 1 && u >= 0 && u <= 1 ? { x: a.x + r.x * t, y: a.y + r.y * t } : null;
 }
 /** Where the pointer lands. Classic: the 0/45/90° "magnet" unless opt.free. Rhino mode: Osnap, Grid Snap and Ortho come
  *  from the status bar (Shift flips Ortho), and a typed distance or angle constrains the point relative to opt.from. */
@@ -240,17 +317,55 @@ function snap0(wx, wy, opt, g, axis) {
     const d = hyp(x - wx, y - wy);
     if (d < tol && (!best || pri < best.pri || (pri === best.pri && d < best.d))) best = { x, y, kind, pri, d };
   };
-  if (!opt.noObjects) {
+  const os = OS_DEFAULT,
+    objects = !opt.noObjects && !os.off; // the toolbar's Osnap checkboxes (Disable: none of them)
+  if (objects) {
     for (const { p, q } of quads) {
-      for (const c of q) consider(c.x, c.y, 'corner', 0);
-      consider(p.x1, p.y1, 'end', 0);
-      consider(p.x2, p.y2, 'end', 0);
-      consider((p.x1 + p.x2) / 2, (p.y1 + p.y2) / 2, 'mid', 1);
+      if (os.end) {
+        for (const c of q) consider(c.x, c.y, 'corner', 0);
+        consider(p.x1, p.y1, 'end', 0);
+        consider(p.x2, p.y2, 'end', 0);
+      }
+      if (os.mid) {
+        consider((p.x1 + p.x2) / 2, (p.y1 + p.y2) / 2, 'mid', 1);
+        for (const [a, b] of HG.quadEdges(q)) consider((a.x + b.x) / 2, (a.y + b.y) / 2, 'mid', 1);
+      }
     }
-    for (const b of design.boundaries) {
-      consider(b.x1, b.y1, 'end', 0);
-      consider(b.x2, b.y2, 'end', 0);
+    if (os.end)
+      for (const b of design.boundaries) {
+        consider(b.x1, b.y1, 'end', 0);
+        consider(b.x2, b.y2, 'end', 0);
+      }
+    if (os.cen) {
+      for (const g of design.arcs || []) {
+        const c = circle3(g.a, g.m, g.b);
+        if (c) consider(c.x, c.y, 'cen', 1);
+      }
+      for (const d of design.drivers) consider(d.x, d.y, 'cen', 1);
     }
+    if (os.int) {
+      // where the faces of two boards cross
+      const edges = quads.flatMap(({ q }, i) => HG.quadEdges(q).map((e) => [e, i]));
+      for (let i = 0; i < edges.length; i++)
+        for (let j = i + 1; j < edges.length; j++) {
+          if (edges[i][1] === edges[j][1]) continue;
+          const [a, b] = edges[i][0],
+            [c, d] = edges[j][0];
+          const ip = segSegPoint(a, b, c, d);
+          if (ip && hyp(ip.x - wx, ip.y - wy) < tol) consider(ip.x, ip.y, 'int', 0);
+        }
+    }
+    if (os.perp && opt.from)
+      for (const { q } of quads)
+        for (const [a, b] of HG.quadEdges(q)) {
+          // the foot of the square from the start point onto this face
+          const ex = b.x - a.x,
+            ey = b.y - a.y,
+            L2 = ex * ex + ey * ey;
+          if (!L2) continue;
+          const u = ((opt.from.x - a.x) * ex + (opt.from.y - a.y) * ey) / L2;
+          if (u > 0 && u < 1) consider(a.x + ex * u, a.y + ey * u, 'perp', 1);
+        }
   }
   if (best) return best;
   // orthogonal lock from an anchor
@@ -270,7 +385,7 @@ function snap0(wx, wy, opt, g, axis) {
     if (sq) ortho = sq;
     else if (off < 5 && Math.abs(ang - a2) < (2.5 * Math.PI) / 180) ortho = { x: ux, y: uy };
   }
-  if (!opt.noObjects) {
+  if (objects && os.near) {
     for (const { q } of quads)
       for (const [a, b] of HG.quadEdges(q)) {
         if (ortho) {
@@ -321,8 +436,8 @@ function hit(wx, wy) {
     if (s.t === 'panel') {
       const p = design.panels.find((q) => q.id === s.id);
       if (!p) continue;
-      if (hyp(p.x1 - wx, p.y1 - wy) < tol) return { t: 'pend', id: p.id, end: 1 };
-      if (hyp(p.x2 - wx, p.y2 - wy) < tol) return { t: 'pend', id: p.id, end: 2 };
+      if (hyp(p.x1 - wx, p.y1 - wy) < END_R / view.k) return { t: 'pend', id: p.id, end: 1 };
+      if (hyp(p.x2 - wx, p.y2 - wy) < END_R / view.k) return { t: 'pend', id: p.id, end: 2 };
     }
     if (s.t === 'boundary') {
       const p = design.boundaries.find((q) => q.id === s.id);
@@ -382,6 +497,13 @@ function hit(wx, wy) {
     const n = nearestOnSeg(wx, wy, { x: b.x1, y: b.y1 }, { x: b.x2, y: b.y2 });
     if (hyp(n.x - wx, n.y - wy) < tol) return { t: 'boundary', id: b.id };
   }
+  // a board's end point: the blue ring's circle grabs that end, over everything drawn on the board (bevels included)
+  for (let i = design.panels.length - 1; i >= 0; i--) {
+    const p = design.panels[i];
+    if (p.arc) continue;
+    if (hyp(p.x1 - wx, p.y1 - wy) < END_R / view.k) return { t: 'pend', id: p.id, end: 1, zone: 'end' };
+    if (hyp(p.x2 - wx, p.y2 - wy) < END_R / view.k) return { t: 'pend', id: p.id, end: 2, zone: 'end' };
+  }
   for (let i = design.panels.length - 1; i >= 0; i--) {
     const p = design.panels[i];
     const q = HG.panelQuad({ ...p, t: (p.t || design.t) + 6 / view.k }, design.t);
@@ -402,7 +524,11 @@ function hit(wx, wy) {
 const isSel = (t, id) => sel.some((s) => s.t === t && s.id === id);
 
 // ---------------------------------------------------------------- path centring
+/** Centre a drawn path's bends in their channels. The path's two ends stay where they are (one sits out in a chamber,
+ *  where "the middle across" is the far side of the box, the other at the mouth), and a path the app found by itself is
+ *  left alone: it is laid down centred already and is found again whenever the boards change. */
 function centerPath(p) {
+  if (p.auto) return;
   const quads = design.panels.map((q) => HG.panelQuad(q, design.t));
   const walls = [];
   quads.forEach((q) => walls.push(...HG.quadEdges(q)));
@@ -429,6 +555,7 @@ function centerPath(p) {
       ty /= tl;
       const nx = -ty,
         ny = tx;
+      if (i === 0 || i === p.pts.length - 1) continue; // the ends stay put
       if (quads.some((q) => HG.pointInQuad(q, b.x, b.y))) continue;
       const dl = HG.castRay(walls, b.x, b.y, nx, ny),
         dr = HG.castRay(walls, b.x, b.y, -nx, -ny);
@@ -441,4 +568,52 @@ function centerPath(p) {
       }
     }
   }
+}
+
+/** Align, for the point a new board starts from: it lines up, across and up, with the faces of the other boards (the x
+ *  and the y of their corners) when within 10 px of the pointer, so the new board's end is flush with theirs. An end or
+ *  corner it snapped to already is left as it is. */
+function alignStart(s, raw) {
+  if (UI.alignEnds === false || s.kind === 'end' || s.kind === 'corner') return s;
+  const tol = 10 / view.k;
+  let bx = null,
+    by = null,
+    guide = null;
+  for (const p of design.panels)
+    for (const v of HG.panelQuad(p, design.t)) {
+      if (Math.abs(v.x - raw.x) < tol && (bx == null || Math.abs(v.x - raw.x) < Math.abs(bx - raw.x))) {
+        bx = v.x;
+        guide = v;
+      }
+      if (Math.abs(v.y - raw.y) < tol && (by == null || Math.abs(v.y - raw.y) < Math.abs(by - raw.y))) {
+        by = v.y;
+        guide = guide || v;
+      }
+    }
+  if (bx == null && by == null) return s;
+  return { ...s, x: bx != null ? bx : s.x, y: by != null ? by : s.y, kind: 'align', guide };
+}
+/** Align (the toolbar's Align button): an end moving away from `from` lines up with the faces of the other boards. Every
+ *  corner of every other board (its front and back faces' ends: never its centre-line) is projected onto the line from
+ *  `from`; the nearest one within 10 px pulls the end to it. Returns s, moved and with .guide (the corner it lined up with), or s unchanged. */
+function alignEnd(s, from, excl, raw) {
+  if (UI.alignEnds === false || !from) return s;
+  const L0 = hyp(s.x - from.x, s.y - from.y);
+  if (L0 < 1) return s;
+  const ux = (s.x - from.x) / L0,
+    uy = (s.y - from.y) / L0,
+    // measured from where the pointer really is (not where it snapped), so either face of a board can be picked
+    L = raw ? (raw.x - from.x) * ux + (raw.y - from.y) * uy : L0,
+    tol = 10 / view.k;
+  let best = null;
+  for (const p of design.panels) {
+    if (excl && excl.has(p.id)) continue;
+    for (const v of HG.panelQuad(p, design.t)) {
+      const a = (v.x - from.x) * ux + (v.y - from.y) * uy,
+        d = Math.abs(a - L);
+      if (a > 0 && d < tol && (!best || d < best.d)) best = { a, d, v };
+    }
+  }
+  if (!best) return s;
+  return { x: from.x + ux * best.a, y: from.y + uy * best.a, kind: 'align', guide: best.v };
 }

@@ -159,16 +159,25 @@
     ].map(([a, b]) => ({ a, len: Math.hypot(b[0] - a[0], b[1] - a[1]) }));
     const P = (f, s, x) => [x, f.a[0] + ux * s, f.a[1] + uy * s];
     const hs = [],
-      pad = 2;
+      pad = 2,
+      // the board's two big faces: 0 on its +normal side (q0-q1), 1 the other; how far apart they are
+      nx = -uy,
+      ny = ux,
+      T = Math.abs((q[3][0] - q[0][0]) * nx + (q[3][1] - q[0][1]) * ny) || 1;
     for (const h of holes) {
       const s = faces.map((f) => (h.x - f.a[0]) * ux + (h.y - f.a[1]) * uy);
       const hh = { r: h.r, rect: !!h.rect, rs: h.rs || h.r, rx: h.rx || h.r };
-      if (
-        s.every((v, i) => v - ext(hh, 's') > pad && v + ext(hh, 's') < faces[i].len - pad) &&
-        h.cx - ext(hh, 'x') > x0 + pad &&
-        h.cx + ext(hh, 'x') < x1 - pad
-      )
-        hs.push({ s, cx: h.cx, ...hh });
+      const fits = (es, ex) =>
+        s.every((v, i) => v - es > pad && v + es < faces[i].len - pad) && h.cx - ex > x0 + pad && h.cx + ex < x1 - pad;
+      if (!fits(ext(hh, 's'), ext(hh, 'x'))) continue;
+      // a flush mount's rebate: the flange's own circle, sunk into the face the driver fires from
+      if (h.reb && !hh.rect && h.reb.R > hh.r && fits(h.reb.R, h.reb.R))
+        hh.reb = {
+          R: h.reb.R,
+          t: Math.min(0.95, h.reb.depth / T),
+          face: h.reb.n[0] * nx + h.reb.n[1] * ny > 0 ? 0 : 1,
+        };
+      hs.push({ s, cx: h.cx, ...hh });
     }
     if (!hs.length) return prism(q, x0, x1);
     const m = new Mesh();
@@ -180,11 +189,44 @@
         f.len,
         x0,
         x1,
-        hs.map((h) => ({ s: h.s[fi], x: h.cx, r: h.r, rect: h.rect, rs: h.rs, rx: h.rx })),
+        hs.map((h) => ({
+          s: h.s[fi],
+          x: h.cx,
+          r: h.reb && h.reb.face === fi ? h.reb.R : h.r, // the rebate's opening on its face
+          rect: h.rect,
+          rs: h.rs,
+          rx: h.rx,
+        })),
       ),
     );
     for (const h of hs) {
       const A = holeAngs(h, 48);
+      if (h.reb) {
+        // rebate: a wall of the flange's radius from its face down to its floor, the floor (a ring), then the
+        // cutout's wall on through to the other face
+        const rf = h.reb.face,
+          of = 1 - rf,
+          on = (fi, a, r) => P(faces[fi], h.s[fi] + r * Math.cos(a), h.cx + r * Math.sin(a)),
+          mid = (a, r) => {
+            const p0 = on(rf, a, r),
+              p1 = on(of, a, r);
+            return p0.map((v, k) => v + (p1[k] - v) * h.reb.t);
+          };
+        for (let i = 0; i < A.length; i++) {
+          const a0 = A[i],
+            a1 = A[(i + 1) % A.length];
+          const R = h.reb.R,
+            r = h.r;
+          m.quad(on(rf, a0, R), on(rf, a1, R), mid(a1, R), mid(a0, R));
+          m.quad(mid(a0, R), mid(a1, R), mid(a1, r), mid(a0, r));
+          m.quad(mid(a0, r), mid(a1, r), on(of, a1, r), on(of, a0, r));
+          m.line(on(rf, a0, R), on(rf, a1, R));
+          m.line(mid(a0, R), mid(a1, R));
+          m.line(mid(a0, r), mid(a1, r));
+          m.line(on(of, a0, r), on(of, a1, r));
+        }
+        continue;
+      }
       for (let i = 0; i < A.length; i++) {
         // the cutout's wall and its two rims
         const a0 = A[i],
@@ -371,6 +413,7 @@
     Back: [Math.PI / 2, 0, true],
     Right: [0, 0, true],
     Left: [Math.PI, 0, true],
+    Orthographic: [-0.96, 0.44, true], // the perspective view's angle without perspective
   };
   const FOV = (32 * Math.PI) / 180;
 

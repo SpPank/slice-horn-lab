@@ -10,18 +10,25 @@
 const RH_OK =
   (location.protocol === 'file:' || /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname)) &&
   LS.get('shl.rhino') !== 'off';
+// the view settings a new visitor starts with
+const UI_DEFAULTS = {
+  controls: 'classic',
+  layout: null,
+  prev: null,
+  max3d: 'persp',
+  ortho: false,
+  gsnap: true,
+  osnap: true,
+  alignEnds: true, // the toolbar's Align: board ends line up with other boards' faces
+  mode3d: 'shaded',
+  sides: 'ghost',
+  mode: '', // 'cabinet' | 'system' | 'room' (View menu); '' works it out from the project
+  view2d: '', // the drawing pane's flat view (Top, Bottom, Front, Back), '' for the side view
+  showMic: false, // the side panel's Mic and DSP panels (View menu)
+  showDsp: false,
+};
 const UI = Object.assign(
-  {
-    controls: 'classic',
-    layout: null,
-    prev: null,
-    max3d: 'persp',
-    ortho: false,
-    gsnap: true,
-    osnap: true,
-    mode3d: 'shaded',
-    sides: 'ghost',
-  },
+  { ...UI_DEFAULTS },
   (() => {
     try {
       return JSON.parse(LS.get('shl.ui') || '{}');
@@ -30,7 +37,7 @@ const UI = Object.assign(
     }
   })(),
 );
-if (!RH_OK) UI.controls = 'classic';
+UI.controls = 'classic'; // the Rhino / Classic switch is gone (the command-line code stays, unused)
 const RH = () => RH_OK && UI.controls === 'rhino';
 const saveUI = () => LS.set('shl.ui', JSON.stringify(UI));
 const mods = { shift: false, ctrl: false, alt: false }; // modifier keys right now (Shift flips Ortho in Rhino mode)

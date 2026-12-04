@@ -252,6 +252,23 @@ try {
 } catch (e) {
   console.warn('no horns.json:', e.message);
 }
+// The second "(spec sheet)" copy of a driver is left out of the list (hidden: older designs and presets that use it
+// still find it). Where the spec sheet is the only entry under a name, it stays, under the plain name.
+{
+  const SHEET = /\s*\(spec sheet\)/i,
+    name = (d, m) => `${d.b} ${m}`.toLowerCase(),
+    plain = new Set(lib.filter((d) => !SHEET.test(d.m || '')).map((d) => name(d, d.m)));
+  let hidden = 0;
+  for (const d of lib) {
+    if (!SHEET.test(d.m || '')) continue;
+    const m = d.m.replace(SHEET, '');
+    if (plain.has(name(d, m))) {
+      d.hide = true;
+      hidden++;
+    } else d.m = m;
+  }
+  console.log(`spec-sheet copies hidden from the list: ${hidden}`);
+}
 for (const d of lib) for (const k of Object.keys(d)) if (d[k] === undefined) delete d[k];
 let defJs = '';
 try {
@@ -259,6 +276,16 @@ try {
   defJs = 'window.DEFAULT_PROJECT=' + JSON.stringify(dd) + ';';
 } catch (e) {
   console.warn('no default_design.json:', e.message);
+}
+// whole designs kept as presets (data/presets/<key>.json, picked by that key in Start from)
+try {
+  const dir = path.join(root, 'data', 'presets'),
+    all = {};
+  for (const f of fs.readdirSync(dir))
+    if (f.endsWith('.json')) all[f.replace(/\.json$/, '')] = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8'));
+  defJs += 'window.PRESET_DESIGNS=' + JSON.stringify(all) + ';';
+} catch (e) {
+  console.warn('no data/presets:', e.message);
 }
 let npcJs = ''; // dancers for the NPC mics: joint paths exported from Blender (data/npc_*.json)
 try {

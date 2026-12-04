@@ -13,7 +13,7 @@ function closeCtx() {
 function setMount(d, style) {
   commit();
   const prev = d.mountStyle;
-  d.mountStyle = style === 'rear' ? 'rear' : undefined;
+  d.mountStyle = style === 'rear' || style === 'flush' ? style : undefined;
   const hb = driverHits(d);
   if (hb) {
     d.mountStyle = prev;
@@ -25,13 +25,49 @@ function setMount(d, style) {
   }
   changed();
 }
+/** Right-click an air path: show its throat (the end it starts from) and mouth sizes, drawn across each opening */
+function openPathMenu(p, sx, sy) {
+  closeCtx();
+  const se = p.showEnds || {},
+    opts = [
+      ['throat', 'Throat size', !!se.throat],
+      ['mouth', 'Mouth size', !!se.mouth],
+    ];
+  ctxEl = document.createElement('div');
+  ctxEl.className = 'ctxmenu';
+  ctxEl.setAttribute('role', 'menu');
+  ctxEl.innerHTML =
+    `<div class="ctxhead">Path ${esc(p.name || '')}</div>` +
+    opts
+      .map(
+        ([v, t, on]) =>
+          `<button role="menuitemcheckbox" aria-checked="${on}" data-v="${v}">${on ? '☑' : '☐'} ${esc(t)}</button>`,
+      )
+      .join('');
+  $('vp2d').appendChild(ctxEl);
+  const bw = $('vp2d').clientWidth,
+    bh = $('vp2d').clientHeight;
+  ctxEl.style.left = Math.min(sx + 6, bw - ctxEl.offsetWidth - 8) + 'px';
+  ctxEl.style.top = Math.min(sy + 6, bh - ctxEl.offsetHeight - 8) + 'px';
+  ctxEl.querySelectorAll('button').forEach(
+    (b) =>
+      (b.onclick = () => {
+        closeCtx();
+        p.showEnds = { ...(p.showEnds || {}), [b.dataset.v]: !(p.showEnds || {})[b.dataset.v] };
+        LS.set('shl.design', JSON.stringify(design));
+        saveProject();
+        draw();
+      }),
+  );
+}
 function openDriverMenu(d, sx, sy) {
   closeCtx();
   const spec = specOf(d.key) || {},
-    rear = d.mountStyle === 'rear';
+    m = d.mountStyle || 'front';
   const opts = [
-    ['front', 'Front mount · flange on the face the cone fires from', !rear],
-    ['rear', 'Rear mount · fitted from inside, fires through the cutout', rear],
+    ['front', 'Front mount · flange on the face the cone fires from', m === 'front'],
+    ['flush', 'Flush mount · flange set into the baffle, level with its face', m === 'flush'],
+    ['rear', 'Rear mount · fitted from inside, fires through the cutout', m === 'rear'],
     ['flip', 'Basket to the other side of the board (F)', false],
   ];
   ctxEl = document.createElement('div');
@@ -76,6 +112,97 @@ function openDriverMenu(d, sx, sy) {
       }),
   );
 }
+/** the corner of a board that faces the air (no other board covers or touches it) under screen point (sx, sy), for bevelling it: {p, end, side,
+ *  x, y, cut, i, handle: 'size' | 'angle', F: its frame} or null */
+function boardCornerAt(sx, sy) {
+  let best = null;
+  for (const p of design.panels) {
+    if (p.arc) continue;
+    const q = HG.panelQuad(p, design.t);
+    for (const [i, end, side] of [
+      [0, 1, 1],
+      [3, 1, -1],
+      [1, 2, 1],
+      [2, 2, -1],
+    ]) {
+      // within the blue ring round the board's end point (where its centre-line ends) the end is for dragging the board's
+      // length, over the bevel's cut and dots, even when bevels have cut that end to a point
+      {
+        const [ex, ey] = w2s(end === 1 ? p.x1 : p.x2, end === 1 ? p.y1 : p.y2);
+        if (hyp(ex - sx, ey - sy) < END_R) continue;
+      }
+      // a bevelled corner is found along its cut, a square one at its point (within a quarter of the board's thickness)
+      const cut = HG.cornerCut(p, design.t, i, q);
+      let d;
+      if (cut) {
+        d = Infinity;
+        const sp = cut.map((v) => w2s(v.x, v.y));
+        for (let k = 0; k < sp.length - 1; k++) {
+          const n = nearestOnSeg(sx, sy, { x: sp[k][0], y: sp[k][1] }, { x: sp[k + 1][0], y: sp[k + 1][1] });
+          d = Math.min(d, hyp(n.x - sx, n.y - sy));
+        }
+      } else {
+        const [x, y] = w2s(q[i].x, q[i].y);
+        d = hyp(x - sx, y - sy);
+      }
+      if (d > Math.max(6, 0.25 * (p.t || design.t) * view.k) || (best && d >= best.d)) continue;
+      // an end cut to fit a joint can't be bevelled (it would notch the joint), but for a mitre's outer corner, which
+      // is bevelled as one corner across both boards
+      const F = HG.cornerFrame(p, design.t, i, q);
+      if (F.blocked) continue;
+      // a corner another board covers or touches (where a joint closes it) can't be bevelled; one facing the air can,
+      // even at a joined end (the shelf's lower corner under a baffle standing on it, at a port's mouth)
+      const c0 = q[i];
+      if (
+        !F.mitre &&
+        design.panels.some((o) => {
+          if (o === p || o.arc) return false;
+          const oq = HG.panelOutline(o, design.t);
+          return (
+            HG.pointInQuad(oq, c0.x, c0.y) ||
+            HG.quadEdges(oq).some(([a, b]) => {
+              const n = nearestOnSeg(c0.x, c0.y, a, b);
+              return hyp(n.x - c0.x, n.y - c0.y) < 1;
+            })
+          );
+        })
+      )
+        continue;
+      // which handle: the cut's end on the long face sets the angle; the corner, the cut or its end on the board's end
+      // set the size (a mitre's corner has only its size)
+      let handle = 'size';
+      if (cut && !F.mitre) {
+        const [bx, by] = w2s(F.c.x + F.ex[0] * F.b, F.c.y + F.ex[1] * F.b);
+        if (hyp(bx - sx, by - sy) <= Math.max(6, 0.25 * (p.t || design.t) * view.k)) handle = 'angle';
+      }
+      best = { p, end, side, d, x: q[i].x, y: q[i].y, cut, i, handle, F };
+    }
+  }
+  return best;
+}
+/** The other board at a mitre's outer corner (corner i of board p): {p, i, key} or null */
+function mitrePartner(p, i) {
+  const c = HG.panelQuad(p, design.t)[i];
+  for (const o of design.panels) {
+    if (o === p || o.arc) continue;
+    const oq = HG.panelQuad(o, design.t);
+    for (let j = 0; j < 4; j++)
+      if (hyp(oq[j].x - c.x, oq[j].y - c.y) < 0.6) {
+        const F = HG.cornerFrame(o, design.t, j, oq);
+        if (F.mitre) return { p: o, i: j, key: F.key };
+      }
+  }
+  return null;
+}
+/** set a mitre's outer-corner bevel on both its boards (b null: none) */
+function setMitreBev(p, key, i, b) {
+  for (const [bp, k] of [[p, key], ...((m) => (m ? [[m.p, m.key]] : []))(mitrePartner(p, i))]) {
+    bp.bev = { ...(bp.bev || {}) };
+    if (b) bp.bev[k] = { ...b };
+    else delete bp.bev[k];
+    if (!Object.keys(bp.bev).length) delete bp.bev;
+  }
+}
 /** Right-click menu for the corner (or driver) at the pointer. Returns false when there is neither; quiet = say nothing then. */
 function openJointMenu(sx, sy, quiet) {
   closeCtx();
@@ -88,6 +215,13 @@ function openJointMenu(sx, sy, quiet) {
         sel = [{ t: 'driver', id: d.id }];
         refreshSide();
         openDriverMenu(d, sx, sy);
+        return true;
+      }
+    }
+    if (h && h.t === 'path') {
+      const p = design.paths.find((q) => q.id === h.id);
+      if (p) {
+        openPathMenu(p, sx, sy);
         return true;
       }
     }
@@ -273,8 +407,29 @@ function startPerp(id, wx, wy) {
   return { kind: 'perp', id, wx, wy, nx, ny, ux, uy, orig, joined, ends, drivers, moved: false, d: 0 };
 }
 function applyPerp(dr, wx, wy) {
-  const g = gridStep();
-  const d = Math.round(((wx - dr.wx) * dr.nx + (wy - dr.wy) * dr.ny) / g) * g;
+  const g = gridStep(),
+    raw = (wx - dr.wx) * dr.nx + (wy - dr.wy) * dr.ny;
+  let d = Math.round(raw / g) * g;
+  {
+    // faces snap onto faces: the board's two faces line up with the other boards' corners and faces, measured across
+    // it, when within 10 px (its bottom lands on a shelf's top, say)
+    const P0 = dr.orig.panels.find((q) => q.id === dr.id),
+      joined = new Set((dr.joined || []).map((j) => j.id)),
+      mine = HG.panelOutline(P0, design.t).map((v) => v.x * dr.nx + v.y * dr.ny),
+      tol = 10 / view.k;
+    let best = null;
+    for (const o of design.panels) {
+      if (o.id === dr.id || joined.has(o.id) || o.arc) continue;
+      for (const v of HG.panelOutline(o, design.t)) {
+        const t = v.x * dr.nx + v.y * dr.ny;
+        for (const m of mine) {
+          const dd = t - (m + raw);
+          if (Math.abs(dd) < tol && (best == null || Math.abs(dd) < Math.abs(best))) best = dd;
+        }
+      }
+    }
+    if (best != null) d = raw + best;
+  }
   dr.d = d;
   dr.moved = dr.moved || d !== 0;
   const O = dr.orig,
@@ -397,9 +552,12 @@ window.addEventListener('keydown', (e) => {
     deleteSel();
     return;
   }
-  if (k === '0') {
-    fit();
-    draw();
+  // the toolbar's buttons under the tools: 8 fit, 9 automatic air paths, 0 centre paths, - 3-D view, = align (keys as
+  // set). (Ctrl with - or = stays the browser's zoom.)
+  const act = ['fit', 'autopath', 'center', 'v3d', 'align'].find((a) => keyOf(a) === k.toUpperCase());
+  if (act && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    const b = document.querySelector(`#tools [data-act=${act}]`);
+    if (b) b.click();
     return;
   }
   if (k.toLowerCase() === 'x' && (tool === 'panel' || tool === 'fabric')) {

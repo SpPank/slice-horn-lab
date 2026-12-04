@@ -6,7 +6,18 @@
 function setPickerText() {
   const s = specOf(design.driverKey);
   $('drvSearch').value = s ? label(s) : '';
+  $('drvClear').hidden = !s;
 }
+// the search box's ✕: no driver picked (the drivers already on boards stay as they are)
+$('drvClear').addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  commit();
+  design.driverKey = '';
+  $('drvSearch').blur();
+  $('drvList').hidden = true;
+  setPickerText();
+  changed();
+});
 const BRANDS = {
   bc: /^B&C/i,
   eminence: /^Eminence/i,
@@ -183,6 +194,8 @@ function showPicker() {
 }
 function choose(d) {
   if (!d) return;
+  // a width still at its default (or a design with nothing drawn yet) follows the new driver's default
+  const follow = !design.panels.length || Math.abs(design.W - widthRange().def) < 1;
   design.driverKey = d.k;
   const targets = sel.filter((s) => s.t === 'driver');
   commit();
@@ -193,7 +206,8 @@ function choose(d) {
       if (d.horn) delete q.horn;
     }
   }); // a driver + horn pairing brings its own horn
-  clampWidth(true);
+  if (follow) design.W = widthRange().def;
+  else clampWidth(true);
   $('drvList').hidden = true;
   setPickerText();
   $('drvSearch').blur();

@@ -130,16 +130,16 @@ function micNpcHtml() {
 function bindNpcBar(n) {
   n = n || npcSel();
   if (!n) return;
-  document.querySelectorAll('#legend2 [data-mnpc]').forEach((b) => {
+  document.querySelectorAll('#sideScroll [data-mnpc]').forEach((b) => {
     b.onclick = () => {
       micNpcI = +b.dataset.mnpc;
       refreshLegend();
     };
   });
-  document.querySelectorAll('#legend2 [data-nkind]').forEach((b) => {
+  document.querySelectorAll('#sideScroll [data-nkind]').forEach((b) => {
     b.onclick = () => setNpcKind(n, b.dataset.nkind);
   });
-  document.querySelectorAll('#legend2 [data-nseat]').forEach((b) => {
+  document.querySelectorAll('#sideScroll [data-nseat]').forEach((b) => {
     b.onclick = () => {
       // move along the couch (swapping with whoever is there)
       const seat = couchSeat();
@@ -216,6 +216,10 @@ function bindNpcBar(n) {
     };
   }
 }
+/** closes a panel opened with pnlOpen() (33-outliner-properties.js); here, as this runs at start-up */
+var PNL_END = '</div></section>';
+/** the stock board thicknesses on a board's Thickness slider: ½", ¾" and 1" (mm) */
+var BOARD_T = [12.7, 19.05, 25.4];
 function sliderRow(id, labelTxt, val, min, max, step, isAngle) {
   const shown = isAngle ? val.toFixed(1) : toU(val);
   return `<div class="sl"><label for="${id}">${labelTxt}</label><div class="rw"><input type="range" id="${id}" min="${min}" max="${max}" step="${step}" value="${val}">${isAngle ? '' : sliderTicks(min, max)}</div><input class="num" id="${id}_t" type="text" inputmode="decimal" ${isAngle ? 'data-deg="1"' : 'data-len="1"'} value="${shown}" aria-label="${String(labelTxt || 'value').replace(/<[^>]+>/g, '')}"><span class="u">${isAngle ? '°' : USUF[unit()].trim()}</span></div>`;
@@ -285,66 +289,60 @@ function driverBoard(d) {
     L = hyp(p.x2 - p.x1, p.y2 - p.y1) || 1;
   return { p, L, u: hyp(b.n.x - p.x1, b.n.y - p.y1) };
 }
+/** where along its board a driver fits, as [from, to] (the stretch round where it is now, between whatever it would cut
+ *  into either side) */
+function driverFitRange(d) {
+  const b = driverBoard(d);
+  if (!b) return [0, 0];
+  const keep = { x: d.x, y: d.y, f: d.mount && d.mount.f },
+    p = b.p,
+    fits = (u) => {
+      d.x = p.x1 + ((p.x2 - p.x1) / b.L) * u;
+      d.y = p.y1 + ((p.y2 - p.y1) / b.L) * u;
+      if (d.mount) d.mount.f = u / b.L;
+      return !driverHits(d);
+    };
+  const step = Math.max(1, b.L / 400);
+  let lo = b.u,
+    hi = b.u;
+  if (fits(b.u)) {
+    while (lo - step >= 0 && fits(lo - step)) lo -= step;
+    while (hi + step <= b.L && fits(hi + step)) hi += step;
+  } else [lo, hi] = [0, b.L];
+  d.x = keep.x;
+  d.y = keep.y;
+  if (d.mount) d.mount.f = keep.f;
+  return [lo, hi];
+}
 function setDriverPos(d, u) {
   const b = driverBoard(d);
   if (!b) return;
-  const p = b.p;
+  const p = b.p,
+    put = (v) => {
+      d.x = r2(p.x1 + ((p.x2 - p.x1) / b.L) * v);
+      d.y = r2(p.y1 + ((p.y2 - p.y1) / b.L) * v);
+      if (d.mount) d.mount.f = v / b.L;
+      else mountDriver(d);
+    };
   u = clamp(u, 0, b.L);
-  d.x = r2(p.x1 + ((p.x2 - p.x1) / b.L) * u);
-  d.y = r2(p.y1 + ((p.y2 - p.y1) / b.L) * u);
-  if (d.mount) d.mount.f = u / b.L;
-  else mountDriver(d);
-}
-function partsList() {
-  const names = partNames();
-  const arcRows = (design.arcs || []).map((g, i) => {
-    const G = arcGeom(g);
-    return `<div class="prow"><button class="pname" data-aid="${g.id}" title="Select curved board ${i + 1}">Curved board ${i + 1}</button><span class="note">${G.c ? 'R ' + fmtL(G.c.r) + ' · ' + ((Math.abs(G.sweep) * 180) / Math.PI).toFixed(0) + '° · ' : ''}${fmtL(G.len)} long</span></div>`;
-  });
-  const rows = design.panels
-    .filter((p) => !p.arc)
-    .map((p) => {
-      const L = hyp(p.x2 - p.x1, p.y2 - p.y1);
-      return `<div class="prow"><button class="pname" data-pid="${p.id}" title="Select ${esc(names.get(p.id))}">${esc(names.get(p.id))}${p.role ? '' : ' <span class="auto">auto</span>'}</button>${sliderRow('pl' + p.id, '', L, gridStep(), Math.max(L * 2, L + 600), gridStep())}</div>`;
-    });
-  const drows = design.drivers.map((d) => {
-    const b = driverBoard(d);
-    if (!b) return '';
-    return `<div class="prow"><button class="pname" data-did="${d.id}">Driver on ${esc(names.get(b.p.id))}</button>${sliderRow('dp' + d.id, '', b.u, 0, b.L, gridStep())}</div>`;
-  });
-  return {
-    html: rows.join('') + arcRows.join('') + drows.join(''),
-    wire: (root) => {
-      design.panels
-        .filter((p) => !p.arc)
-        .forEach((p) => bindSlider('pl' + p.id, (v) => setPanelLength(p, v), false, root));
-      root.querySelectorAll('[data-aid]').forEach(
-        (b) =>
-          (b.onclick = () => {
-            sel = [{ t: 'arc', id: +b.dataset.aid }];
-            refreshSide();
-            draw();
-          }),
-      );
-      design.drivers.forEach((d) => bindSlider('dp' + d.id, (v) => setDriverPos(d, v), false, root));
-      root.querySelectorAll('[data-pid]').forEach(
-        (b) =>
-          (b.onclick = () => {
-            sel = [{ t: 'panel', id: +b.dataset.pid }];
-            refreshSide();
-            draw();
-          }),
-      );
-      root.querySelectorAll('[data-did]').forEach(
-        (b) =>
-          (b.onclick = () => {
-            sel = [{ t: 'driver', id: +b.dataset.did }];
-            refreshSide();
-            draw();
-          }),
-      );
-    },
-  };
+  // the driver can't cut into another board (as when it is dragged): it stops at the last place along the board
+  // where it still fits, going from where it is toward where it was asked to go
+  const from = b.u,
+    startOk = !driverHits(d);
+  put(u);
+  if (!startOk || !driverHits(d)) return;
+  let lo = from,
+    hi = u;
+  for (let k = 0; k < 24; k++) {
+    const m = (lo + hi) / 2;
+    put(m);
+    if (driverHits(d)) hi = m;
+    else lo = m;
+  }
+  put(hi);
+  const hit = driverHits(d);
+  put(lo);
+  flash(`The driver stops here: any further and it would cut into ${(hit && partNames().get(hit.id)) || 'a board'}.`);
 }
 /** Copies of this cabinet side by side (3-D X), and the gap between neighbours */
 function copyRowHtml() {
@@ -370,7 +368,7 @@ function bindCopyRow() {
       design.copies = Math.min(16, v);
       changed();
     };
-  document.querySelectorAll('#legend2 [data-pan]').forEach((el) => {
+  document.querySelectorAll('#sideScroll [data-pan]').forEach((el) => {
     el.onchange = () => {
       // each copy's own pan
       const v = parseFloat(el.value),
@@ -417,7 +415,7 @@ function widthBar() {
   if (!el) return;
   const wr = widthRange();
   el.title =
-    'Inside width of the cabinet: how far the side view extends into the screen. Every air-path area (throat, mouth, ports) and every chamber volume is the side-view size × this width. The driver sets the limits: its frame + 1" up to 2 × its frame. A new design starts at frame + 3".';
+    'Inside width of the cabinet: how far the side view extends into the screen. Every air-path area (throat, mouth, ports) and every chamber volume is the side-view size × this width. The driver sets the limits: its frame + 1" up to 2 × its frame. A new design starts one driver size up (a 12" gets 15").';
   el.hidden = true;
   el.innerHTML = '';
   return; // the width lives in the Position tab now
@@ -444,6 +442,14 @@ function widthBar() {
 }
 /** the Position tab: for the cabinet on screen, its copies, tilt, pan, off centre and width; for a selected panel,
  *  its surface, spot, width and copies */
+/** Which of the app's three modes it is in: 'cabinet' (one cabinet), 'system' (several cabinets making a mono stack)
+ *  or 'room' (full acoustic and room analysis). Picked in the View menu (UI.mode); until then worked out from the
+ *  project: the room mic on is Room, several cabinets is System. */
+function appMode() {
+  if (UI.mode === 'cabinet' || UI.mode === 'system' || UI.mode === 'room') return UI.mode; // picked in the View menu
+  if (typeof micOn === 'function' && micOn()) return 'room';
+  return proj.cabs.length > 1 ? 'system' : 'cabinet';
+}
 function posBarHtml() {
   const U = USUF[unit()].trim(),
     q = panSel(),
@@ -479,18 +485,23 @@ function posBarHtml() {
           ${(q.pans || []).some((p) => p) || q.tilt ? `<span class="note">a turned or tilted copy counts as an absorber in the way, not a layer on the ${off}</span>` : ''}</div>`
         }</div></div>`;
   }
+  if (appMode() === 'cabinet') return ''; // a single cabinet: nothing to place (its width is typed in the status line)
   const Wr = room ? room.Wr : (proj.mic && proj.mic.roomW) || 4876.8,
     [lo, hi] = cabZRange(design, Wr),
     wr = widthRange();
   return `<div class="tunebar posbar" data-bar="pos"><span class="tunettl">Position</span>
-      <div class="possec"><div class="poshead">${cabName() ? `<span class="cabtag">${esc(cabName())}</span>` : 'This cabinet'}</div>${copyRowHtml()}
-      <div class="roomsl">${sliderRow('posOff', 'Off centre', cabZ(design), Math.ceil(lo), Math.floor(hi), snapMode().step)}</div><div class="note" id="posNote"></div>
+      <div class="possec"><div class="poshead">${cabName() ? `<span class="cabtag">${esc(cabName())}</span>` : 'This cabinet'}</div>${
+        appMode() === 'cabinet'
+          ? '' // copies, tilt, pan and the spot across the room belong to a system or a room
+          : `${copyRowHtml()}
+      <div class="roomsl">${sliderRow('posOff', 'Off centre', cabZ(design), Math.ceil(lo), Math.floor(hi), snapMode().step)}</div><div class="note" id="posNote"></div>`
+      }
       <div class="roomsl" title="Inside width of the cabinet: how far the side view extends into the screen. Every air-path area and chamber volume is the side-view size × this width.">${sliderRow('dsWs', 'Width', design.W, wr.min, wr.max, snapMode().step)}</div><div class="note wnote" id="wNote"></div></div></div>`;
 }
 function bindPosBar() {
   const q = panSel();
   if (q) {
-    document.querySelectorAll('#legend2 [data-ppan]').forEach((el) => {
+    document.querySelectorAll('#sideScroll [data-ppan]').forEach((el) => {
       el.onchange = () => {
         // each copy's own pan
         const v = parseFloat(el.value),
@@ -506,7 +517,7 @@ function bindPosBar() {
         refreshLegend();
       };
     });
-    document.querySelectorAll('#legend2 [data-pp]').forEach((el) => {
+    document.querySelectorAll('#sideScroll [data-pp]').forEach((el) => {
       el.onchange = () => {
         const k = el.dataset.pp;
         if (k === 'surf') {
@@ -576,7 +587,7 @@ function bindPosBar() {
       design.W = Math.min(r.max, Math.max(r.min, v));
     },
     false,
-    $('legend2'),
+    $('sideScroll'),
   );
   widthNote();
 }
@@ -604,7 +615,7 @@ function panelPropsHtml() {
 function bindPanelProps() {
   const q = panSel();
   if (!q) return;
-  document.querySelectorAll('#legend2 [data-pq]').forEach((el) => {
+  document.querySelectorAll('#sideScroll [data-pq]').forEach((el) => {
     const key = el.dataset.pq;
     if (key === 'del') {
       el.onclick = () => {
@@ -740,7 +751,31 @@ function refreshSide() {
     if (e && e !== document.activeElement) e.focus({ preventScroll: true });
   } // the rebuild replaces the sliders: keep the keyboard on the one in use
 }
+/** The properties under the graph, each shown or hidden in the View menu (Parameters panel): the selected object's,
+ *  the cabinet's, and the system's (its place in the stack: System and Room modes only) */
 function inspector() {
+  scheduleProps(); // (the Properties editor sorts these into its tabs)
+  const objOn = UI.showObj !== false,
+    cabOn = UI.showCab !== false;
+  for (const [ids, on] of [
+    [['objHead', 'insp'], objOn],
+    [['cabHead', 'stats', 'cabInsp'], cabOn],
+  ])
+    for (const id of ids) if ($(id)) $(id).hidden = !on;
+  if (cabOn) cabinetInsp();
+  systemInsp();
+  if (objOn) objectInsp();
+}
+function systemInsp() {
+  const el = $('sysInsp'),
+    head = $('sysHead'),
+    on = UI.showSys !== false && appMode() !== 'cabinet' && !panSel() && !npcSel();
+  head.hidden = el.hidden = !on;
+  if (!on) return void (el.innerHTML = '');
+  el.innerHTML = posBarHtml();
+  bindPosBar();
+}
+function objectInsp() {
   const el = $('insp');
   let h = '';
   const one = sel.length === 1 ? sel[0] : null;
@@ -753,7 +788,9 @@ function inspector() {
     const names = partNames(),
       pi = partInfo(p.id);
     const L = hyp(p.x2 - p.x1, p.y2 - p.y1),
-      ang = (Math.atan2(p.y2 - p.y1, p.x2 - p.x1) * 180) / Math.PI;
+      ang = (Math.atan2(p.y2 - p.y1, p.x2 - p.x1) * 180) / Math.PI,
+      tNow = p.t || design.t,
+      tIdx = BOARD_T.reduce((b, v, i) => (Math.abs(v - tNow) < Math.abs(BOARD_T[b] - tNow) ? i : b), 0);
     const mx = (p.x1 + p.x2) / 2,
       my = (p.y1 + p.y2) / 2,
       span = Math.max(600, L);
@@ -763,15 +800,13 @@ function inspector() {
           <label title="An acoustically transparent wall closes the outline but sound passes straight through it: a speaker grille, or the fabric face of an acoustic panel">Material <select id="pFab"><option value="wood" ${p.fabric ? '' : 'selected'}>Board (solid)</option><option value="fabric" ${p.fabric ? 'selected' : ''}>Acoustically transparent (grille / fabric)</option></select></label>
           <label>Role <select id="pRole"><option value="">Auto (${esc(pi ? pi.auto : '—')})</option>${HG.ROLES.map((r) => `<option value="${r}">${cap(r)}</option>`).join('')}</select></label>
         </div>
-        <div class="note">${pi ? `Deduced: <b>${esc(cap(pi.auto))}</b>, because ${esc(pi.why || 'nothing else matched')}.` : ''} ${p.role ? 'Your label overrides that.' : 'Pick a role to override it.'}</div>
+        ${pi ? `<div class="note pval">${p.role ? 'Deduced' : 'Auto'}: <b>${esc(cap(pi.auto))}</b>, because ${esc(pi.why || 'nothing else matched')}.</div>` : ''}
         ${sliderRow('slLen', 'Length', L, gridStep(), Math.max(L * 2, L + 600), gridStep())}
-        <div class="row note">Length and angle change from <select id="growFrom"><option value="start">the start end</option><option value="center">the middle</option><option value="end">the far end</option></select></div>
+        <div class="grid2"><label title="Which part of the board stays put when its length or angle changes">Resize from <select id="growFrom"><option value="start">Start end</option><option value="center">Middle</option><option value="end">Far end</option></select></label></div>
         ${sliderRow('slAng', 'Angle', ang, -180, 180, 0.5, true)}
         ${sliderRow('slMx', 'Move left / right', mx, mx - span, mx + span, gridStep())}
         ${sliderRow('slMy', 'Move down / up', my, my - span, my + span, gridStep())}
-        <div class="grid2"><label>Thickness (blank = ${fmtL(design.t, isIn() ? 3 : 1)}) ${numIn('pT', p.t ? toU(p.t) : '')}</label></div>
-        <div class="note">You can type 3/4in, 19mm, 2.5cm or 1 1/2" in any box. Sliders step by the grid (${snapMode().label}).</div>
-        <div class="row"><button id="pDel">Delete board</button></div>`;
+        <div class="sl"><label for="pTs">Thickness</label><div class="rw"><input type="range" id="pTs" min="0" max="2" step="1" value="${tIdx}"><span class="tks"><b>½"</b><b>¾"</b><b>1"</b></span></div><span class="tval" id="pTv">${fmtL(BOARD_T[tIdx], isIn() ? 3 : 1)}</span><span class="u"></span></div>`;
     el.innerHTML = h;
     $('pRole').value = p.role || '';
     $('growFrom').value = design.growFrom || 'start';
@@ -806,13 +841,14 @@ function inspector() {
       p.y1 = r2(p.y1 + d);
       p.y2 = r2(p.y2 + d);
     });
-    $('pT').onchange = (e) => {
+    // thickness: ½", ¾" or 1" (the design's own thickness needs no setting of the board's own)
+    $('pTs').oninput = (e) => ($('pTv').textContent = fmtL(BOARD_T[+e.target.value], isIn() ? 3 : 1));
+    $('pTs').onchange = (e) => {
       commit();
-      const v = e.target.value.trim();
-      p.t = v ? parseL(v) : undefined;
+      const v = BOARD_T[+e.target.value];
+      p.t = Math.abs(v - design.t) < 0.05 ? undefined : v;
       changed();
     };
-    $('pDel').onclick = deleteSel;
     return;
   }
   if (one && one.t === 'arc') {
@@ -1014,6 +1050,7 @@ function inspector() {
       ? `${hn.mouthW} × ${hn.mouthH} mm mouth, ${hn.L} mm ${hn.flare === 'con' ? 'conical' : 'exponential'} flare from a ${hn.throat} mm throat (cutoff ${Math.round(((Math.log((hn.mouthW * hn.mouthH) / ((Math.PI * hn.throat * hn.throat) / 4)) / (hn.L / 1000)) * HC.AIR.c) / (4 * Math.PI))} Hz), ${hn.covH}° × ${hn.covV}°${d.hrot ? ' turned on its side' : ''}. Cutout ${d.hrot ? hn.cutH + ' × ' + hn.cutW : hn.cutW + ' × ' + hn.cutH} mm.`
       : "No horn: the driver's exit opens straight onto the board's front face.";
     h += `<h3>${cd ? 'Compression driver' : 'Driver'} <span class="pill">${esc(label(s))}</span></h3>
+        ${pnlOpen('drv', cd ? 'Compression driver' : 'Driver')}
         <div class="note">${cd ? `Horn mouth → ${side(di && di.front)} &nbsp; Back: sealed in its own cover` : `Front → ${side(di && di.front)} &nbsp; Rear → ${side(di && di.rear)}`}</div>
         ${
           cd
@@ -1037,34 +1074,40 @@ function inspector() {
             : ''
         }
         <div class="grid2">
-          <label>Count at this spot ${numIn('dN', d.n || 1)}</label>
-          <label>Wiring <select id="dWire"><option value="parallel">parallel</option><option value="series">series</option></select></label>
-          <label>Displacement subtracted (L) ${numIn('dDisp', d.disp != null ? d.disp : '')}</label>
-          <label ${cd ? 'style="display:none"' : ''}>Mounting <select id="dMount"><option value="front">Front mount (flange on the firing face)</option><option value="rear">Rear mount (fitted from inside)</option></select></label>
-          <label>Source <input type="text" value="${esc(s.src || 'custom')}" disabled></label>
+          <label title="Drivers side by side across the cabinet's width at this spot (as many as fit across its inside width)">Count ${numIn('dN', d.n || 1)}</label>
+          <label>Wiring <select id="dWire"><option value="parallel">Parallel</option><option value="series">Series</option></select></label>
+          <label ${cd ? 'style="display:none"' : ''}>Mounting <select id="dMount"><option value="front">Front</option><option value="flush">Flush</option><option value="rear">Rear</option></select></label>
         </div>
         ${(() => {
-          const b = driverBoard(d);
-          return b ? sliderRow('dPos', 'Position on ' + esc(partNames().get(b.p.id)), b.u, 0, b.L, gridStep()) : '';
+          // the slider runs only where the driver fits on its board (between the boards either side of it)
+          const b = driverBoard(d),
+            [lo, hi] = b ? driverFitRange(d) : [0, 0];
+          return b ? sliderRow('dPos', 'Position', b.u, lo, hi, gridStep()) : '';
         })()}
-        <div class="row"><button id="dFlip" title="Or drag the woofer's basket across the board">${cd ? 'Fire the other way (F)' : 'Basket to other side (F)'}</button><button id="dUse">Use this driver for new drivers</button><button id="dDel">Delete</button>${s.user ? '<button id="dForget" title="Remove it from your User drivers (designs that use it keep their copy)">Forget imported driver</button>' : ''}</div>
+        <div class="row"><button id="dFlip" title="Or drag the woofer's basket across the board">${cd ? 'Fire the other way (F)' : 'Basket to other side (F)'}</button><button id="dUse">Use for new drivers</button><button id="dDel">Delete</button>${s.user ? '<button id="dForget" title="Remove it from your User drivers (designs that use it keep their copy)">Forget imported driver</button>' : ''}</div>
+        ${PNL_END}${pnlOpen('ts', 'T/S parameters')}
         <table class="ts"><tbody>${fields.map(([k, u]) => `<tr><td>${k}${u ? ' (' + u + ')' : ''}</td><td><input id="ts_${k}" type="text" value="${s[k] != null ? s[k] : ''}"></td></tr>`).join('')}</tbody></table>
+        ${PNL_END}${pnlOpen('model', 'Model')}
+        <div class="grid2">
+          <label title="The air the driver's own basket and magnet take up inside the box: taken off its chamber's volume (blank: none)">Driver body volume (L) ${numIn('dDisp', d.disp != null ? d.disp : '')}</label>
+          <label>Data from <input type="text" value="${esc(s.src || 'custom')}" disabled></label>
+        </div>
         ${(() => {
           const a = s.adv || {};
           const f = (id, lab, v) =>
             `<tr><td>${lab}</td><td><input id="${id}" type="text" value="${v != null ? v : ''}"></td></tr>`;
-          return `<details class="adv" ${a.semi || a.fdd ? 'open' : ''}><summary>Advanced driver model (Hornresp)</summary>
+          return `<div class="adv">
           <label class="row note"><input type="checkbox" id="advSemi" ${a.semi ? 'checked' : ''}> Semi-inductance voice coil (Thorborg &amp; Futtrup)</label>
           <table class="ts"><tbody>${f('adv_Rep', "Re' (Ω)", a.Rep)}${f('adv_Leb', 'Leb free (mH)', a.Leb)}${f('adv_Le2', 'Le bound (mH)', a.Le2)}${f('adv_Ke', 'Ke (sH)', a.Ke)}${f('adv_Rss', 'Rss (Ω)', a.Rss)}</tbody></table>
           <label class="row note"><input type="checkbox" id="advFdd" ${a.fdd ? 'checked' : ''}> Frequency-dependent damping (FDD)</label>
           <table class="ts"><tbody>${f('adv_Rms2', 'Rms FDD (N·s/m)', a.Rms2)}${f('adv_Ams', 'Ams (m/N)', a.Ams)}</tbody></table>
-          <div class="note">Voice coil: Ze = Re' + jωLeb + [ jωLe ∥ Ke√(jω) ∥ Rss ]. FDD adds 1/(ω·Ams) to the cone's damping. A zero value leaves that element out. These come from a Hornresp file or an impedance-curve fit; with the boxes unticked the plain Re + Le model is used.</div></details>`;
+          <div class="note">Voice coil: Ze = Re' + jωLeb + [ jωLe ∥ Ke√(jω) ∥ Rss ]. FDD adds 1/(ω·Ams) to the cone's damping. A zero value leaves that element out. These come from a Hornresp file or an impedance-curve fit; with the boxes unticked the plain Re + Le model is used.</div></div>`;
         })()}
         ${cd ? `<div class="note">Diaphragm resonance ${hrOf(d.key) ? Math.round(1 / (2 * Math.PI * Math.sqrt((hrOf(d.key).Mmd / 1000) * hrOf(d.key).Cms))) : '—'} Hz (with its own back chamber) · Qes ${ts.Qes.toFixed(2)} · Qms ${ts.Qms.toFixed(2)}. The diaphragm drives its front chamber, then its exit, then the horn; the mouth radiates from the board's front face. At the mic, the horn's coverage sets its pattern and its forward gain (directivity factor Q). ${s.fit ? esc(s.fit) : ''}</div>` : ''}
-        <div class="note">Simulated with Mmd ${hrOf(d.key) ? hrOf(d.key).Mmd.toFixed(cd ? 3 : 1) : '—'} g · Cms ${hrOf(d.key) ? hrOf(d.key).Cms.toExponential(3) : '—'} m/N · Rms ${hrOf(d.key) ? hrOf(d.key).Rms.toFixed(2) : '—'} kg/s · Qts ${ts.Qts.toFixed(3)}. Editing a value makes a design-local copy of this driver. ${s.prof ? "Body outline traced from the manufacturer's technical drawing." : driverDims(d.key).measured ? 'Body size from the drawing / spec sheet dimensions (no traceable side view).' : 'Body shape estimated from Sd (no drawing data).'}</div>`;
+        <div class="note">Simulated with Mmd ${hrOf(d.key) ? hrOf(d.key).Mmd.toFixed(cd ? 3 : 1) : '—'} g · Cms ${hrOf(d.key) ? hrOf(d.key).Cms.toExponential(3) : '—'} m/N · Rms ${hrOf(d.key) ? hrOf(d.key).Rms.toFixed(2) : '—'} kg/s · Qts ${ts.Qts.toFixed(3)}. Editing a value makes a design-local copy of this driver. ${s.prof ? "Body outline traced from the manufacturer's technical drawing." : driverDims(d.key).measured ? 'Body size from the drawing / spec sheet dimensions (no traceable side view).' : 'Body shape estimated from Sd (no drawing data).'}</div>${PNL_END}`;
     el.innerHTML = h;
     $('dWire').value = d.wiring || 'parallel';
-    $('dMount').value = d.mountStyle === 'rear' ? 'rear' : 'front';
+    $('dMount').value = d.mountStyle || 'front';
     $('dMount').onchange = (e) => {
       setMount(d, e.target.value);
     };
@@ -1094,7 +1137,13 @@ function inspector() {
     bindSlider('dPos', (v) => setDriverPos(d, v));
     $('dN').onchange = (e) => {
       commit();
-      d.n = Math.max(1, parseInt(e.target.value) || 1);
+      const want = Math.max(1, parseInt(e.target.value) || 1),
+        most = Math.max(1, Math.floor((design.W + 0.5) / driverDims(d.key).outer));
+      d.n = Math.min(want, most);
+      if (want > most)
+        flash(
+          `${most} fit${most === 1 ? 's' : ''} side by side here: the cabinet is ${fmtL(design.W)} wide inside and each driver ${fmtL(driverDims(d.key).outer)} across.`,
+        );
       changed();
     };
     $('dWire').onchange = (e) => {
@@ -1233,41 +1282,39 @@ function inspector() {
     el.innerHTML = `<h3>${sel.length} items selected</h3><div class="note">Drag to move them together, arrow keys nudge 1 mm (Shift: 10 mm), Ctrl+D duplicates, Del deletes.</div>`;
     return;
   }
-  // parts list (every board as a slider), then design settings
-  const pl = partsList();
-  h += `<h3>Parts <label class="row" style="text-transform:none;letter-spacing:0;font-weight:500"><input type="checkbox" id="showLbl"> always show names</label></h3>
-      <div class="parts">${pl.html || '<div class="note">No boards yet. Pick the board tool (P) and drag a line on the grid.</div>'}</div>
-      <div class="note">Slide to change a board's length (it grows from its start end; select a board for angle, position and which end it grows from). Hover a board's middle for its name, anywhere else on it for its length. Names marked <span class="auto">auto</span> were worked out from the drawing; click one and choose a role to override.</div>`;
-  h += `<h3>Design <span class="pill">${esc(design.name)}</span></h3>
-      <div class="grid2">
+  el.innerHTML =
+    '<div class="note">Nothing selected: click a board, a driver or an air path to see its properties here.</div>';
+}
+/** the cabinet's own design settings (each board's own are under Object properties) */
+function cabinetInsp() {
+  const el = $('cabInsp');
+  let h = '';
+  // what it is made of, then how it sounds (the drawing's own settings are in Preferences)
+  h += pnl(
+    'build',
+    'Build',
+    `<div class="grid2">
         <label>Name <input type="text" id="dsName" value="${esc(design.name)}"></label>
         <label>Board thickness ${numIn('dsT', toU(design.t))}</label>
         <label>Material <select id="dsMat"><option value="birch">Baltic birch</option><option value="mdf">MDF</option></select></label>
+        <label title="Round every board end to the mm grid and every board angle to the degree step, keeping joints joined">Quantize (mm · °) <span class="row" style="flex-wrap:nowrap">${numIn('dsQmm', design.qMm || 1)}${numIn('dsQdeg', design.qDeg || 5)}<button id="dsQuant">Quantize</button></span></label>
+      </div>`,
+  );
+  h += pnl(
+    'acoustics',
+    'Acoustics',
+    `<div class="grid2">
         <label>Radiation space <select id="dsSpace"><option value="0.5">4π free space</option><option value="1">2π on the floor</option><option value="2">1π floor + wall</option><option value="4">½π corner</option></select></label>
         <label>Vent leakage QL ${numIn('dsQL', design.QL)}</label>
-        <label>Quantize the build (mm · degrees) <span class="row" style="flex-wrap:nowrap">${numIn('dsQmm', design.qMm || 1)}${numIn('dsQdeg', design.qDeg || 5)}<button id="dsQuant" title="Round every board end to the mm grid and every board angle to the degree step, keeping joints joined">Quantize</button></span></label>
-        <label>Move the low hump to (Hz) <span class="row" style="flex-wrap:nowrap">${numIn('dsHump', design.humpTarget || 35)}<button id="dsTune" title="Resize the side view (boards, path, driver) until the hump lands here">Tune</button></span></label>
-        <label>Wall friction losses <select id="dsLoss"><option value="0">off (Hornresp)</option><option value="1">on (Kirchhoff)</option></select></label>
+        <label>Wall friction <select id="dsLoss"><option value="0">off (Hornresp)</option><option value="1">on (Kirchhoff)</option></select></label>
+        <label title="Resize the side view (boards, path, driver) until the low hump lands here">Low hump to (Hz) <span class="row" style="flex-wrap:nowrap">${numIn('dsHump', design.humpTarget || 35)}<button id="dsTune">Tune</button></span></label>
       </div>
-      <label class="row note"><input type="checkbox" id="dsAutoPath"> Find air paths automatically from the boards (mouths and vents)</label>
-      <label class="row note"><input type="checkbox" id="dsAuto"> Centre hand-drawn paths in their channel</label>
-      <div class="note">Responses are at 1 W into Re (${(+design.eg).toFixed(2)} V); use the Power slider on the SPL tab for louder drive. Model: plane-wave horn segments, lumped chambers, piston radiation, power-response SPL — the same model as Hornresp (validated against your 15BG100 horn exports to 0.00 dB).</div>
-      ${
-        RH()
-          ? `<div class="note"><b>Commands</b> (type, then Enter or Space) <span class="kbd">M</span> move <span class="kbd">Co</span> copy <span class="kbd">Ro</span> rotate <span class="kbd">Mi</span> mirror <span class="kbd">L</span> board <span class="kbd">PL</span> boards end to end <span class="kbd">Rec</span> box <span class="kbd">ZS</span> zoom selected <span class="kbd">ZE</span> zoom extents <span class="kbd">U</span> undo <span class="kbd">Di</span> distance · <span class="kbd">F8</span> ortho <span class="kbd">F9</span> grid snap · right-drag pans the drawing and rotates the 3-D view · Enter repeats the last command</div>`
-          : `<div class="note"><b>Keys</b> <span class="kbd">V</span> select <span class="kbd">P</span> board <span class="kbd">R</span> box <span class="kbd">A</span> air path <span class="kbd">D</span> driver <span class="kbd">X</span> board face <span class="kbd">F</span> flip driver <span class="kbd">0</span> fit <span class="kbd">Ctrl Z</span> undo · right-drag or Space-drag pans · wheel zooms</div>`
-      }`;
+      <div class="note">Responses are at 1 W into Re (${(+design.eg).toFixed(2)} V); use the Power slider on the SPL tab for louder drive. Model: plane-wave horn segments, lumped chambers, piston radiation, power-response SPL — the same model as Hornresp (validated against your 15BG100 horn exports to 0.00 dB).</div>`,
+  );
   el.innerHTML = h;
-  pl.wire(el);
-  $('showLbl').checked = !!design.labelsAlways;
-  $('showLbl').onchange = (e) => {
-    design.labelsAlways = e.target.checked;
-    draw();
-  };
   $('dsMat').value = design.material;
   $('dsSpace').value = String(design.space);
   $('dsLoss').value = design.losses ? '1' : '0';
-  $('dsAuto').checked = !!design.autoCenter;
   const on = (id, fn) =>
     ($(id).onchange = (e) => {
       commit();
@@ -1294,11 +1341,4 @@ function inspector() {
       tuneHump(v);
     }
   };
-  on('dsAuto', (t) => (design.autoCenter = t.checked));
-  $('dsAutoPath').checked = !!design.autoPaths;
-  on('dsAutoPath', (t) => {
-    design.autoPaths = t.checked;
-    design.autoMute = [];
-    renderTools();
-  });
 }

@@ -46,7 +46,7 @@
     ];
     const cut = p.id != null && CUTS.get(p.id);
     if (cut) {
-      const lim = Math.max(6 * t, 40);
+      const lim = Math.max(6 * t, 40, 0.5 * L); // (a shallow mitre's points sit well back along the board)
       for (const [end, iA, iB, ex, ey] of [
         [1, 0, 3, p.x1, p.y1],
         [2, 1, 2, p.x2, p.y2],
@@ -60,8 +60,188 @@
           q[iB] = b;
         }
       }
+      // a short board cut at both ends whose cuts cross inside it: that face would fold back on itself (a bow-tie with
+      // a stray triangle), so it ends where the two cut lines meet
+      if (cut[1] && cut[2]) {
+        const X = lineHit(cut[1].x, cut[1].y, cut[1].dx, cut[1].dy, cut[2]);
+        if (X)
+          for (const [a0, a1] of [
+            [0, 1],
+            [3, 2],
+          ])
+            if ((q[a1].x - q[a0].x) * ux + (q[a1].y - q[a0].y) * uy < 0) {
+              q[a0] = { ...X };
+              q[a1] = { ...X };
+            }
+      }
     }
     return q;
+  }
+  /** A board's outline with its bevelled corners (p.bev, set from a corner's right-click menu): panelQuad's four
+   *  corners, each bevelled one replaced by its cut. p.bev['1+'] is the corner at end 1 on the +normal face ('1-', '2+',
+   *  '2-' the others): {mm: how far the cut reaches along the board's end from the corner;
+   *  ang: the cut's angle to the board's long face, 15 to 75 degrees; shape: 0 round to 1 straight}. Convex, so
+   *  pointInQuad and quadEdges take it as they take a quad. */
+  function panelOutline(p, tDef) {
+    const q = panelQuad(p, tDef);
+    if (!p.bev) return q;
+    const out = [];
+    q.forEach((c, i) => {
+      // (cornerCut leaves an end cut to fit a joint alone, but for a mitre's outer corner)
+      const cut = cornerCut(p, tDef, i, q);
+      if (cut) out.push(...cut);
+      else out.push(c);
+    });
+    return out;
+  }
+  /** The points of corner i's bevel (0: end 1 +normal face, 1: end 2 +normal, 2: end 2 -normal, 3: end 1 -normal), in
+   *  the outline's order, or null when that corner is square. */
+  /** Corner i's frame and its bevel's two ends: {c: the square corner, ex: along the board into it, ey: across it,
+   *  into it, a: how far the cut reaches along the end, b: along the long face, T, L, fwd: the cut runs A -> B in the
+   *  outline}. a and b are 0 when the corner is square. */
+  function cornerFrame(p, tDef, i, q) {
+    q = q || panelQuad(p, tDef);
+    const key = ['1+', '2+', '2-', '1-'][i],
+      b0 = (p.bev && p.bev[key]) || null,
+      T = p.t || tDef,
+      L = len(p.x2 - p.x1, p.y2 - p.y1) || 1,
+      ux = (p.x2 - p.x1) / L,
+      uy = (p.y2 - p.y1) / L,
+      nx = -uy,
+      ny = ux,
+      C = [
+        [[ux, uy], [-nx, -ny], true],
+        [[-ux, -uy], [-nx, -ny], false],
+        [[-ux, -uy], [nx, ny], true],
+        [[ux, uy], [nx, ny], false],
+      ],
+      [ex, ey, fwd] = C[i];
+    // an end cut to fit a joint: only a mitre's outer corner (the one the cut leans out to) can be bevelled, as one
+    // corner shared by both boards; the other board's face runs off it mirrored in the mitre line
+    const plain = p.id != null ? panelQuad({ ...p, id: null }, tDef) : q,
+      pair = [3, 2, 1, 0][i],
+      cutEnd = [i, pair].some((k) => len(q[k].x - plain[k].x, q[k].y - plain[k].y) > 0.01),
+      jc = p.id != null && CUTS.get(p.id),
+      jl = jc && jc[i === 0 || i === 3 ? 1 : 2];
+    if (cutEnd && jl && jl.through && (i === 0 || i === 1 ? 1 : -1) !== jl.inner) {
+      // a through board's outside corner: its end runs along the other board's outside face, so the bevel's end side
+      // follows that (slanted) end, at most its whole length
+      const I = q[pair],
+        el = len(I.x - q[i].x, I.y - q[i].y) || 1,
+        e = [(I.x - q[i].x) / el, (I.y - q[i].y) / el];
+      let a = 0,
+        b = 0;
+      if (b0 && b0.mm > 0) {
+        const th = (Math.max(15, Math.min(75, b0.ang || 45)) * Math.PI) / 180;
+        a = b0.mm;
+        b = a / Math.tan(th);
+        const sc = Math.min(1, el / a, (0.45 * L) / b);
+        a *= sc;
+        b *= sc;
+      }
+      return { key, bev: b0, c: q[i], ex, ey: e, a, b, T: el, L, fwd };
+    }
+    if (cutEnd) {
+      if (!(jl && jl.miter)) return { key, bev: b0, c: q[i], ex, ey, a: 0, b: 0, T, L, fwd, blocked: true }; // butt
+      const I = q[pair],
+        vx = I.x - q[i].x,
+        vy = I.y - q[i].y,
+        along = vx * ex[0] + vy * ex[1];
+      if (!(along > 0.5)) return { key, bev: b0, c: q[i], ex, ey, a: 0, b: 0, T, L, fwd, blocked: true };
+      const ml = len(vx, vy) || 1,
+        m = [vx / ml, vy / ml],
+        dm = ex[0] * m[0] + ex[1] * m[1],
+        exB = [2 * dm * m[0] - ex[0], 2 * dm * m[1] - ex[1]], // the other board's face, from the corner
+        bis = [ex[0] + exB[0], ex[1] + exB[1]],
+        bl = len(bis[0], bis[1]) || 1,
+        cosHalf = Math.max(0.2, (ex[0] * bis[0] + ex[1] * bis[1]) / bl);
+      // (no limit but the board's own length)
+      const most = 0.45 * L;
+      let a = b0 && b0.mm > 0 ? Math.min(b0.mm, 0.45 * L, most) : 0;
+      return {
+        key,
+        bev: b0,
+        c: q[i],
+        ex,
+        ey: [bis[0] / bl, bis[1] / bl], // inward along the joint's bisector (the size is dragged along it)
+        a,
+        b: a,
+        T,
+        L,
+        fwd,
+        mitre: { exB, m, k: 1 / cosHalf, most }, // k: a leg's length per unit along the bisector; most: the largest
+      };
+    }
+    let a = 0,
+      b = 0;
+    if (b0 && b0.mm > 0) {
+      const th = (Math.max(15, Math.min(75, b0.ang || 45)) * Math.PI) / 180;
+      a = b0.mm;
+      b = a / Math.tan(th);
+      const sc = Math.min(1, T / a, (0.45 * L) / b);
+      a *= sc;
+      b *= sc;
+    }
+    return { key, bev: b0, c: q[i], ex, ey, a, b, T, L, fwd };
+  }
+  /** The points of corner i's bevel (0: end 1 +normal face, 1: end 2 +normal, 2: end 2 -normal, 3: end 1 -normal), in
+   *  the outline's order, or null when that corner is square. */
+  function cornerCut(p, tDef, i, q) {
+    const F = cornerFrame(p, tDef, i, q);
+    if (F.blocked || !F.bev || !(F.a > 0)) return null;
+    if (F.mitre) return mitreCut(F);
+    const { c, ex, ey, a, b, fwd } = F,
+      b0 = F.bev;
+    const s = b0.shape == null ? 1 : Math.max(0, Math.min(1, b0.shape)),
+      N = s >= 1 ? 1 : 8,
+      pts = [];
+    for (let k = 0; k <= N; k++) {
+      const f = k / N,
+        phi = (f * Math.PI) / 2,
+        // round: a quarter ellipse round the point opposite the corner; straight: the line from A to B
+        er = { u: b - b * Math.cos(phi), v: a - a * Math.sin(phi) },
+        st = { u: b * f, v: a * (1 - f) },
+        u = er.u + (st.u - er.u) * s,
+        v = er.v + (st.v - er.v) * s;
+      pts.push({ x: c.x + ex[0] * u + ey[0] * v, y: c.y + ex[1] * u + ey[1] * v });
+    }
+    return fwd ? pts : pts.reverse();
+  }
+  /** A mitre's outer corner bevelled: a chamfer (or round) from this board's face to the other's, each a from the
+   *  corner, kept on this board's side of the mitre line; the points run from the mitre line to this board's face,
+   *  in the outline's order. */
+  function mitreCut(F) {
+    const { c, ex, a, fwd } = F,
+      { exB, m } = F.mitre,
+      s = F.bev.shape == null ? 1 : Math.max(0, Math.min(1, F.bev.shape)),
+      P1 = { x: c.x + ex[0] * a, y: c.y + ex[1] * a },
+      P2 = { x: c.x + exB[0] * a, y: c.y + exB[1] * a },
+      // a quadratic from P1 to P2: its control at the corner is round (tangent to both faces), at the middle straight
+      Q = { x: c.x + ((P1.x + P2.x) / 2 - c.x) * s, y: c.y + ((P1.y + P2.y) / 2 - c.y) * s },
+      side = (v) => (v.x - c.x) * m[1] - (v.y - c.y) * m[0],
+      mine = Math.sign(side(P1)) || 1,
+      N = 16,
+      pts = [];
+    for (let k = 0; k <= N; k++) {
+      const t = k / N,
+        v = {
+          x: (1 - t) * (1 - t) * P1.x + 2 * (1 - t) * t * Q.x + t * t * P2.x,
+          y: (1 - t) * (1 - t) * P1.y + 2 * (1 - t) * t * Q.y + t * t * P2.y,
+        };
+      if (Math.sign(side(v)) === mine || side(v) === 0) pts.push(v);
+      else {
+        // where it crosses the mitre line
+        const u = pts[pts.length - 1],
+          su = side(u),
+          sv = side(v),
+          f = su / (su - sv);
+        pts.push({ x: u.x + (v.x - u.x) * f, y: u.y + (v.y - u.y) * f });
+        break;
+      }
+    }
+    // pts run from this board's face to the mitre line: the outline wants end -> long face when fwd
+    const uniq = pts.filter((v, k) => !k || len(v.x - pts[k - 1].x, v.y - pts[k - 1].y) > 1e-6);
+    return fwd ? uniq.reverse() : uniq;
   }
   const JOINT_TYPES = ['auto', 'miter', 'square']; // plus 'through:<board id>' and 'butt:<board id>'
   /** Find board ends that meet at a corner and work out how they are cut.
@@ -125,6 +305,9 @@
             throughA = Math.abs(fa.uy) <= Math.abs(fb.uy); // both equally square: horizontal runs through
           else throughA = da < db;
           resolved = 'through:' + (throughA ? A.p.id : B.p.id);
+          // a bevelled end keeps its shape: that board runs through and keeps its own end, the other butts onto it
+          const bevelled = (E) => !!(E.p.bev && (E.p.bev[E.e + '+'] || E.p.bev[E.e + '-']));
+          if (bevelled(A) !== bevelled(B)) resolved = 'butt:' + (bevelled(A) ? A.p.id : B.p.id);
         }
         const j0 = {
           key,
@@ -145,7 +328,13 @@
           const outer = lineHit(face(A.p, fa, -sA).x, face(A.p, fa, -sA).y, fa.ux, fa.uy, face(B.p, fb, -sB));
           if (!inner || !outer) continue;
           const L = len(outer.x - inner.x, outer.y - inner.y) || 1;
-          const line = { x: inner.x, y: inner.y, dx: (outer.x - inner.x) / L, dy: (outer.y - inner.y) / L };
+          const line = {
+            x: inner.x,
+            y: inner.y,
+            dx: (outer.x - inner.x) / L,
+            dy: (outer.y - inner.y) / L,
+            miter: true, // (its outer corner can be bevelled across both boards)
+          };
           setCut(A.p.id, A.e, line);
           setCut(B.p.id, B.e, line);
         } else {
@@ -156,8 +345,10 @@
             fu = T === A ? fb : fa;
           const sT = T === A ? sA : sB,
             sU = T === A ? sB : sA;
-          setCut(U.p.id, U.e, face(T.p, ft, sT)); // butting board stops flush against the through board's face
-          if (!resolved.startsWith('butt:')) setCut(T.p.id, T.e, face(U.p, fu, -sU)); // through: runs on to the butting board's outside face; butt: keeps its own square end
+          setCut(U.p.id, U.e, { ...face(T.p, ft, sT), butt: true }); // butting board stops flush against the through board's face
+          // through: runs on to the butting board's outside face (its corner on side sT, inside the joint, is covered;
+          // the other, outside, can be bevelled); butt: keeps its own square end
+          if (!resolved.startsWith('butt:')) setCut(T.p.id, T.e, { ...face(U.p, fu, -sU), through: true, inner: sT });
         }
       }
     // consecutive pieces of one curved board (p.arc): mitre them on the bisector so the bend is one continuous band
@@ -222,23 +413,18 @@
       });
       if (type === 'square') continue;
       const sT = sideOf(best.T, best.ft, U.fx, U.fy); // the face of T that looks at U's body
-      setCut(U.p.id, U.e, face(best.T, best.ft, sT));
+      setCut(U.p.id, U.e, { ...face(best.T, best.ft, sT), butt: true });
     }
     return out;
   }
   function quadEdges(q) {
-    return [
-      [q[0], q[1]],
-      [q[1], q[2]],
-      [q[2], q[3]],
-      [q[3], q[0]],
-    ];
+    return q.map((a, i) => [a, q[(i + 1) % q.length]]); // any convex outline (a quad, or one with bevelled corners)
   }
   function pointInQuad(q, x, y) {
     let sgn = 0;
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < q.length; i++) {
       const a = q[i],
-        b = q[(i + 1) % 4];
+        b = q[(i + 1) % q.length];
       const c = (b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x);
       if (c !== 0) {
         const s = c > 0 ? 1 : -1;
@@ -453,8 +639,8 @@
         ux = dx / L,
         uy = dy / L;
       const e = c * 0.5;
-      const q = panelQuad(
-        { id: p.id, x1: p.x1 - ux * e, y1: p.y1 - uy * e, x2: p.x2 + ux * e, y2: p.y2 + uy * e, t },
+      const q = panelOutline(
+        { id: p.id, bev: p.bev, x1: p.x1 - ux * e, y1: p.y1 - uy * e, x2: p.x2 + ux * e, y2: p.y2 + uy * e, t },
         t,
       );
       fillQuad(g, q);
@@ -892,7 +1078,7 @@
       design = { ...design, panels: design.panels.filter((p) => !p.fabric) }; // fabric lets sound through
     if (!design.panels.length) return [];
     computeJoints(design); // corner cuts must belong to this design
-    const quads = design.panels.map((p) => panelQuad(p, design.t));
+    const quads = design.panels.map((p) => panelOutline(p, design.t));
     const corners = [];
     quads.forEach((q) => corners.push(...q));
     const hull = convexHull(corners);
@@ -1093,7 +1279,10 @@
           bi = b % g.nx;
         cum[i] = cum[i + 1] + c * Math.hypot(ai - bi, (a - ai) / g.nx - (b - bi) / g.nx);
       }
-      let cut = 0;
+      // (also against the narrowest point anywhere from the opening in: a port that widens gradually, along a slanted
+      // wall, still ends where it opens into the chamber)
+      let cut = 0,
+        runMin = Infinity;
       for (let i = chain.length - 1; i >= 0; i--) {
         let m = Infinity,
           n = 0;
@@ -1101,6 +1290,8 @@
           m = Math.min(m, cl2[j]);
           n++;
         }
+        if (i < chain.length - 1) runMin = Math.min(runMin, cl2[i + 1]);
+        if (n >= 4 && cl2[i] > 2.5 * runMin) m = Math.min(m, runMin);
         if (n >= 4 && cl2[i] > 2.5 * m) {
           let j = i;
           while (j < chain.length - 1 && cl2[j] > 1.08 * m + 0.5 * c) j++;
@@ -1147,7 +1338,7 @@
     const W = design.W,
       tDef = design.t;
     const joints = computeJoints(design);
-    const quads = design.panels.map((p) => panelQuad(p, tDef));
+    const quads = design.panels.map((p) => panelOutline(p, tDef));
     const walls = [];
     quads.forEach((q) => walls.push(...quadEdges(q)));
     // measure paths
@@ -1500,7 +1691,71 @@
       });
       return mk(`P${pid}:${bi}`);
     };
-    const chamberNode = (label) => mk(`C${label}`);
+    // Box standing waves (design.chamberModes): a chamber without fiberglass is carried as a 1-D air line along its
+    // longest dimension, closed at both ends, its cross-section the volume over that length; whatever opens into it
+    // (a driver's side, a port's inner end) joins the line where it sits. Its first modes (c / 2L, ...) then show in
+    // the response, and where the driver and the port sit along the box matters. Otherwise a chamber is one lumped
+    // volume, as in Hornresp.
+    const modal = new Map(); // label -> {cx, cy, ux, uy, s0, s1, at: [{node, s}]}
+    // every chamber's inside size along its own two axes (r.dims: L the longer, H across it), for its standing waves
+    regions.forEach((r, l) => {
+      if (!r || r.kind !== 'chamber') return;
+      let n = 0,
+        sx = 0,
+        sy = 0,
+        sxx = 0,
+        syy = 0,
+        sxy = 0;
+      for (let k = 0; k < g.lab.length; k++)
+        if (g.lab[k] === l) {
+          const i = k % g.nx,
+            x = g.x0 + (i + 0.5) * g.c,
+            y = g.y0 + ((k - i) / g.nx + 0.5) * g.c;
+          n++;
+          sx += x;
+          sy += y;
+          sxx += x * x;
+          syy += y * y;
+          sxy += x * y;
+        }
+      if (n < 8) return;
+      const cx = sx / n,
+        cy = sy / n,
+        a = sxx / n - cx * cx,
+        b = sxy / n - cx * cy,
+        d = syy / n - cy * cy,
+        th = 0.5 * Math.atan2(2 * b, a - d), // the principal axis
+        ux = Math.cos(th),
+        uy = Math.sin(th);
+      let s0 = Infinity,
+        s1 = -Infinity,
+        t0 = Infinity,
+        t1 = -Infinity;
+      for (let k = 0; k < g.lab.length; k++)
+        if (g.lab[k] === l) {
+          const i = k % g.nx,
+            x = g.x0 + (i + 0.5) * g.c - cx,
+            y = g.y0 + ((k - i) / g.nx + 0.5) * g.c - cy,
+            s = x * ux + y * uy,
+            t = -x * uy + y * ux;
+          s0 = Math.min(s0, s);
+          s1 = Math.max(s1, s);
+          t0 = Math.min(t0, t);
+          t1 = Math.max(t1, t);
+        }
+      r.dims = { L: s1 - s0 + g.c, H: t1 - t0 + g.c, ux, uy };
+      if (!design.chamberModes) return;
+      if ((design.fills || []).some((f) => labelAt(g, f.x, f.y) === l) || (design.linings || []).length) return;
+      modal.set(l, { cx, cy, ux, uy, s0: s0 - g.c / 2, s1: s1 + g.c / 2, at: [] });
+    });
+    const chamberNode = (label, x, y) => {
+      const M = modal.get(label);
+      if (!M || !isFinite(x)) return mk(`C${label}`);
+      const node = mk(`C${label}#${M.at.length}`),
+        s = Math.max(M.s0, Math.min(M.s1, (x - M.cx) * M.ux + (y - M.cy) * M.uy));
+      M.at.push({ node, s });
+      return node;
+    };
 
     const net = {
       space: design.space || 1,
@@ -1616,7 +1871,7 @@
           const auto = e.h * W < 0.5 * Math.pow(reg.area * W, 2 / 3); // narrow duct into big volume
           const on = mode === 'on' || ((!mode || mode === 'auto') && auto);
           e.endCorr = on;
-          const cn = chamberNode(e.label);
+          const cn = chamberNode(e.label, e.x, e.y);
           if (on) {
             const a = Math.sqrt(e.S / Math.PI),
               dl = 0.64 * a;
@@ -1648,7 +1903,7 @@
         sd.kind === 'air'
           ? 'air'
           : sd.kind === 'chamber'
-            ? chamberNode(sd.label)
+            ? chamberNode(sd.label, di.d.x, di.d.y)
             : sd.kind === 'path'
               ? nodeAt(sd.path, sd.s)
               : null;
@@ -1726,6 +1981,7 @@
     regions.forEach((r, l) => {
       if (!r || r.kind !== 'chamber') return;
       const id = `C${l}`;
+      if (modal.has(l) && modal.get(l).at.length) mk(id); // reached through its air line
       if (!nodes.has(id)) {
         r.unused = true;
         return;
@@ -1733,6 +1989,32 @@
       const Vnet = Math.max(0.01, r.V - (dispByChamber.get(l) || 0));
       r.Vnet = Vnet;
       const ch = { node: id, V: Vnet / 1000 };
+      const M = modal.get(l);
+      if (M && M.at.length) {
+        // the chamber as a closed air line: nodes at both ends and wherever something joins it, short ducts between
+        const Lm = (M.s1 - M.s0) / 1000,
+          S = ch.V / Lm,
+          Wm = W / 1000,
+          P = 2 * (Wm + S / Wm),
+          pts = [{ s: M.s0, node: mk(`C${l}#a`) }, ...M.at, { s: M.s1, node: mk(`C${l}#b`) }].sort((p, q) => p.s - q.s),
+          chain = [];
+        for (const q of pts)
+          if (chain.length && q.s - chain[chain.length - 1].s < 5) unite(q.node, chain[chain.length - 1].node);
+          else chain.push(q);
+        for (let k = 1; k < chain.length; k++)
+          net.ducts.push({
+            a: chain[k - 1].node,
+            b: chain[k].node,
+            pieces: [{ type: 'cyl', S1: S, S2: S, L: (chain[k].s - chain[k - 1].s) / 1000, P1: P, P2: P }],
+            loss: lossMul,
+            chamber: l,
+          });
+        // the chamber's own node (its leak to ground, its name in the results) is the point nearest its middle
+        let mid = chain[0];
+        for (const q of chain) if (Math.abs(q.s) < Math.abs(mid.s)) mid = q;
+        unite(id, mid.node);
+        r.modes = { L: Lm * 1000, f1: 344 / (2 * Lm) };
+      }
       const ports = chamberPorts.get(l);
       if (ports && ports.length) {
         const Ca = ch.V / (air.rho * air.c * air.c);
@@ -1778,7 +2060,7 @@
           r.fill = ch.fill.phi;
         }
       }
-      net.chambers.push(ch);
+      if (!(M && M.at.length)) net.chambers.push(ch); // (a chamber carried as an air line has its volume in the line)
     });
     // finalise node ids via union-find
     const rename = (a) => (a === 'air' || a === 'gnd' ? a : find(a));
@@ -1814,7 +2096,7 @@
     net.nodes = [...ids];
     // drop self-loops
     net.ducts = net.ducts.filter((d) => d.a !== d.b);
-    if (!net.drivers.length && !(design.fills || []).length) warnings.push('Place a driver on a panel to simulate.');
+    if (!net.drivers.length && !(design.fills || []).length) warnings.push('Drag a driver onto a panel to simulate.');
     if (net.drivers.length && !net.radiators.length && !net.drivers.some((d) => d.front === 'air' || d.rear === 'air'))
       warnings.push('Nothing radiates: no open path end and no driver side facing outside.');
 
@@ -1908,6 +2190,9 @@
     autoPaths,
     summary,
     panelQuad,
+    panelOutline,
+    cornerCut,
+    cornerFrame,
     polyLength,
     pointAt,
     project,

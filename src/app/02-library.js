@@ -30,7 +30,7 @@ function hrOf(key) {
   return hr;
 }
 /** Cabinet width (the extrusion, into the screen) allowed by the biggest driver: at least its frame + 2", at most 2 x its
- *  frame, and a new design starts at frame + 3". (Minimum: frame + 1".) */
+ *  frame, and a new design starts one driver size up. (Minimum: frame + 1".) */
 const IN = 25.4;
 function widthRange(d) {
   d = d || design;
@@ -46,7 +46,18 @@ function widthRange(d) {
     }
   }); // a horn's flange across the width
   const dia = Math.max(0, ...keys.map((k) => driverDims(k).outer).filter(isFinite), ...hs) || 460;
-  return { dia, min: Math.round(dia + 1 * IN), def: Math.round(dia + 3 * IN), max: Math.round(2 * dia) };
+  const min = Math.round(dia + 1 * IN),
+    max = Math.round(2 * dia);
+  // the default: one driver size up from the biggest driver (a 12" gets 15", 15" gets 18"); a compression driver on
+  // its horn, or no driver yet: the horn or frame + 3"
+  const specs = keys.map((k) => specOf(k)).filter((s) => s && !isCD(s));
+  let def = Math.round(dia + 3 * IN);
+  if (specs.length) {
+    const n = Math.max(...specs.map(nominal)),
+      up = [3, 4, 5, 5.25, 6.5, 8, 10, 12, 15, 18, 21, 24, 27, 30].find((v) => v > n + 0.01) || n + 3;
+    def = Math.min(max, Math.max(min, Math.round(up * IN)));
+  }
+  return { dia, min, def, max };
 }
 function clampWidth(note) {
   const r = widthRange(),

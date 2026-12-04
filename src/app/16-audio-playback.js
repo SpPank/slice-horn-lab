@@ -405,7 +405,8 @@ const nzStat = (t) => {
 /** with Room reverb on and a curve that has a room or a system behind it: work out its impulse response (in the
  *  background, one job at a time; a newer curve waits its turn) and crossfade to it */
 function auralKick(q) {
-  if (!NZ.acc || !NZ.cv || !auralTarget(q)) {
+  if (!(NZ.acc && appMode() === 'room') || !NZ.cv || !auralTarget(q)) {
+    // (room reverb: Room mode only)
     nzStat('');
     return false;
   }
@@ -1270,7 +1271,7 @@ function bindNoise() {
         return;
       }
       NZ.starting = false;
-    } else if (NZ.acc && auralTarget(q)) {
+    } else if (NZ.acc && appMode() === 'room' && auralTarget(q)) {
       // pink noise through the room: a flat pink loop into the convolvers
       NZ.on = true;
       const c = NZ.ctx,

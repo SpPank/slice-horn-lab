@@ -846,11 +846,35 @@ function micLive() {
     draw();
   });
 }
+/** a room-sized length as it reads in the room's sliders: feet and inches in imperial (13'6", the inches 0 to 11),
+ *  metres to a tenth in metric (4.1) */
+function roomLen(mm) {
+  if (!isIn()) return (mm / 1000).toFixed(1);
+  const totalIn = Math.round(mm / 25.4),
+    ft = Math.floor(Math.abs(totalIn) / 12),
+    inch = Math.abs(totalIn) - ft * 12;
+  return (totalIn < 0 ? '-' : '') + `${ft}'${inch}"`;
+}
+/** a typed room length in mm: 13'6", 13' 6, 13.6 (13 ft 6 in), 13 (feet) in imperial; 4.1 (metres) in metric; any
+ *  length with its own unit (162", 4100 mm, 4.1 m) */
+function parseRoomLen(str) {
+  const s = String(str).trim().toLowerCase();
+  let m = s.match(/^(-?\d+(?:\.\d+)?)\s*(?:'|ft|feet)\s*(?:(\d+(?:\.\d+)?)\s*(?:"|in)?)?$/);
+  if (m) return Math.sign(+m[1] || 1) * (Math.abs(+m[1]) * 304.8 + (m[2] ? +m[2] * 25.4 : 0));
+  if (/^-?\d+(?:\.\d+)?$/.test(s)) {
+    if (!isIn()) return +s * 1000;
+    m = s.match(/^(-?\d+)(?:\.(\d{1,2}))?$/); // feet, and after the point inches (0 to 11)
+    if (m && (!m[2] || +m[2] <= 11))
+      return Math.sign(+m[1] || 1) * (Math.abs(+m[1]) * 304.8 + (m[2] ? +m[2] * 25.4 : 0));
+    return +s * 304.8;
+  }
+  return parseL(s);
+}
 function micBarHtml() {
   const mc = proj.mic || {},
     on = micOn(),
     dist = on ? Math.hypot(mc.x - mc.ax, mc.y - mc.ay, mc.z || 0) / 1000 : 0;
-  return `<div class="tunebar" data-bar="mic"><span class="tunettl bartitle" title="Drag onto the DSP panel to put the Mic panel above, below or beside it">Mic</span>
+  return `<div class="tunebar" data-bar="mic"><span class="tunettl">Mic</span>
       <label class="row" title="On: SPL is what one microphone hears, every mouth, port and open cone at its real distance and arrival time (shared by all cabinets). Off: Hornresp's 1 m power response, everything summed at one point."><input type="checkbox" id="micOn" ${on || mc.on !== false ? 'checked' : ''}> SPL at the mic</label>
       ${
         on
@@ -965,6 +989,7 @@ function micBarHtml() {
         )
         .join('')}</select></span>
       ${mc.sides && room ? `<div class="roomsl">${sliderRow('micRW', 'Room width', room.Wr, Math.ceil(room.cabW + 50), 15000, snapMode().step)}</div>` : ''}
+      ${mc.ceil ? `<div class="roomsl">${sliderRow('micRH', 'Room height', mc.ceilH || 3657.6, 1800, 9000, snapMode().step)}</div>` : ''}
       ${(() => {
         const want = mc.floor && mc.wall ? 2 : mc.floor || mc.wall ? 1 : 0.5,
           sp = design.space || 1;
@@ -1013,7 +1038,7 @@ function bindMicBar() {
       saveProject();
       draw();
     };
-  document.querySelectorAll('#legend2 select.matsel').forEach((el) => {
+  document.querySelectorAll('#sideScroll select.matsel').forEach((el) => {
     el.onchange = () => {
       proj.mic.mat = Object.assign(
         { floor: 'hardwood', ceil: 'sheetrock', wall: 'sheetrock', sides: 'sheetrock' },
@@ -1088,6 +1113,7 @@ function bindMicBar() {
     };
   for (const [id, key] of [
     ['micRW', 'roomW'],
+    ['micRH', 'ceilH'],
     ['micZ', 'z'],
     ['micD', 'dist'],
     ['micH', 'h'],
@@ -1118,9 +1144,16 @@ function bindMicBar() {
     r.onpointerdown = () => {
       roomHold = true;
     };
+    // room sizes read in feet and inches (13'6") or in metres to a tenth (4.1 m)
+    if (t) {
+      t.value = roomLen(+r.value);
+      const u = t.parentElement.querySelector('.u');
+      if (u) u.textContent = isIn() ? '' : 'm';
+    }
     r.oninput = () => {
       setv(+r.value);
-      if (t) t.value = toU(+r.value);
+      if (t) t.value = roomLen(+r.value);
+      if (key === 'ceilH' && $('micCeilH')) $('micCeilH').value = toU(+r.value);
       micLive();
     };
     r.onchange = () => {
@@ -1131,7 +1164,7 @@ function bindMicBar() {
     };
     if (t)
       t.onchange = () => {
-        const v = parseL(t.value);
+        const v = parseRoomLen(t.value);
         if (isFinite(v)) setv(v);
         simulate();
         if (key === 'off') LS.set('shl.design', JSON.stringify(design));
@@ -1139,7 +1172,7 @@ function bindMicBar() {
         draw();
       };
   }
-  document.querySelectorAll('#legend2 .micseg button').forEach((b) => {
+  document.querySelectorAll('#sideScroll .micseg button').forEach((b) => {
     b.onclick = () => {
       if (b.dataset.mode !== micMode()) setMicMode(b.dataset.mode);
     };

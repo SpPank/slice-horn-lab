@@ -4,6 +4,15 @@
 
 // ---------------------------------------------------------------- boot
 $('preset').onchange = (e) => {
+  if (e.target.value === 'tutorial' || e.target.value === 'mine') {
+    const v = e.target.value;
+    e.target.value = '';
+    if (v === 'tutorial') {
+      openTutorial();
+      startTour(1); // straight to the first real step: the workspace is open
+    } else restoreMine();
+    return;
+  } // (30-tour.js)
   if (e.target.value === 'roomsim') {
     e.target.value = '';
     if (DEF && DEF.project) loadDesign(JSON.parse(JSON.stringify(DEF.project)));
@@ -22,10 +31,9 @@ $('preset').onchange = (e) => {
   renderViewSide();
   renderViewSide();
 };
-$('btnUndo').onclick = doUndo;
-$('btnRedo').onclick = doRedo;
 const saved = LS.get('shl.design');
-// a first visit: nothing saved in this browser yet. It opens on a blank design, with the tour (30-tour.js).
+// a first visit: nothing saved in this browser yet. It opens on a blank design. (The tour's intro, 30-tour.js, opens
+// on every visit.)
 const FIRST_VISIT = !saved && !LS.get('shl.project');
 try {
   design = saved ? Object.assign(baseDesign('Untitled'), JSON.parse(saved)) : null;
@@ -33,6 +41,9 @@ try {
   design = null;
 }
 if (!design) design = makePreset(FIRST_VISIT ? 'blank' : DEF ? 'default' : 'th');
+if (FIRST_VISIT) design.driverKey = ''; // a new visitor picks their own driver (the tour's step 2)
+if (FIRST_VISIT) design.snap = 'in1'; // and starts on a 1" grid
+if (FIRST_VISIT) proj.mic.on = false; // with no mic drawn yet
 try {
   // the other cabinets of the project (the one on screen is shl.design)
   const pj = JSON.parse(LS.get('shl.project') || 'null');
@@ -97,9 +108,6 @@ new MutationObserver(reTheme).observe(document.documentElement, {
 });
 loadUserDrivers().forEach(registerUser);
 $('helpClose').onclick = () => setHelp(false);
-if (FIRST_VISIT)
-  LS.set('shl.helpSeen', '1'); // a first visit gets the tour instead of the help panel
-else if (!LS.get('shl.helpSeen')) setTimeout(() => setHelp(true), 300); // an older visit that never saw the help
 Object.values(design.custom || {}).forEach((d) => {
   if (d && /^user:/.test(d.k || '') && !LIBMAP.has(d.k)) registerUser({ ...d });
 });
@@ -113,7 +121,7 @@ renderViewSide();
 defLayout = !FIRST_VISIT && $('board').clientWidth >= 700 ? 'split' : '2d'; // a first visit: the tour opens the 3-D view
 {
   const hr = $('helpRhino');
-  if (hr && !RH_OK) hr.style.display = 'none';
+  if (hr) hr.style.display = 'none'; // the Rhino-style controls are switched off
 }
 renderCtl();
 renderOsbar();
@@ -135,6 +143,16 @@ resize();
 renderCabTabs();
 npcKick();
 window.SHL = {
+  get sel() {
+    return sel;
+  },
+  set sel(v) {
+    sel = v;
+    draw();
+  },
+  get gapTags() {
+    return gapTags;
+  },
   stack: () => stackSeries(),
   get T() {
     return T;

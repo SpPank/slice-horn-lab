@@ -46,6 +46,14 @@ function draw() {
   ctx.fillStyle = C.bg;
   ctx.fillRect(0, 0, W, H);
   drawGrid();
+  if (flatView()) {
+    // Top, Bottom, Front or Back (32-flat-views.js) instead of the side view
+    drawFlat();
+    drawScale();
+    renderStatus();
+    sync3d();
+    return;
+  }
   // air regions
   if (A && A.g) {
     if (!regionImg) regionImg = buildRegionImg();
@@ -493,7 +501,21 @@ function draw() {
   // panels
   const mat = design.material === 'mdf' ? { f: C.mdf, e: C['mdf-edge'] } : { f: C.birch, e: C['birch-edge'] };
   for (const p of design.panels) {
-    const q = HG.panelQuad(p, design.t);
+    const q = HG.panelOutline(p, design.t);
+    // the drivers' cutouts through this board (and a flush mount's rebate), cut out of it as the drawing is a slice
+    // through their middles
+    const cuts = boardCuts(p);
+    if (cuts.length) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, 0, view.w, view.h);
+      for (const poly of cuts)
+        poly.forEach((v, i) => {
+          const [x, y] = w2s(v.x, v.y);
+          i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+        });
+      ctx.clip('evenodd');
+    }
     ctx.beginPath();
     q.forEach((v, i) => {
       const [x, y] = w2s(v.x, v.y);
@@ -509,6 +531,7 @@ function draw() {
       ctx.lineWidth = 1.2;
       ctx.stroke();
       ctx.setLineDash([]);
+      if (cuts.length) ctx.restore();
       continue;
     }
     ctx.fillStyle = mat.f;
@@ -555,6 +578,29 @@ function draw() {
         ctx.fill();
         ctx.stroke();
       }
+    }
+    if (cuts.length) {
+      ctx.restore();
+      // the cut faces: the hole's walls (and the rebate's floor), in the board's edge colour, inside the board only
+      ctx.save();
+      ctx.beginPath();
+      q.forEach((v, i) => {
+        const [x, y] = w2s(v.x, v.y);
+        i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+      });
+      ctx.closePath();
+      ctx.clip();
+      ctx.strokeStyle = mat.e;
+      ctx.lineWidth = 1;
+      for (const poly of cuts) {
+        ctx.beginPath();
+        poly.forEach((v, i) => {
+          const [x, y] = w2s(v.x, v.y);
+          i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+        });
+        ctx.stroke();
+      }
+      ctx.restore();
     }
   }
   // board labels: name when hovering a board's middle, length when hovering elsewhere on it, and live lengths of
@@ -657,6 +703,7 @@ function draw() {
   design.paths.forEach((p) => {
     if (!A || !A.paths || !A.paths.some((q) => q.src.id === p.id)) drawPolyline(p.pts, C.air, true);
   });
+  drawPathEnds();
   // drivers
   for (const d of design.drivers) drawDriver(d);
   // selected curved boards: centre-line, end handles and the round bend handle
@@ -667,13 +714,81 @@ function draw() {
     }
   // draft
   if (draft) drawDraft();
+  else if (tool === 'box' && !mouse.out) {
+    // over a board with the Box tool: outline it, as the one a box would be built on
+    const base = boxBase(mouse.wx, mouse.wy);
+    if (base) {
+      ctx.beginPath();
+      HG.panelQuad(base, design.t).forEach((v, i) => {
+        const [x, y] = w2s(v.x, v.y);
+        i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+      });
+      ctx.closePath();
+      ctx.strokeStyle = C.accent;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+  }
+  if (dropGhost) drawDriver(dropGhost, true); // a driver being dragged onto a board
+  // where the driver's hole sits on its board: while it is being dragged on, and for a selected driver
+  gapTags = [];
+  if (dropGhost) drawHoleGaps(dropGhost);
+  for (const s of sel)
+    if (s.t === 'driver')
+      drawHoleGaps(
+        design.drivers.find((d) => d.id === s.id),
+        true,
+      );
+  // a square box with one of its boards selected: its inside width and height
+  // a selected straight board: its outside and inside lengths, to type into
+  for (const s of sel)
+    if (s.t === 'panel') {
+      const p = design.panels.find((q) => q.id === s.id);
+      if (p && !p.arc) drawPanelLengths(p);
+    }
   if (cmd && cmd.step) drawCmdPreview();
   if (snapInfo && (tool === 'panel' || tool === 'boundary' || tool === 'fabric' || drag || (cmd && cmd.step))) {
     const [x, y] = w2s(snapInfo.x, snapInfo.y);
+    if (snapInfo.guide) {
+      // Align: a dotted red line from the face it lines up with to the end
+      const [gx, gy] = w2s(snapInfo.guide.x, snapInfo.guide.y);
+      ctx.save();
+      ctx.strokeStyle = C.bad;
+      ctx.lineWidth = 1.5;
+      ctx.lineCap = 'round';
+      ctx.setLineDash([1, 4]);
+      ctx.beginPath();
+      ctx.moveTo(gx, gy);
+      ctx.lineTo(x, y);
+      ctx.stroke();
+      ctx.restore();
+    }
     ctx.strokeStyle = C.accent;
     ctx.lineWidth = 1.5;
-    if (snapInfo.kind === 'corner' || snapInfo.kind === 'end') ctx.strokeRect(x - 5, y - 5, 10, 10);
-    else if (snapInfo.kind === 'face' || snapInfo.kind === 'mid') {
+    // which object snap it is, beside the marker (as Rhino shows it)
+    const osName = {
+      corner: 'End',
+      end: 'End',
+      mid: 'Mid',
+      face: 'Near',
+      cen: 'Cen',
+      int: 'Int',
+      perp: 'Perp',
+      align: 'Align',
+    }[snapInfo.kind];
+    if (osName) {
+      ctx.font = `600 11px ${C.font}`;
+      ctx.fillStyle = C.accent;
+      ctx.textAlign = 'left';
+      ctx.fillText(osName, x + 9, y - 8);
+    }
+    if (snapInfo.kind === 'corner' || snapInfo.kind === 'end' || snapInfo.kind === 'int')
+      ctx.strokeRect(x - 5, y - 5, 10, 10);
+    else if (snapInfo.kind === 'cen' || snapInfo.kind === 'perp') {
+      ctx.beginPath();
+      ctx.arc(x, y, 5.5, 0, 7);
+      ctx.stroke();
+    } else if (snapInfo.kind === 'face' || snapInfo.kind === 'mid') {
       ctx.beginPath();
       ctx.moveTo(x - 6, y + 5);
       ctx.lineTo(x, y - 6);
@@ -687,6 +802,94 @@ function draw() {
       ctx.moveTo(x, y - 5);
       ctx.lineTo(x, y + 5);
       ctx.stroke();
+    }
+  }
+  // a free board corner under the pointer can be bevelled: a ring on it and the hint
+  if ((!drag || drag.kind === 'bevel') && !draft && !mouse.out && !(cmd && cmd.step) && tool === 'select') {
+    const bc =
+      drag && drag.kind === 'bevel'
+        ? {
+            ...drag.bc,
+            cut: HG.cornerCut(drag.bc.p, design.t, drag.bc.i),
+            F: HG.cornerFrame(drag.bc.p, design.t, drag.bc.i),
+          } // the corner being dragged, as it is now
+        : boardCornerAt(mouse.x, mouse.y);
+    if (bc && bc.cut) {
+      // a bevelled corner: its cut, highlighted
+      ctx.save();
+      ctx.strokeStyle = C.bad;
+      ctx.lineWidth = 3;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      bc.cut.forEach((v, i) => {
+        const [x, y] = w2s(v.x, v.y);
+        i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+      });
+      ctx.stroke();
+      ctx.restore();
+      // its two ends: on the board's end (size) and on the long face (angle, highlighted when that is the one)
+      const F = bc.F;
+      if (F.mitre) {
+        // a mitre's corner: the other board's half of the cut too
+        const m = mitrePartner(bc.p, bc.i),
+          other = m && HG.cornerCut(m.p, design.t, m.i);
+        if (other) {
+          ctx.save();
+          ctx.strokeStyle = C.bad;
+          ctx.lineWidth = 3;
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          other.forEach((v, i) => {
+            const [x, y] = w2s(v.x, v.y);
+            i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+          });
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+      for (const [k, d] of F.mitre
+        ? [
+            ['size', [F.mitre.exB, F.a]],
+            ['size2', [F.ex, F.a]],
+          ]
+        : [
+            ['size', [F.ey, F.a]],
+            ['angle', [F.ex, F.b]],
+          ]) {
+        const [x, y] = w2s(F.c.x + d[0][0] * d[1], F.c.y + d[0][1] * d[1]);
+        ctx.beginPath();
+        ctx.arc(x, y, bc.handle === k ? 4.5 : 3, 0, 7);
+        ctx.fillStyle = bc.handle === k ? C.bad : C.bg;
+        ctx.strokeStyle = C.bad;
+        ctx.lineWidth = 1.5;
+        ctx.fill();
+        ctx.stroke();
+      }
+      // the angle, just off the middle of the cut, out toward the corner it took off (a mitre's is set by the joint)
+      if (!F.mitre) {
+        const ang = (Math.atan2(F.a, F.b) * 180) / Math.PI,
+          [mx, my] = w2s(F.c.x + (F.ex[0] * F.b + F.ey[0] * F.a) / 2, F.c.y + (F.ex[1] * F.b + F.ey[1] * F.a) / 2),
+          [cx, cy] = w2s(F.c.x, F.c.y),
+          ol = hyp(cx - mx, cy - my) || 1;
+        ctx.font = `600 11px ${C.font}`;
+        ctx.fillStyle = C.bad;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(`${Math.round(ang * 10) / 10}°`, mx + ((cx - mx) / ol) * 16, my + ((cy - my) / ol) * 16);
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'alphabetic';
+      }
+    } else if (bc) {
+      const [x, y] = w2s(bc.x, bc.y);
+      ctx.save();
+      ctx.strokeStyle = C.bad;
+      ctx.fillStyle = rgba(C.bad, 0.18);
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.arc(x, y, 3.5, 0, 7);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
     }
   }
   // hover hints for the three grab zones on a board
@@ -759,7 +962,7 @@ function draw() {
       ctx.fillStyle = C.raised;
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.arc(x, y, 6, 0, 7);
+      ctx.arc(x, y, END_R, 0, 7); // (its grab zone is the same circle: see hit())
       ctx.fill();
       ctx.stroke();
       for (const j of endHint.joints || []) {
@@ -770,7 +973,7 @@ function draw() {
         ctx.lineWidth = 1.5;
         ctx.setLineDash(endHint.loose ? [2, 2] : []);
         ctx.beginPath();
-        ctx.arc(jx, jy, 9, 0, 7);
+        ctx.arc(jx, jy, END_R + 4, 0, 7);
         ctx.stroke();
         ctx.setLineDash([]);
       }
@@ -779,8 +982,8 @@ function draw() {
           endHint.loose
             ? `${RH() ? 'Alt' : 'Shift'}: this end only`
             : `moving ${endHint.joints.length + 1} joined ends`,
-          x + 12,
-          y - 16,
+          x + END_R + 6,
+          y - END_R - 10,
           endHint.loose ? C.muted : C.accent,
         );
     }
@@ -850,19 +1053,36 @@ function drawGrid() {
 }
 /** Overall outside height (left of the cabinet, set out by 10 % of its width) and width (above it, set out by
  *  10 % of its height), in inches, plus the working unit when that is not inches. */
+/** where the overall dimensions were last drawn (canvas px), or null */
+let overallAt = null;
 function drawOverallDims() {
-  if (!design.panels.length || design.hideDims) return;
+  overallAt = null;
+  if (!design.panels.length || design.hideDims || UI.hideDims) return; // (View → Overall dimensions)
   let wx0 = Infinity,
     wx1 = -Infinity,
     wy0 = Infinity,
     wy1 = -Infinity;
-  for (const p of design.panels)
-    for (const v of HG.panelQuad(p, design.t)) {
-      wx0 = Math.min(wx0, v.x);
-      wx1 = Math.max(wx1, v.x);
-      wy0 = Math.min(wy0, v.y);
-      wy1 = Math.max(wy1, v.y);
+  const take = (v) => {
+    wx0 = Math.min(wx0, v.x);
+    wx1 = Math.max(wx1, v.x);
+    wy0 = Math.min(wy0, v.y);
+    wy1 = Math.max(wy1, v.y);
+  };
+  for (const p of design.panels) HG.panelQuad(p, design.t).forEach(take);
+  // the drivers count in the overall size: a front-mounted flange stands proud of the baffle, and a magnet sticks out
+  // behind a baffle that has no box yet
+  for (const d of design.drivers) {
+    if (!specOf(d.key) || isCD(specOf(d.key))) continue;
+    const loc = driverLocal(d),
+      L = hyp(d.nx, d.ny) || 1,
+      nx = d.nx / L,
+      ny = d.ny / L,
+      pts = loc.outline || [...loc.flange, [-loc.rm, loc.back], [loc.rm, loc.back]];
+    for (const [u, v] of pts) {
+      take({ x: d.x + ny * u + nx * v, y: d.y - nx * u + ny * v });
+      take({ x: d.x - ny * u + nx * v, y: d.y + nx * u + ny * v });
     }
+  }
   const H = wy1 - wy0,
     Wd = wx1 - wx0;
   const [sa] = w2s(wx0, 0),
@@ -899,12 +1119,12 @@ function drawOverallDims() {
     ctx.restore();
   };
   // height, to the left
-  const xd = left - Math.max(18, 0.1 * (right - left));
+  const xd = left - 25; // always 25 px off the cabinet, whatever the zoom
   ctx.beginPath();
-  ctx.moveTo(left - 4, top);
-  ctx.lineTo(xd - 6, top);
-  ctx.moveTo(left - 4, bot);
-  ctx.lineTo(xd - 6, bot);
+  ctx.moveTo(left - 3, top);
+  ctx.lineTo(xd - 4, top);
+  ctx.moveTo(left - 3, bot);
+  ctx.lineTo(xd - 4, bot);
   ctx.stroke();
   ctx.beginPath();
   ctx.moveTo(xd, top);
@@ -914,14 +1134,14 @@ function drawOverallDims() {
   arrow(xd, bot, 0, 1);
   label(txt(H), xd, (top + bot) / 2, true);
   // width, above
-  const yd = top - Math.max(18, 0.1 * (bot - top));
+  const yd = top - 25;
   ctx.strokeStyle = C.muted;
   ctx.fillStyle = C.muted;
   ctx.beginPath();
-  ctx.moveTo(left, top - 4);
-  ctx.lineTo(left, yd - 6);
-  ctx.moveTo(right, top - 4);
-  ctx.lineTo(right, yd - 6);
+  ctx.moveTo(left, top - 3);
+  ctx.lineTo(left, yd - 4);
+  ctx.moveTo(right, top - 3);
+  ctx.lineTo(right, yd - 4);
   ctx.stroke();
   ctx.beginPath();
   ctx.moveTo(left, yd);
@@ -931,6 +1151,7 @@ function drawOverallDims() {
   arrow(right, yd, 1, 0);
   label(txt(Wd), (left + right) / 2, yd, false);
   ctx.restore();
+  overallAt = { left, right, top, bot, xd, yd }; // (the tour puts a pop-up over it)
 }
 function drawScale() {
   const target = 120 / view.k;
@@ -971,6 +1192,7 @@ function tag(text, x, y, col, center) {
   ctx.textBaseline = 'middle';
   ctx.fillText(text, bx + 5, y + 0.5);
   ctx.textBaseline = 'alphabetic';
+  return { x: bx, y: by, w, h: 18 };
 }
 function drawPolyline(pts, col, dashed) {
   ctx.strokeStyle = col;
@@ -989,7 +1211,7 @@ function drawPolyline(pts, col, dashed) {
  *  height (1 to 6"), the way a flared port end is built (too big to cut into one board). Square-cut ends stay plain. */
 function drawEdges(P, pi) {
   const p = P.src,
-    ek = EDGES[p.edge] ? p.edge : 'square',
+    ek = 'square' /* edges are drawn by the boards' own bevels now */,
     S = P.m && P.m.samples;
   if (ek === 'square' || !P.ends || !S || !S.length) return;
   const col = pathColor(pi),
@@ -1131,7 +1353,7 @@ function drawPath(P, pi) {
                 ? 'port → chamber'
                 : '→ chamber'
               : '→ joins ' + nameOf(e.path);
-      const ek = EDGES[p.edge] ? p.edge : 'square',
+      const ek = 'square' /* edges are drawn by the boards' own bevels now */,
         edgeTxt =
           (e.kind === 'open' || e.kind === 'chamber') && ek !== 'square'
             ? ` · ${EDGES[ek].name.toLowerCase()} edges`
@@ -1301,16 +1523,19 @@ function cdLocal(d, dm) {
 function driverLocal(d) {
   const dm = driverDims(d.key),
     t = design.t,
-    rear = d.mountStyle === 'rear';
+    rear = d.mountStyle === 'rear',
+    flush = d.mountStyle === 'flush'; // flange set into a rebate, its front level with the board's face
   if (isCD(specOf(d.key))) return cdLocal(d, dm);
   const fl = Math.max(4, dm.flange * 0.6);
-  const mp = rear ? -t / 2 : t / 2; // mounting face the flange is screwed to
+  const mp = rear ? -t / 2 : flush ? t / 2 - fl : t / 2; // mounting face the flange is screwed to (the rebate's floor)
   const front = rear ? mp - fl : mp; // where the cone opens
   const back = mp - dm.depth; // back of the magnet (depth from the mounting face)
   const R = dm.outer / 2,
     rc = dm.cone / 2,
     rm = dm.mag / 2;
-  const basketTop = rear ? mp - fl : -t / 2; // where the basket leaves the board
+  // the basket runs straight from the cutout's edge at the flange (the mounting face) back to the magnet's front corners
+  // (drawn so in the side view and lathed so in 3-D)
+  const basketTop = rear ? mp - fl : mp;
   // traced side profile from the technical drawing: [[z from flange face, radius], ...]
   const spec = specOf(d.key) || {},
     mt = magType(spec);
@@ -1322,7 +1547,7 @@ function driverLocal(d) {
     const pr = prof,
       Rp = Math.max(...pr.map((q) => q[1]));
     const flz = (pr.find((q) => q[1] < 0.95 * Rp) || [0])[0];
-    const v = (z) => (rear ? -t / 2 - z : t / 2 + flz - z); // flange's back face on the board (front mount) / its front face (rear mount)
+    const v = (z) => (rear ? -t / 2 - z : flush ? t / 2 - z : t / 2 + flz - z); // flange's back face on the board (front mount) / its front face (rear mount, flush: level with the face)
     const right = pr.map(([z, r]) => [r, v(z)]),
       left = pr
         .slice()
@@ -1462,6 +1687,193 @@ function driverHits(d, panels, drivers) {
 }
 const hitName = (hb) => (hb && hb.label) || partNames().get(hb && hb.id) || 'a board';
 /** ghost: a driver of another cabinet in the project (drawn faded, no selection, collision or air-path markers) */
+/** A board's inside length: the part between the faces of the boards that meet its ends (a board capping an end, or
+ *  one butting onto it). {s0, s1: along the board from its start, side: +1/-1 the side those boards are on} or null. */
+function panelInside(p) {
+  const L = hyp(p.x2 - p.x1, p.y2 - p.y1) || 1,
+    ux = (p.x2 - p.x1) / L,
+    uy = (p.y2 - p.y1) / L,
+    nx = -uy,
+    ny = ux,
+    tp = p.t || design.t,
+    grown = HG.panelQuad(
+      { ...p, id: null, x1: p.x1 - ux, y1: p.y1 - uy, x2: p.x2 + ux, y2: p.y2 + uy, t: tp + 2 },
+      design.t,
+    );
+  let s0 = 0,
+    s1 = L,
+    side = 0,
+    any = false;
+  for (const o of design.panels) {
+    if (o === p || o.arc) continue;
+    const q = HG.panelQuad(o, design.t);
+    if (!polyOverlap(q, grown)) continue;
+    const a = q.map((v) => (v.x - p.x1) * ux + (v.y - p.y1) * uy),
+      b = q.map((v) => (v.x - p.x1) * nx + (v.y - p.y1) * ny),
+      amin = Math.min(...a),
+      amax = Math.max(...a),
+      to = (o.t || design.t) + 1;
+    if (amin < to && amax < L / 2) s0 = Math.max(s0, amax);
+    else if (amax > L - to && amin > L / 2) s1 = Math.min(s1, amin);
+    else continue;
+    any = true;
+    side += b.reduce((m, v) => m + v, 0) / b.length;
+  }
+  return any && s1 > s0 ? { s0, s1, side: side < 0 ? -1 : 1, L } : null;
+}
+/** a selected board's outside length (on its outer side) and inside length (on the side the boards it meets are on) */
+function drawPanelLengths(p) {
+  const L = hyp(p.x2 - p.x1, p.y2 - p.y1) || 1,
+    ux = (p.x2 - p.x1) / L,
+    uy = (p.y2 - p.y1) / L,
+    tp = p.t || design.t,
+    inn = panelInside(p),
+    side = inn ? inn.side : 1,
+    off = tp / 2 + 14 / view.k,
+    at = (a, b) => w2s(p.x1 + ux * a - uy * b, p.y1 + uy * a + ux * b);
+  ctx.save();
+  ctx.strokeStyle = C.accent;
+  ctx.lineWidth = 1;
+  const dim = (a0, a1, b, end, text) => {
+    const [x0, y0] = at(a0, b),
+      [x1, y1] = at(a1, b),
+      [t0x, t0y] = at(a0, b - Math.sign(b) * (6 / view.k)),
+      [t1x, t1y] = at(a1, b - Math.sign(b) * (6 / view.k));
+    ctx.beginPath();
+    ctx.moveTo(x0, y0);
+    ctx.lineTo(x1, y1);
+    ctx.moveTo(t0x, t0y);
+    ctx.lineTo(x0, y0);
+    ctx.moveTo(t1x, t1y);
+    ctx.lineTo(x1, y1);
+    ctx.stroke();
+    ctx.font = `600 11px ${C.font}`;
+    const box = tag(text, (x0 + x1) / 2, (y0 + y1) / 2, C.accent, true);
+    gapTags.push({ ...box, kind: 'len', end, id: p.id, text });
+  };
+  dim(0, L, -side * off, 'out', fmtL(L));
+  if (inn) dim(inn.s0, inn.s1, side * off, 'in', fmtL(inn.s1 - inn.s0));
+  ctx.restore();
+}
+/** The holes the drivers mounted on board p cut through it, as polygons in the drawing (the side view is a slice
+ *  through each driver's middle): the cutout straight through, and for a flush mount the flange's rebate sunk into the
+ *  face it fires from, the two as one stepped outline. Compression drivers on horns are left out. */
+function boardCuts(p) {
+  const out = [],
+    T = p.t || design.t,
+    L = hyp(p.x2 - p.x1, p.y2 - p.y1) || 1,
+    ux = (p.x2 - p.x1) / L,
+    uy = (p.y2 - p.y1) / L;
+  for (const d of design.drivers) {
+    if (!d.mount || d.mount.pid !== p.id) continue;
+    const spec = specOf(d.key);
+    if (!spec || isCD(spec)) continue;
+    const dm = driverDims(d.key),
+      r = dm.cutout / 2,
+      nl = hyp(d.nx, d.ny) || 1,
+      nx = d.nx / nl,
+      ny = d.ny / nl,
+      e = 0.6, // a hair past each face, so the face lines go too
+      at = (s, v) => ({ x: d.x + ux * s + nx * v, y: d.y + uy * s + ny * v });
+    if (d.mountStyle === 'flush') {
+      const R = dm.outer / 2 + 0.5,
+        fl = Math.min(T * 0.95, Math.max(4, dm.flange * 0.6)),
+        f = T / 2 - fl; // the rebate's floor, from the centre-line toward the front
+      out.push([
+        at(-r, -T / 2 - e),
+        at(r, -T / 2 - e),
+        at(r, f),
+        at(R, f),
+        at(R, T / 2 + e),
+        at(-R, T / 2 + e),
+        at(-R, f),
+        at(-r, f),
+      ]);
+    } else out.push([at(-r, -T / 2 - e), at(r, -T / 2 - e), at(r, T / 2 + e), at(-r, T / 2 + e)]);
+  }
+  return out;
+}
+/** the hole-gap labels drawn this frame, for a click to type into: [{x, y, w, h, id, end}] */
+let gapTags = [];
+function drawHoleGaps(d, editable) {
+  const p = d && d.mount && design.panels.find((q) => q.id === d.mount.pid),
+    spec = d && specOf(d.key);
+  if (!p || !spec || isCD(spec)) return;
+  const L = hyp(p.x2 - p.x1, p.y2 - p.y1) || 1,
+    ux = (p.x2 - p.x1) / L,
+    uy = (p.y2 - p.y1) / L,
+    s = (d.x - p.x1) * ux + (d.y - p.y1) * uy, // the driver's middle, along the board
+    r = driverDims(d.key).cutout / 2,
+    off = (p.t || design.t) / 2 + 52 / view.k, // in front of the board, beyond its length dimension
+    at = (a, o) => w2s(p.x1 + ux * a + d.nx * o, p.y1 + uy * a + d.ny * o);
+  for (const [end, [a, b]] of [
+    [0, s - r],
+    [s + r, L],
+  ].entries()) {
+    const gap = b - a,
+      col = gap < 0 ? C.bad : C.accent;
+    ctx.strokeStyle = col;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (const v of [a, b]) {
+      ctx.moveTo(...at(v, (p.t || design.t) / 2));
+      ctx.lineTo(...at(v, off + 6 / view.k));
+    }
+    ctx.moveTo(...at(a, off));
+    ctx.lineTo(...at(b, off));
+    ctx.stroke();
+    const [x, y] = at((a + b) / 2, off);
+    const text = fmtL(gap);
+    ctx.font = `600 11px ${C.font}`;
+    const box = tag(text, d.nx * MX() < 0 ? x - ctx.measureText(text).width - 18 : x + 8, y, col);
+    if (editable) gapTags.push({ ...box, id: d.id, end, text });
+  }
+}
+/** A path's throat and mouth, when asked for from its right-click menu: a dimension across each opening, in the drawing
+ *  plane, with its height and the cabinet width (the opening is that height by the width). */
+function drawPathEnds() {
+  if (!A || !A.paths) return;
+  for (const P of A.paths) {
+    const se = (P.src && P.src.showEnds) || {};
+    [
+      ['throat', 0, 'Throat'],
+      ['mouth', 1, 'Mouth'],
+    ].forEach(([key, k, name]) => {
+      const e = P.endInfo && P.endInfo[k],
+        end = P.ends && P.ends[k];
+      if (!se[key] || !e || !end) return;
+      const q = e.at || e.smp;
+      if (!q || !isFinite(q.dL0) || !isFinite(q.dR0)) return;
+      const h = end.h || q.dL0 + q.dR0,
+        // the opening's two sides, straight across the channel at the end plane
+        a = { x: q.x + q.nx * q.dL0, y: q.y + q.ny * q.dL0 },
+        b = { x: q.x - q.nx * q.dR0, y: q.y - q.ny * q.dR0 },
+        // drawn a little outside the opening, along the path's direction out of it
+        out = k === 0 ? -1 : 1,
+        off = 16 / view.k,
+        ox = q.tx * out * off,
+        oy = q.ty * out * off;
+      const [ax, ay] = w2s(a.x + ox, a.y + oy),
+        [bx, by] = w2s(b.x + ox, b.y + oy),
+        [a0x, a0y] = w2s(a.x, a.y),
+        [b0x, b0y] = w2s(b.x, b.y);
+      ctx.save();
+      ctx.strokeStyle = C.air;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(a0x, a0y);
+      ctx.lineTo(ax, ay);
+      ctx.moveTo(b0x, b0y);
+      ctx.lineTo(bx, by);
+      ctx.moveTo(ax, ay);
+      ctx.lineTo(bx, by);
+      ctx.stroke();
+      ctx.restore();
+      ctx.font = `600 11px ${C.font}`;
+      tag(fmtL(h), (ax + bx) / 2 + (q.tx * out * MX() >= 0 ? 10 : -10), (ay + by) / 2, C.air, true);
+    });
+  }
+}
 function drawDriver(d, ghost) {
   const dm = driverDims(d.key),
     t = design.t;
@@ -1709,7 +2121,8 @@ function drawDraft() {
       i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
     });
     ctx.closePath();
-    ctx.fillStyle = rgba(C.birch, 0.7);
+    // the tour's baffle step tints it by length: red short of the driver, wood from one driver size up (30-tour.js)
+    ctx.fillStyle = tourDraftTint(hyp(d.x2 - d.x1, d.y2 - d.y1)) || rgba(C.birch, 0.7);
     ctx.fill();
     ctx.strokeStyle = C.accent;
     ctx.lineWidth = 1.5;
@@ -1735,6 +2148,26 @@ function drawDraft() {
     ctx.lineTo(c, e);
     ctx.stroke();
     ctx.setLineDash([]);
+  } else if (d.kind === 'boxon') {
+    const boards = boxOnBoards(d);
+    if (!boards) return;
+    for (const b of boards) {
+      ctx.beginPath();
+      HG.panelQuad(b, design.t).forEach((v, i) => {
+        const [x, y] = w2s(v.x, v.y);
+        i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+      });
+      ctx.closePath();
+      ctx.fillStyle = rgba(C.birch, 0.7);
+      ctx.fill();
+      ctx.strokeStyle = C.accent;
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    }
+    const p = design.panels.find((q) => q.id === d.id),
+      [x, y] = w2s(boards[2].x2, boards[2].y2),
+      inside = d.d - (p.t || design.t) / 2 - design.t;
+    tag(`${fmtL(inside)} deep inside`, x + 12, y - 12, C.accent);
   } else if (d.kind === 'box') {
     const [a, b] = w2s(d.x1, d.y1),
       [c, e] = w2s(d.x2, d.y2);
@@ -1762,11 +2195,13 @@ function drawDraft() {
 function renderStatus() {
   const el = $('status');
   if (!el) return;
+  if (document.activeElement && document.activeElement.id === 'statW') return; // (not while its width is being typed)
   const chips = [];
   if (A && A.quads && A.quads.length) {
     const s = HG.summary(design, A);
+    // the width is typed here: the cabinet's outside width (its inside width plus the two side panels)
     chips.push(
-      `<span class="chip dims">Outside ${fmtL(s.D)} deep × ${fmtL(s.H)} high × ${fmtL(s.Wout)} wide · ${fmtV(s.Vext, 0)}</span>`,
+      `<span class="chip dims">Outside ${fmtL(s.D)} deep × ${fmtL(s.H)} high × <input id="statW" class="statw" type="text" inputmode="decimal" value="${toU(s.Wout)}" title="The cabinet's outside width (into the screen). Type a new one: 17, 17.5\", 44 cm… (no unit: the grid's)" aria-label="Outside width"> wide · ${fmtV(s.Vext, 0)}</span>`,
     );
   }
   if (tool === 'panel' || tool === 'fabric')
@@ -1781,6 +2216,37 @@ function renderStatus() {
         );
     }
   el.innerHTML = chips.join('');
+  const w = $('statW');
+  if (w) {
+    w.style.width = Math.max(3, w.value.length + 1) + 'ch';
+    w.onkeydown = (e) => {
+      e.stopPropagation(); // the app's own keys stay out of it
+      if (e.key === 'Enter') w.blur();
+      if (e.key === 'Escape') {
+        w.value = '';
+        w.blur();
+      }
+    };
+    w.onblur = () => {
+      const txt = w.value.trim(),
+        v = parseLen(txt);
+      if (txt && isFinite(v)) {
+        const r = widthRange(),
+          W = Math.min(r.max, Math.max(r.min, v - 2 * design.t));
+        if (Math.abs(W - design.W) > 0.05) {
+          commit();
+          design.W = W;
+          if (W !== v - 2 * design.t)
+            flash(
+              `Width kept between ${fmtL(r.min + 2 * design.t)} and ${fmtL(r.max + 2 * design.t)} outside for this driver.`,
+            );
+          changed();
+          return;
+        }
+      }
+      renderStatus();
+    };
+  }
 }
 // ---- part roles & names (auto-deduced in HornGeom.inferParts; a human choice in panel.role / panel.name wins)
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);

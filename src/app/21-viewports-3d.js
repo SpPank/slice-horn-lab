@@ -229,11 +229,11 @@ function vpDockStart(e, id) {
 }
 /** Mic and DSP panels: drag one by its name onto the other and drop it on that panel's top / bottom / left / right half */
 document.addEventListener('pointerdown', (e) => {
-  const t = e.target.closest && e.target.closest('#legend2 .bartitle');
+  const t = e.target.closest && e.target.closest('#sideScroll .bartitle');
   if (!t || e.button !== 0) return;
   const me = t.closest('[data-bar]'),
     id = me && me.dataset.bar,
-    other = document.querySelector(`#legend2 [data-bar="${id === 'mic' ? 'dsp' : 'mic'}"]`);
+    other = document.querySelector(`#sideScroll [data-bar="${id === 'mic' ? 'dsp' : 'mic'}"]`);
   if (!id || !other) return;
   e.preventDefault();
   const d = { id, x: e.clientX, y: e.clientY, on: false, zone: null };
@@ -276,7 +276,7 @@ document.addEventListener('pointerdown', (e) => {
   const up = () => {
     document.removeEventListener('pointermove', move, true);
     document.removeEventListener('pointerup', up, true);
-    document.querySelectorAll('#legend2 .vpdrop').forEach((n) => n.remove());
+    document.querySelectorAll('#sideScroll .vpdrop').forEach((n) => n.remove());
     document.body.style.cursor = '';
     if (!d.on || !d.zone) return;
     const first = d.zone === 'left' || d.zone === 'top' ? d.id : d.id === 'mic' ? 'dsp' : 'mic';
@@ -302,7 +302,7 @@ function markVps() {
   if (!design) return;
   const many = shownVps().length > 1;
   $('vp2d').classList.toggle('on', many && activeVp === '2d');
-  $('vpTitle2d').textContent = (RH() ? (design.mirror ? 'Left' : 'Right') : 'Side view') + ' ▾';
+  $('vpTitle2d').textContent = (RH() ? (design.mirror ? 'Left' : 'Right') : viewOf('2d')) + ' ▾';
   for (const v of VPS) {
     v.el.classList.toggle('on', many && activeVp === v.id);
     v.title.textContent = (v.v3 ? v.v3.cam.name : v.view) + ' ▾';
@@ -353,7 +353,7 @@ function scene3d() {
   const across = (d) => {
     const n = Math.max(1, Math.round(d.n || 1)),
       m = n * driverDims(d.key).outer <= W + 0.5 ? n : 1;
-    return Array.from({ length: m }, (_, i) => (W * (i + 0.5)) / m);
+    return Array.from({ length: m }, (_, i) => (W * (i + 0.5)) / m + (d.zo || 0)); // (zo: moved across the width)
   };
   const holes = new Map();
   /** a driver's cutout: round, or a horn's rectangle (rs along the board, rx across) */
@@ -371,7 +371,12 @@ function scene3d() {
             rx: (d.hrot ? hn.cutH : hn.cutW) / 2,
           }
         : { x: d.x, y: d.y, cx, r: ((specOf(d.key) || {}).Exit || 25) / 2 + 6 };
-    return { x: d.x, y: d.y, cx, r: driverDims(d.key).cutout / 2 };
+    const dm = driverDims(d.key),
+      hole = { x: d.x, y: d.y, cx, r: dm.cutout / 2 };
+    // flush mount: a rebate the flange's size (and a hair over), as deep as the flange, in the face it fires from
+    if (d.mountStyle === 'flush')
+      hole.reb = { R: dm.outer / 2 + 0.5, depth: Math.max(4, dm.flange * 0.6), n: [d.nx, d.ny] };
+    return hole;
   };
   for (const d of design.drivers) {
     if (!d.mount) continue;
@@ -382,9 +387,10 @@ function scene3d() {
   }
   const pts = [];
   for (const p of design.panels) {
-    const q = HG.panelQuad(p, t).map((v) => [v.x, v.y]);
+    const hs = holes.get(p.id),
+      // bevelled corners in 3-D (a board with driver holes keeps its four corners: the holes are cut from those)
+      q = (hs && hs.length ? HG.panelQuad(p, t) : HG.panelOutline(p, t)).map((v) => [v.x, v.y]);
     pts.push(...q);
-    const hs = holes.get(p.id);
     for (const o of copyOffsets3(design))
       objs.push({
         key: p.arc ? 'arc:' + p.arc : 'panel:' + p.id,
@@ -1197,6 +1203,42 @@ function setViewCmd(name) {
     markVps();
   }
 }
+// The views offered by every view menu. 2D: Left and Right are the drawing itself, seen from that side; the other
+// straight-on views are the 3-D scene flat. 3D: free views of the 3-D scene, with or without perspective.
+const VIEW_LIST = [
+  ['2D', ['Left', 'Right', 'Top', 'Bottom', 'Front', 'Back']],
+  ['3D', ['Perspective', 'Orthographic']],
+];
+/** the view a viewport shows now */
+function viewOf(id) {
+  if (id === '2d') return flatView() || (design.mirror ? 'Right' : 'Left');
+  const v = VPS.find((q) => q.id === id);
+  return v.v3 ? v.v3.cam.name : v.view;
+}
+/** show a view, asked from viewport `from`: Left / Right on the drawing; the rest in that 3-D viewport, or from the
+ *  drawing in the Perspective one (taking the whole window if no 3-D view is open) */
+function showView(name, from) {
+  const flat = ['Top', 'Bottom', 'Front', 'Back'].includes(name);
+  if (name === 'Left' || name === 'Right' || (flat && (!from || from === '2d'))) {
+    // the drawing: its side view seen from that side, or one of its flat views (32-flat-views.js)
+    if (!flat) setMirror(name === 'Right');
+    if (!shownVps().includes('2d')) setLayout('2d');
+    setActiveVp('2d');
+    setView2d(flat ? name : '');
+    return;
+  }
+  const id = from && from !== '2d' ? from : 'persp';
+  if (!shownVps().includes(id)) {
+    UI.max3d = id;
+    setLayout('3d');
+  }
+  const v = VPS.find((q) => q.id === id);
+  if (!ensure3d(v)) return;
+  setActiveVp(id);
+  v.v3.setView(name);
+  sync3d(true);
+  markVps();
+}
 function popMenu(host, items) {
   closeCtx();
   ctxEl = document.createElement('div');
@@ -1235,18 +1277,17 @@ function vpMenu(id) {
     { label: 'Drawing only', on: l === '2d', run: () => setLayout('2d') },
     { label: 'Zoom extents (ZE)', run: () => zoomExtents(false) },
   ];
+  const views = VIEW_LIST.flatMap(([head, names]) => [
+    { head },
+    ...names.map((n) => ({ label: n, on: viewOf(id) === n, run: () => showView(n, id) })),
+  ]);
   if (id === '2d') {
-    popMenu($('vp2d'), [
-      { head: 'View' },
-      { label: RH() ? 'Right' : "Cabinet's left side", on: !design.mirror, run: () => setMirror(false) },
-      { label: RH() ? 'Left' : "Cabinet's right side", on: !!design.mirror, run: () => setMirror(true) },
-      ...lay,
-    ]);
+    popMenu($('vp2d'), [...views, ...lay]);
     return;
   }
-  const v = VPS.find((q) => q.id === id),
-    name = v.v3 ? v.v3.cam.name : v.view;
+  const v = VPS.find((q) => q.id === id);
   popMenu(v.el, [
+    ...views,
     { head: 'Display' },
     ...[
       ['wireframe', 'Wireframe'],
@@ -1259,15 +1300,6 @@ function vpMenu(id) {
       ['ghost', 'See-through'],
       ['hide', 'Hidden'],
     ].map(([k, lb]) => ({ label: lb, on: UI.sides === k, run: () => setSides(k) })),
-    { head: 'View' },
-    ...['Perspective', 'Top', 'Front', 'Right', 'Left', 'Back'].map((n) => ({
-      label: n,
-      on: name === n,
-      run: () => {
-        setActiveVp(id);
-        setViewCmd(n);
-      },
-    })),
     ...lay,
   ]);
 }

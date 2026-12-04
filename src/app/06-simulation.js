@@ -353,12 +353,65 @@ const EDGES = {
     tip: 'a smooth flare at both ends, radius about the slot height or more',
   },
 };
-const edgeOf = (pid) => {
-  const p = design.paths.find((q) => q.id === pid);
-  return p && EDGES[p.edge] ? p.edge : 'square';
-};
+/** How a port's ends are finished, read from the boards: the bevelled corners (right-click a free board corner) at
+ *  its openings. Each corner at an opening counts by how big its bevel is against the slot's height (a rounded one
+ *  fully, a straight chamfer at 60 %); an opening's ends are averaged, and the worse of the two openings sets the
+ *  port. 0 is square-cut (Young's 10 m/s for a 50 mm slot at 40 Hz), a 19 mm roundover on a 50 mm slot comes out near
+ *  the common rounded figure, and a bevel as big as the slot is a full flare. {c, cap, x: 0..1, name} */
+function portEdge(pid) {
+  const sq = EDGES.square,
+    fl = EDGES.flare,
+    P = A && (A.paths || []).find((q) => q.src.id === pid);
+  if (!P || !P.endInfo) return { ...sq, x: 0, name: 'square-cut' };
+  const keys = ['1+', '2+', '2-', '1-'];
+  const xs = [];
+  for (const e of P.endInfo) {
+    if (!e || e.closed) continue;
+    const q = e.at || e.smp;
+    if (!q || !isFinite(q.dL0) || !isFinite(q.dR0)) continue;
+    const h = q.dL0 + q.dR0,
+      sides = [
+        { x: q.x + q.nx * q.dL0, y: q.y + q.ny * q.dL0 },
+        { x: q.x - q.nx * q.dR0, y: q.y - q.ny * q.dR0 },
+      ];
+    const got = [],
+      seen = [];
+    for (const p of design.panels) {
+      const corners = HG.panelQuad(p, design.t),
+        reach = 0.75 * (p.t || design.t) + 4;
+      corners.forEach((c, i) => {
+        // a bevelled corner is found by its cut (a bevel moves the opening's edge in, away from the square corner),
+        // a square one by its point
+        const cut = HG.cornerCut(p, design.t, i, corners),
+          dist = (s) =>
+            cut
+              ? Math.min(
+                  ...cut.map((v, k) =>
+                    k ? hyp(...((n) => [n.x - s.x, n.y - s.y])(nearestOnSeg(s.x, s.y, cut[k - 1], v))) : Infinity,
+                  ),
+                )
+              : hyp(c.x - s.x, c.y - s.y);
+        if (!sides.some((s) => dist(s) < reach)) return;
+        if (seen.some((q) => hyp(q.x - c.x, q.y - c.y) < 1)) return; // (a mitre's corner: on both boards, counted once)
+        seen.push(c);
+        const b = p.bev && p.bev[keys[i]];
+        if (!cut || !b || !(b.mm > 0)) return void got.push(0);
+        const shape = b.shape == null ? 1 : b.shape;
+        got.push(Math.min(1, (b.mm / h) * (1 - 0.4 * shape)));
+      });
+    }
+    xs.push(got.length ? got.reduce((a, v) => a + v, 0) / got.length : 0);
+  }
+  const x = xs.length ? Math.min(...xs) : 0;
+  return {
+    c: sq.c + (fl.c - sq.c) * x,
+    cap: sq.cap + (fl.cap - sq.cap) * x,
+    x,
+    name: x < 0.03 ? 'square-cut' : x > 0.97 ? 'flared' : `bevelled ${Math.round(x * 100)} %`,
+  };
+}
 const portLimit = (p, f) => {
-  const E = EDGES[edgeOf(p.pid)];
+  const E = portEdge(p.pid);
   return Math.min(E.cap, 2 * Math.PI * f * E.c * p.h);
 };
 /** per radiator: the path it belongs to, where its speed is measured and the size that sets its limit (null for cones) */

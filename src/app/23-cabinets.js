@@ -13,21 +13,26 @@ function renderCabTabs() {
           `<button class="cab ${i === proj.active && !panSel() && !npcSel() ? 'on' : ''}" role="tab" aria-selected="${i === proj.active}" data-i="${i}" title="${i === proj.active ? 'Double-click to rename' : 'Switch to this cabinet'}">${esc(d.name || 'Cabinet ' + (i + 1))}</button><button class="eye ${d.hidden ? 'off' : ''}" data-eye="${i}" title="${d.hidden ? 'Hidden: not heard and not drawn. Click to show it again' : 'Hide this cabinet: leave it out of the sound and the picture'}" aria-label="${d.hidden ? 'Show' : 'Hide'} ${esc(d.name || 'cabinet')}" aria-pressed="${!!d.hidden}"><svg viewBox="0 0 24 24" width="14" height="14"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="3" fill="currentColor"/>${d.hidden ? '<path d="M3 3l18 18" stroke="currentColor" stroke-width="2.4"/>' : ''}</svg></button>${proj.cabs.length > 1 ? `<button class="x" data-x="${i}" title="Remove this cabinet from the project" aria-label="Remove ${esc(d.name || 'cabinet')}">×</button>` : ''}`,
       )
       .join('') +
-    `<button id="cabAdd" title="Add a cabinet to this project">+ Cabinet</button>` +
-    ((proj.mic && proj.mic.panels) || [])
+    (appMode() === 'cabinet' ? '' : `<button id="cabAdd" title="Add a cabinet to this project">+ Cabinet</button>`) +
+    (appMode() !== 'room' ? [] : (proj.mic && proj.mic.panels) || [])
       .map(
         (q, i) =>
           `<button class="pan ${kindOf(q)} ${i === activePan ? 'on' : ''}" data-pe="${i}" title="Select this ${KIND(q).label.toLowerCase()}: its properties and position show under the graph">${esc(q.name || KIND(q).label + ' ' + (i + 1))}</button><button class="eye ${q.hidden ? 'off' : ''}" data-peye="${i}" title="${q.hidden ? 'Hidden: not heard and not drawn. Click to show it again' : 'Hide this panel'}" aria-label="${q.hidden ? 'Show' : 'Hide'} ${esc(q.name || 'panel')}" aria-pressed="${!!q.hidden}"><svg viewBox="0 0 24 24" width="14" height="14"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="3" fill="currentColor"/>${q.hidden ? '<path d="M3 3l18 18" stroke="currentColor" stroke-width="2.4"/>' : ''}</svg></button><button class="x" data-px="${i}" title="Remove this panel" aria-label="Remove ${esc(q.name || 'panel')}">×</button>`,
       )
       .join('') +
-    `<button id="panAdd" title="Add an acoustic panel on a wall, the floor or the ceiling">+ Panel</button>` +
-    (proj.npcs || [])
+    (appMode() !== 'room'
+      ? ''
+      : `<button id="panAdd" title="Add an acoustic panel on a wall, the floor or the ceiling">+ Panel</button>`) +
+    (appMode() !== 'room' ? [] : proj.npcs || [])
       .map(
         (n, i) =>
           `<button class="npc ${i === activeNpc ? 'on' : ''}" style="--npc:${npcCol(n)}" data-ne="${i}" title="Select this dancer: its position and facing show under the graph">${esc(n.name || 'NPC Mic')}</button><button class="eye ${n.hidden ? 'off' : ''}" data-neye="${i}" title="${n.hidden ? 'Hidden. Click to show it again' : 'Hide this dancer'}" aria-label="${n.hidden ? 'Show' : 'Hide'} ${esc(n.name || 'NPC Mic')}" aria-pressed="${!!n.hidden}"><svg viewBox="0 0 24 24" width="14" height="14"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="3" fill="currentColor"/>${n.hidden ? '<path d="M3 3l18 18" stroke="currentColor" stroke-width="2.4"/>' : ''}</svg></button><button class="x" data-nx="${i}" title="Remove this dancer" aria-label="Remove ${esc(n.name || 'NPC Mic')}">×</button>`,
       )
       .join('') +
-    `<button id="npcAdd" ${(proj.npcs || []).length >= NPC_MAX ? 'disabled title="Two NPC Mics at most for now"' : 'title="Add a person with a mic at each ear: dancing, or sitting on the couch"'}>+ NPC Mic</button><span class="grow"></span>` +
+    (appMode() !== 'room'
+      ? ''
+      : `<button id="npcAdd" ${(proj.npcs || []).length >= NPC_MAX ? 'disabled title="Two NPC Mics at most for now"' : 'title="Add a person with a mic at each ear: dancing, or sitting on the couch"'}>+ NPC Mic</button>`) +
+    '<span class="grow"></span>' +
     (proj.cabs.length > 1
       ? `<label title="Draw every cabinet and their sum on the SPL graph"><input type="checkbox" id="cabStack" ${proj.stack ? 'checked' : ''}> Show the stack on SPL</label>`
       : '');
@@ -64,9 +69,9 @@ function renderCabTabs() {
         changed();
       }),
   );
-  $('cabAdd').onclick = addCab;
-  $('panAdd').onclick = () => panelDialog(-1);
-  $('npcAdd').onclick = addNpc;
+  if ($('cabAdd')) $('cabAdd').onclick = addCab; // (each only in its mode)
+  if ($('panAdd')) $('panAdd').onclick = () => panelDialog(-1);
+  if ($('npcAdd')) $('npcAdd').onclick = addNpc;
   el.querySelectorAll('[data-ne]').forEach((b) => {
     b.onclick = () => selectNpc(+b.dataset.ne);
     b.ondblclick = () => {
@@ -192,7 +197,7 @@ function addCab() {
   modal(
     `<h3 style="margin:0">Add a cabinet</h3><div class="note">Each cabinet has its own boards, width, drivers and DSP. They share one space: the new one is placed on top of the others, and the others show faded while you edit it. Select all (Ctrl+A) and move to place it somewhere else.</div>
       <div class="row"><button id="aCopy" class="primary">Copy of “${esc(design.name)}”</button><button id="aBlank">Blank</button></div>
-      <label class="note">Or start from a preset:</label><div class="row"><select id="aPre">${$('preset').innerHTML}</select></div>`,
+      <label class="note">Or start from a preset:</label><div class="row"><select id="aPre">${$('preset').innerHTML.replace(/<option value="(mine|tutorial)".*?<\/option>/g, '')}</select></div>`,
     (m, close) => {
       const add = (d) => {
         close();

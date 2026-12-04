@@ -343,6 +343,57 @@ const DSP_PEQ = [
   ['ls', 'Low shelf'],
   ['hs', 'High shelf'],
 ];
+/** Each chamber's standing waves, from its inside size: f = c/2 · sqrt((p/L)² + (q/H)² + (r/W)²) for whole numbers
+ *  p, q, r (not all 0): axial (one of them), tangential (two) and oblique (three) modes, the lowest eight up to 1 kHz.
+ *  L and H are the chamber's own length and height in the side view (along and across its longest side), W the
+ *  cabinet width. Those below the low-pass (all of them with no low-pass) are in the band the box plays: red. */
+function boxModesHtml() {
+  const chs = ((A && A.regions) || []).filter((r) => r && r.kind === 'chamber' && !r.unused && r.dims);
+  if (!chs.length) return '';
+  const c = 344,
+    lp = dspOf(design).lp,
+    top = lp && lp.on ? lp.f : Infinity,
+    W = design.W;
+  const rows = chs.map((r, ci) => {
+    const { L, H, ux, uy } = r.dims,
+      along = Math.abs(uy) > Math.abs(ux) ? 'height' : 'depth',
+      across = along === 'height' ? 'depth' : 'height',
+      dims = [
+        [L, along],
+        [H, across],
+        [W, 'width'],
+      ],
+      modes = [];
+    for (let p = 0; p <= 4; p++)
+      for (let q = 0; q <= 4; q++)
+        for (let s = 0; s <= 4; s++) {
+          const n = [p, q, s];
+          if (!p && !q && !s) continue;
+          const f = (c / 2) * Math.sqrt(n.reduce((a, k, i) => a + Math.pow(k / (dims[i][0] / 1000), 2), 0));
+          if (f > 1000) continue;
+          const used = n.map((k, i) => (k ? dims[i][1] : null)).filter(Boolean),
+            kind = used.length === 1 ? 'axial' : used.length === 2 ? 'tangential' : 'oblique';
+          modes.push({ f, n, used, kind });
+        }
+    modes.sort((a, b) => a.f - b.f);
+    const sim = r.modes ? `the ${along} modes are in the simulation; the rest are listed only` : 'listed only';
+    return (
+      `<div class="note">${chs.length > 1 ? `Chamber ${ci + 1}: ` : ''}inside ${fmtL(L)} ${along} × ${fmtL(H)} ${across} × ${fmtL(W)} width (${sim})</div>` +
+      `<div class="modechips">${modes
+        .slice(0, 8)
+        .map(
+          (m) =>
+            `<span class="${m.f <= top ? 'in' : ''}" title="${m.kind} mode (${m.n.join(', ')}): ${m.used
+              .map((u, i) => (m.n.filter((k) => k)[i] > 1 ? m.n.filter((k) => k)[i] + '× ' : '') + u)
+              .join(
+                ' + ',
+              )}${m.f <= top ? ' · inside the band the box plays' : ''}">${Math.round(m.f)} Hz <small>${m.used.join(' + ')}</small></span>`,
+        )
+        .join('')}</div>`
+    );
+  });
+  return `<div class="tunebar"><span class="tunettl" title="Standing waves inside each chamber, from its inside size (c / 2d along one wall pair, and across two or three for the diagonal modes). Red: inside the band the box plays (below its low-pass; every one when there is no low-pass). Fiberglass, bracing and where the driver sits damp or shift them.">Box modes</span>${rows.join('')}</div>`;
+}
 function dspBarHtml() {
   const d = dspOf(design);
   const opt = (list, v) =>
@@ -362,7 +413,7 @@ function dspBarHtml() {
   const align = `<div class="dspc ${dl || d.inv ? 'on' : ''}" data-k="align" title="Time and polarity for this cabinet, for lining it up with the others in the stack (and with tops at a crossover). Delay this cabinet when its sound arrives earlier than the others'.">
         <b>Delay</b><span class="dspf"><input type="text" data-f="delay" value="${+dl.toFixed(2)}">ms</span><span class="note">${dl ? `= ${cm >= 100 ? (cm / 100).toFixed(2) + ' m' : cm.toFixed(1) + ' cm'} of path` : ''}</span>
         <label class="row"><input type="checkbox" data-f="inv" ${d.inv ? 'checked' : ''}><b>Invert polarity</b></label></div>`;
-  return `<div class="dspbar" data-bar="dsp"><div class="dsphead"><span class="tunettl bartitle" title="Drag onto the Mic panel to put the DSP panel above, below or beside it">DSP</span><button id="dspFlat" title="Set every PEQ band to 0 dB (the bands stay)">Flat EQ</button><button id="dspOff" title="Bypass every filter">Bypass all</button><label class="row note"><input type="checkbox" id="dspCurve" ${showDspCurve ? 'checked' : ''}> curve</label></div>
+  return `<div class="dspbar" data-bar="dsp"><div class="dsphead"><span class="tunettl">DSP</span><button id="dspFlat" title="Set every PEQ band to 0 dB (the bands stay)">Flat EQ</button><button id="dspOff" title="Bypass every filter">Bypass all</button><label class="row note"><input type="checkbox" id="dspCurve" ${showDspCurve ? 'checked' : ''}> curve</label></div>
       <div class="dspgrid">${pxoCardHtml()}${pass('hp', 'HPF', d.hp)}${pass('lp', 'LPF', d.lp)}${align}${d.peq.map(band).join('')}${d.peq.length < 12 ? '<button class="peqadd" id="peqAdd" title="Add a parametric EQ band">+ Add PEQ</button>' : ''}</div></div>`;
 }
 /** the passive crossover card: only for a cabinet with two different drivers */
@@ -641,7 +692,72 @@ function bindDspBar() {
 /** a legend item: a tick box that shows or hides its curve (remembered per tab) */
 const lgItem = (key, color, label) =>
   `<label class="lgk${lgHid(key) ? ' off' : ''}" title="Show or hide this curve"><input type="checkbox" data-lg="${esc(key)}" ${lgHid(key) ? '' : 'checked'}><i style="background:${color}"></i>${label}</label>`;
+/** The graph's two range sliders, thin, inside its box: along the bottom the top frequency (500 Hz to 20 kHz, every
+ *  graph), up the right edge the SPL graph's top (its bottom fixed at 60 dB; 10 dB steps) */
+const F_LO = 500,
+  F_HI = 20000;
+function renderRangeBars() {
+  const fb = $('fBar'),
+    db = $('dbBar');
+  if (!fb) return;
+  // the top frequency: a log scale, the handle on a round value
+  const f1 = Math.max(F_LO, Math.min(F_HI, fRange()[1])),
+    fx = Math.log(f1 / F_LO) / Math.log(F_HI / F_LO);
+  fb.innerHTML = `<i class="trk"></i><i class="fill" style="width:${fx * 100}%"></i><b class="hdl" style="left:${fx * 100}%" title="Top of the graph: ${f1 >= 1000 ? +(f1 / 1000).toFixed(1) + ' kHz' : Math.round(f1) + ' Hz'} (drag, 500 Hz to 20 kHz)"></b>`;
+  fb.title = 'The graphs reach up to here: drag the dot (500 Hz to 20 kHz)';
+  fb.onpointerdown = (e) => {
+    e.preventDefault();
+    const r = fb.getBoundingClientRect(),
+      set = (x) => {
+        const u = Math.max(0, Math.min(1, (x - r.left) / r.width)),
+          f = F_LO * Math.pow(F_HI / F_LO, u),
+          k = Math.pow(10, Math.floor(Math.log10(f))),
+          nice = Math.round(f / (k / 2)) * (k / 2); // a round value: 500, 600 … 1000, 1500 …
+        design.fRange = [fRange()[0], Math.max(F_LO, Math.min(F_HI, nice))];
+        renderRangeBars();
+        drawChart();
+      };
+    set(e.clientX);
+    const mv = (ev) => set(ev.clientX),
+      up = () => {
+        window.removeEventListener('pointermove', mv);
+        window.removeEventListener('pointerup', up);
+        LS.set('shl.design', JSON.stringify(design));
+        scheduleTransient(); // the Step and Decay tabs reach as far up as this
+      };
+    window.addEventListener('pointermove', mv);
+    window.addEventListener('pointerup', up);
+  };
+  // the SPL graph's top (its bottom stays at 60 dB): 70 to 150 dB in 10 dB steps, up the graph's right edge
+  if (!db) return;
+  db.hidden = tab !== 'spl';
+  if (db.hidden) return;
+  const hi = dbLimits()[1],
+    dy = (v) => ((v - 70) / 80) * 100;
+  db.innerHTML = `<i class="trk"></i><i class="fill" style="height:${dy(hi)}%"></i><b class="hdl" style="bottom:${dy(hi)}%" title="Top: ${hi} dB"></b>`;
+  db.title = `The SPL graph runs from 60 dB up to ${hi} dB: drag the square (10 dB steps)`;
+  db.onpointerdown = (e) => {
+    e.preventDefault();
+    const r = db.getBoundingClientRect(),
+      set = (cy) => {
+        UI.dbLo = 60;
+        UI.dbHi = Math.max(70, Math.min(150, Math.round((70 + ((r.bottom - cy) / r.height) * 80) / 10) * 10));
+        renderRangeBars();
+        drawChart();
+      };
+    set(e.clientY);
+    const mv = (ev) => set(ev.clientY),
+      up = () => {
+        window.removeEventListener('pointermove', mv);
+        window.removeEventListener('pointerup', up);
+        saveUI();
+      };
+    window.addEventListener('pointermove', mv);
+    window.addEventListener('pointerup', up);
+  };
+}
 function refreshLegend() {
+  scheduleProps(); // (the Properties editor sorts the sections below into its tabs)
   const cfg = chartCfg,
     el = $('legend');
   const parts = [];
@@ -687,7 +803,7 @@ function refreshLegend() {
       : 'Power has no effect on this tab (the model is linear); it applies to SPL, Excursion and Air velocity.';
     if (pwrTab)
       parts.push(
-        `<div class="pwrstat"><b>${cabName() ? esc(cabName()) + ' · ' : ''}Power ${fmtW(pw())}</b> · <span id="pwrStat">${tab === 'vel' ? portStatus() : powerStatus()}</span></div>`,
+        `<div class="pwrstat"><span><b>${cabName() ? esc(cabName()) + ' · ' : ''}Power ${fmtW(pw())}</b> · <span id="pwrStat">${tab === 'vel' ? portStatus() : powerStatus()}</span></span>${tab === 'spl' ? '<span class="pwrslot"></span>' : ''}</div>`, // (smoothing, Measurements and Pin curve go at its end)
       );
   }
   if (tab === 'spl')
@@ -708,57 +824,40 @@ function refreshLegend() {
   parts.push(
     `<span style="flex:1"></span><button id="pinBtn" title="Keep this curve as a grey overlay to compare against">Pin curve</button>${pins.length || ghostOn() ? `<button id="clrPins">${pins.length ? 'Clear pins' : 'Clear before'}</button>` : ''}`,
   );
-  if (tab === 'spl')
-    parts.push(
-      `<span class="row noise" title="Play through one of the curves, on your sound card. Pink noise: a flat response sounds like plain pink noise. Tab audio: share a browser tab with its sound (Chrome or Edge mute the tab itself). In: an audio input, such as a virtual cable carrying everything this computer plays. An NPC's &quot;both ears (stereo)&quot; plays its left ear in your left channel and its right ear in your right (use headphones). Only the curve's shape is applied; Volume sets the level. It follows the curve as it changes."><button id="noiseBtn" class="${NZ && NZ.on ? 'on' : ''}" aria-pressed="${!!(NZ && NZ.on)}">${NZ && NZ.on ? '■ Stop' : '▶ Play'}</button><select id="noiseSrc" aria-label="What to play">${NZ ? noiseSrcHtml() : ''}</select><label class="row" title="Room reverb: play through the room's own impulse response (every reflection at its own time, each ear's own arrival times, the left speakers playing the left channel, and the reverberant tail), not just the curve's tone. A curve with no room (a cabinet, the stack) plays through the system's full response, its timing included. It takes a moment to work out (the GPU does the room); the curve's plain filter plays until then."><input type="checkbox" id="noiseAcc" ${NZ && NZ.acc ? 'checked' : ''}>Room</label><span class="note" id="noiseStat">${NZ && NZ.stat ? NZ.stat : ''}</span><select id="noiseSel" aria-label="Curve it plays through"></select><span class="sl noisesl"><span class="rw"><input type="range" id="noiseVol" min="-48" max="${NZ && NZ.mode !== 'noise' ? 12 : 0}" step="1" value="${NZ ? (NZ.mode !== 'noise' ? NZ.lvol : NZ.vol) : -18}" aria-label="Volume (dB)"></span></span>${NZ ? noiseOutHtml() : ''}</span>`,
-    );
-  const dspTabs = ['spl', 'exc', 'gd', 'step', 'decay', 'vel'];
+  // on the SPL tab, smoothing, Measurements and Pin curve sit at the end of the Power line
   if (tab === 'spl') {
-    const [lo, hi] = dbLimits();
-    parts.push(
-      `<span class="row dbrng" title="The SPL graph's bottom and top, anywhere from 60 to 150 dB. They stay put, so the graph doesn't jump while the ears' live curves move."><span>Range</span><span class="sl dbsl"><span class="rw dual"><span class="fill"></span><input type="range" id="dbLo" min="60" max="150" step="1" value="${lo}" aria-label="Graph bottom (dB)"><input type="range" id="dbHi" min="60" max="150" step="1" value="${hi}" aria-label="Graph top (dB)"></span></span><span id="dbV">${lo}–${hi} dB</span></span>`,
-    );
-  }
-  parts.push(
-    `<select id="fRangeSel" aria-label="Frequency range"><option value="20,500">20–500 Hz</option><option value="20,1000">20–1k Hz</option><option value="20,20000">20–20k Hz</option></select>`,
-  );
-  const lower = []; // DSP bar and target live at the top of the scrolling part of the panel
-  {
-    // the Mic and DSP panels: stacked or side by side, either first (dragged into place by their names)
-    const mic = (R || proj.cabs.length > 1) && tab === 'spl' ? micBarHtml() : '',
-      dsp = R && dspTabs.includes(tab) ? dspBarHtml() : '';
-    if (mic && dsp) {
-      const bp = UI.bars || {};
-      lower.push(
-        `<div class="barpair ${bp.dir === 'row' ? 'beside' : ''}">${(bp.first === 'dsp' ? [dsp, mic] : [mic, dsp]).join('')}</div>`,
-      );
-    } else {
-      if (mic) lower.push(mic);
-      if (dsp) lower.push(dsp);
+    const pi = parts.findIndex((x) => typeof x === 'string' && x.includes('class="pwrslot"'));
+    if (pi >= 0) {
+      const moved = [];
+      for (let k = parts.length - 1; k > pi; k--)
+        if (/id="smoothSel"|id="pinBtn"/.test(parts[k]))
+          moved.unshift(parts.splice(k, 1)[0].replace('<span style="flex:1"></span>', ''));
+      parts[pi] = parts[pi].replace('<span class="pwrslot"></span>', `<span class="pwrtools">${moved.join('')}</span>`);
     }
   }
-  lower.push(posBarHtml());
-  if (R && tab === 'vel' && R.ports.some(Boolean)) {
-    const seen = new Set(),
-      rows = [];
-    R.ports.forEach((p) => {
-      if (!p || seen.has(p.pid)) return;
-      seen.add(p.pid);
-      const e = edgeOf(p.pid),
-        nm = nameOf(p.pid);
-      rows.push(`<label class="row" title="How the ends of path ${esc(nm)} are finished. Rounded or flared ends let the air turn without tearing off the edge, so the port takes more speed before it chuffs.">Path ${esc(nm)} ${p.port ? 'port' : 'mouth'} ends
-          <select data-edge="${p.pid}">${Object.entries(EDGES)
-            .map(([k, E]) => `<option value="${k}" ${k === e ? 'selected' : ''} title="${E.tip}">${E.name}</option>`)
-            .join('')}</select>
-          <span class="note">${p.port ? 'narrowest' : 'mouth'} ${fmtL(p.hMm)} × ${fmtL(design.W)}</span></label>`);
-    });
-    lower.push(`<div class="tunebar"><span class="tunettl">Port edges</span>${rows.join('')}
-        <span class="note" title="A port can take more air speed the higher the frequency it works at and the bigger its narrow dimension, because the air travels less far per cycle compared with the port's size (Strouhal number). Calibrated to Young's 10 m/s for a straight square-cut port (a 50 mm slot at 40 Hz); rounded ends give the common 17 m/s there, a proper flare about 10 dB more than straight (Bezzola et al. found 10–16 dB). It marks where noise starts, roughly; it is not a flow simulation.">Each dashed line is that port's own noise limit: it rises with frequency and slot size. Hover for how it's worked out.</span></div>`);
+  if (tab === 'spl' && appMode() === 'room')
+    // listening (Play, the source, the curve, the volume, the output): Room mode only
+    parts.push(
+      `<span class="row noise" title="Play through one of the curves, on your sound card. Pink noise: a flat response sounds like plain pink noise. Tab audio: share a browser tab with its sound (Chrome or Edge mute the tab itself). In: an audio input, such as a virtual cable carrying everything this computer plays. An NPC's &quot;both ears (stereo)&quot; plays its left ear in your left channel and its right ear in your right (use headphones). Only the curve's shape is applied; Volume sets the level. It follows the curve as it changes."><button id="noiseBtn" class="${NZ && NZ.on ? 'on' : ''}" aria-pressed="${!!(NZ && NZ.on)}">${NZ && NZ.on ? '■ Stop' : '▶ Play'}</button><select id="noiseSrc" aria-label="What to play">${NZ ? noiseSrcHtml() : ''}</select>${appMode() === 'room' ? `<label class="row" title="Room reverb: play through the room's own impulse response (every reflection at its own time, each ear's own arrival times, the left speakers playing the left channel, and the reverberant tail), not just the curve's tone. A curve with no room (a cabinet, the stack) plays through the system's full response, its timing included. It takes a moment to work out (the GPU does the room); the curve's plain filter plays until then."><input type="checkbox" id="noiseAcc" ${NZ && NZ.acc ? 'checked' : ''}>Room</label>` : ''}<span class="note" id="noiseStat">${NZ && NZ.stat ? NZ.stat : ''}</span><select id="noiseSel" aria-label="Curve it plays through"></select><span class="sl noisesl"><span class="rw"><input type="range" id="noiseVol" min="-48" max="${NZ && NZ.mode !== 'noise' ? 12 : 0}" step="1" value="${NZ ? (NZ.mode !== 'noise' ? NZ.lvol : NZ.vol) : -18}" aria-label="Volume (dB)"></span></span>${NZ ? noiseOutHtml() : ''}</span>`,
+    );
+  const dspTabs = ['spl', 'exc', 'gd', 'step', 'decay', 'vel'];
+  const lower = []; // DSP bar and target live at the top of the scrolling part of the panel
+  {
+    // the Mic and DSP panels (each only while ticked in the View menu; each has its own tab in the Properties editor)
+    const mic = UI.showMic && (R || proj.cabs.length > 1) && tab === 'spl' ? micBarHtml() : '',
+      dsp = UI.showDsp && R && dspTabs.includes(tab) ? dspBarHtml() : '';
+    if (mic) lower.push(mic);
+    if (dsp) lower.push(dsp);
+  }
+  // (this cabinet's place in the stack is under System properties, on the Properties tab)
+  if (tab === 'spl') {
+    const bm = boxModesHtml();
+    if (bm) lower.push(bm);
   }
   if (tab === 'spl') {
     const T = design.target,
       run = !!tuneJob;
-    lower.push(`<div class="tunebar"><span class="tunettl">Target</span>
+    lower.push(`<div class="tunebar" data-bar="target"><span class="tunettl">Target</span>
         <button id="tgCur" ${run ? 'disabled' : ''} title="Put handles on the current response, then drag them">From current</button>
         <button id="tgFlat" ${run ? 'disabled' : ''}>Flat</button>
         ${
@@ -767,7 +866,7 @@ function refreshLegend() {
         <label class="row"><input type="checkbox" id="tgKeep" ${T.keepSize !== false ? 'checked' : ''} ${run ? 'disabled' : ''}> keep outside size</label>
         <label class="row"><input type="checkbox" id="tgLevel" ${T.level ? 'checked' : ''} ${run ? 'disabled' : ''}> match level too</label>
         ${run ? '<button id="tgStop">Stop</button>' : '<button id="tgRun" class="primary" title="Redesign the cabinet to follow the target">Auto-tune re-design</button>'}`
-            : '<span class="note">Drag the orange handles like EQ points; double-click to add or remove one.</span>'
+            : ''
         }
         <span id="tuneStatus" class="note">${T && R ? `Target miss now ${targetError(R.f, R.splRaw).toFixed(2)} dB RMS` : ''}</span></div>`);
   }
@@ -785,8 +884,9 @@ function refreshLegend() {
   });
   const shown = npcSel() ? [npcBarHtml()] : panSel() ? [panelPropsHtml(), posBarHtml()] : lower;
   if (!roomHold) {
+    // the copies of these sections shown in the Properties editor are the old ones now: they go, the new ones go there
+    document.querySelectorAll('#propsEd [data-home="legend2"]').forEach((e) => e.remove());
     $('legend2').innerHTML = shown.join('');
-    $('legend2').hidden = !shown.length;
   } // a room slider in the hand: leave the bar as it is
   if ($('tgCur'))
     $('tgCur').onclick = () => {
@@ -827,15 +927,7 @@ function refreshLegend() {
   bindPosBar();
   bindPanelProps();
   bindNpcBar(npcSel() || (danceOn() ? micNpc() : null));
-  document.querySelectorAll('#legend2 select[data-edge]').forEach((s) => {
-    s.onchange = () => {
-      const p = design.paths.find((q) => q.id === +s.dataset.edge);
-      if (!p) return;
-      commit();
-      p.edge = s.value;
-      changed();
-    };
-  });
+
   const pr = $('pwrRange');
   if (pr) {
     const setW = (W, fromSlider) => {
@@ -899,39 +991,7 @@ function refreshLegend() {
       refreshLegend();
     };
   if ($('measBtn')) $('measBtn').onclick = measDialog;
-  if ($('dbLo') && $('dbHi')) {
-    // the graph's bottom and top: two handles, at least 5 dB apart
-    const A = $('dbLo'),
-      B = $('dbHi'),
-      fill = A.parentElement.querySelector('.fill');
-    const paint = () => {
-      const pc = (v) => ((v - 60) / 90) * 100;
-      fill.style.left = pc(+A.value) + '%';
-      fill.style.width = Math.max(0, pc(+B.value) - pc(+A.value)) + '%';
-      $('dbV').textContent = `${A.value}–${B.value} dB`;
-    };
-    A.oninput = () => {
-      if (+A.value > +B.value - 5) A.value = +B.value - 5;
-      UI.dbLo = +A.value;
-      paint();
-      drawChart();
-    };
-    B.oninput = () => {
-      if (+B.value < +A.value + 5) B.value = +A.value + 5;
-      UI.dbHi = +B.value;
-      paint();
-      drawChart();
-    };
-    A.onchange = B.onchange = () => saveUI();
-    paint();
-  }
-  const fr = $('fRangeSel');
-  fr.value = fRange().join(',');
-  fr.onchange = () => {
-    design.fRange = fr.value.split(',').map(Number);
-    drawChart();
-    scheduleTransient();
-  }; // the Step and Decay tabs reach as far up as this
+  renderRangeBars();
   $('pinBtn').onclick = () => {
     if (!R) return;
     pins.push({

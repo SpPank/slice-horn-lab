@@ -13,6 +13,7 @@ function s2w(sx, sy) {
   return [(MX() * (sx - view.tx)) / view.k, -(sy - view.ty) / view.k];
 }
 function fit() {
+  if (typeof design !== 'undefined' && design && flatView()) return flatFit(); // a flat view frames its own drawing
   const xs = [],
     ys = [];
   for (const p of design.panels) {
@@ -155,6 +156,20 @@ function toU(mm) {
   return +(mm / UDIV[u]).toFixed(u === 'mm' ? 1 : 2);
 }
 const roundStep = (mm) => Math.round(mm / gridStep()) * gridStep();
+/** A typed length in mm: a number (fractions allowed: 1 1/2) with an optional unit: " in inch inches, mm cm dm m.
+ *  With no unit it is inches on an inch grid, millimetres on a metric one. NaN if it can't be read. */
+function parseLen(str) {
+  const m = String(str)
+    .trim()
+    .toLowerCase()
+    .match(/^([-+]?(?:\d+\s+\d+\/\d+|\d+\/\d+|\d*\.?\d+))\s*("|''|in|inch|inches|mm|cm|dm|m)?$/);
+  if (!m) return NaN;
+  const v = m[1]
+      .split(/\s+/)
+      .reduce((a, part) => a + (part.includes('/') ? +part.split('/')[0] / +part.split('/')[1] : +part), 0),
+    u = m[2] || (unit() === 'in' ? 'in' : 'mm');
+  return v * ({ mm: 1, cm: 10, dm: 100, m: 1000 }[u] || 25.4);
+}
 function parseL(str) {
   str = String(str).trim().toLowerCase();
   const frac = (s) =>

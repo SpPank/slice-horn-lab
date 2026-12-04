@@ -16,7 +16,7 @@ const TABS = [
   { id: 'area', name: 'Flare' },
 ];
 let tab =
-    LS.get('shl.tab') ||
+    (LS.get('shl.tab') !== 'props' && LS.get('shl.tab')) || // (a tab that no longer exists falls back)
     (window.DEFAULT_PROJECT && window.DEFAULT_PROJECT.ui && window.DEFAULT_PROJECT.ui.tab) ||
     'spl',
   chartCfg = null,
@@ -31,10 +31,19 @@ const fRange = () => {
 const dbLimits = () => {
   let lo = isFinite(+UI.dbLo) ? +UI.dbLo : 70,
     hi = isFinite(+UI.dbHi) ? +UI.dbHi : 130;
-  lo = Math.max(60, Math.min(145, lo));
-  hi = Math.max(lo + 5, Math.min(150, hi));
+  lo = 60; // the bottom stays at 60 dB
+  hi = Math.max(lo + 10, Math.min(150, Math.round(hi / 10) * 10)); // (10 dB steps)
   return [lo, hi];
 };
+/** show tab t (a graph, or Properties) */
+function setTab(t) {
+  tab = t;
+  LS.set('shl.tab', tab);
+  renderTabs();
+  if (['step', 'decay'].includes(tab) && !T) scheduleTransient();
+  drawChart();
+  refreshLegend();
+}
 function renderTabs() {
   $('tabs').innerHTML = TABS.map(
     (t) => `<button class="${t.id === tab ? 'on' : ''}" data-tab="${t.id}">${t.name}</button>`,
@@ -44,12 +53,7 @@ function renderTabs() {
     .forEach(
       (b) =>
         (b.onclick = () => {
-          tab = b.dataset.tab;
-          LS.set('shl.tab', tab);
-          renderTabs();
-          if (['step', 'decay'].includes(tab) && !T) scheduleTransient();
-          drawChart();
-          refreshLegend();
+          setTab(b.dataset.tab);
         }),
     );
 }
@@ -409,7 +413,7 @@ function seriesFor() {
           color: col,
           width: 1,
           dash: [5, 4],
-          label: `${nm} limit (${EDGES[edgeOf(p.pid)].name.toLowerCase()})`,
+          label: `${nm} limit (${portEdge(p.pid).name})`,
         });
       const ov = p ? portRatio(k, kv) : null;
       if (ov) anyOver = anyOver.length ? anyOver.map((v, i) => Math.max(v, ov[i])) : ov;
@@ -584,7 +588,7 @@ function drawChart() {
   c.textAlign = 'center';
   if (!cfg) {
     const msg = !design.drivers.length
-      ? 'Mount a driver on a board (D) to see the response.'
+      ? 'Drag the driver button in the search box onto a board to see the response.'
       : (A && A.warnings && A.warnings.find((w) => /Nothing radiates|blocked/.test(w))) ||
         'Draw boards, an air path and a driver to see the response.';
     c.fillText(msg, W / 2, H / 2);

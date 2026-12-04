@@ -6,6 +6,8 @@
 
 Nothing to install. It's one self-contained HTML page that runs entirely in your browser, works offline once loaded, and keeps your work in the browser's own storage.
 
+**Version 0.1.** What changed in this update: [UPDATE.md](UPDATE.md).
+
 ---
 
 ## Quick start
@@ -13,7 +15,7 @@ Nothing to install. It's one self-contained HTML page that runs entirely in your
 1. **Open the app.** It starts with the default project: an 18" tapped horn on a B&C 18DS115.
 2. **Change the driver** with the search box at the top (press **/**), the **Brand** and **Size** menus, or **Import driver…** to add your own.
 3. **Edit the cabinet** on the left. Drag board ends, middles or sides; the SPL curve on the right updates as you go.
-4. **Read the result** on the chart tabs (SPL, Impedance, Excursion…), the stats boxes under the chart, and the parts list.
+4. **Read the result** on the chart tabs (SPL, Impedance, Excursion…) and in the **Properties** tab's Results.
 5. **Save it.** **File → Download design (.json)** downloads your project; **File → Open** loads it back. Your current design is also kept automatically in this browser.
 
 To start something new, pick from **Start from — preset —**:
@@ -43,7 +45,7 @@ The traced designs are approximations for simulation. Build from each designer's
 
 ## Drawing the cabinet
 
-The left side is the cabinet's **side view**. Every line you draw is a board with real thickness (set in **Design → Board thickness**, 18 mm by default). The cabinet's **width** (how far the drawing extends into the screen) is the **Cabinet width** slider pinned under the chart (it stays put while the rest of the panel scrolls). It runs from the biggest driver's frame + 1" up to 2 × the frame, and a new design starts at the frame + 3". Changing to a driver that doesn't fit moves the width into range.
+The left side is the cabinet's **side view**. Every line you draw is a board with real thickness (set in **Design → Board thickness**, 18 mm by default). The cabinet's **width** (how far the drawing extends into the screen) is typed in the line at the bottom of the drawing, as the cabinet's outside width (with several cabinets or a room it is also the **Width** slider in the **System** tab). It runs from the biggest driver's frame + 1" up to 2 × the frame, and a new design starts one driver size up (a 12" driver gets 15"). Changing to a driver that doesn't fit moves the width into range.
 
 Width feeds straight into the simulation: every air-path area (throat, mouth, ports) and every chamber volume is its side-view size × the width. The line under the slider shows the throat and mouth areas live. The response usually moves by only a dB or two, mostly around the low hump and in the ripple, because the resonances are set by path *length*, not area. To make that visible, the curve from before you touched the slider stays on the chart as a dashed **Before** line, with the biggest difference written under the slider. Any other edit (or **Clear before**) removes it.
 
@@ -78,18 +80,31 @@ Every number box in the app (filters, PEQs, width, power, driver parameters, del
 
 ### Tools (left toolbar)
 
+The keys below are the defaults. **Edit → Preferences** (Ctrl+, or ⌘+,) changes any of them: click a key, then press the new one. Drag a tool there to move its button on the toolbar; each key stays with its place, so a tool takes the key of the place you drop it in. Preferences closes when you click outside it. The **Edit** menu (top left, beside **File**) also has Undo, Redo and **Add**, which picks any of the tools. The **View** menu beside it has:
+
+- **Drawing window:** Zoom to fit, 2-D or 3-D, the grid unit, the cabinet's **Overall dimensions** on or off, and the layout (drawing only, with the 3-D view, or 4 viewports).
+- **Views:** in 2-D, Left, Right, Top, Bottom, Front and Back; in 3-D, Perspective and Orthographic. Left and Right are the side view you draw in. Top, Bottom, Front and Back show the cabinet flat from that side, and you can edit there too: drag a side panel to change the width, drag a board to move it (the boards it meets follow), and drag a driver across the width.
+- **Mode:**
+  - **Cabinet:** one cabinet.
+  - **System:** cabinets in a stack, with **+ Cabinet**.
+  - **Room:** acoustics and the room, with **+ Panel** and **+ NPC Mic**.
+- **Side panel:** which tabs the side panel shows (Mic, DSP, Outliner, Object and Cabinet properties, System properties).
+
 | Key | Tool | What it does |
 |---|---|---|
-| **V** | Select | Drag a board's **end** (joined ends follow; hold **Shift** for that end only), its **middle** to move it, or **between** to slide it sideways. Shift-drag box-selects. **Del** deletes. |
-| **P** | Board | Click-drag (or click, click) to draw a board. Snaps to corners, faces and the grid. **X** switches which face you draw on; **Shift** frees the angle. |
-| **T** | Acoustically transparent wall | Draws a board like **P** that sound passes straight through: a **speaker grille**, or the fabric face of an acoustic panel. It closes the outline but the acoustics ignore it. Line it with the Fiberglass tool. Any board can also be switched in its **Material** setting. |
-| **C** | Curved board | Bent-ply arc: click the start, click the end, then move to bend it and click. Drag its square end handles or round bend handle to reshape it; select it for an exact radius, "bend the other way", or "make it straight". It's simulated as short straight pieces, and the cut list gives its bent length, radius and ply layers. |
-| **R** | Box | Drag the outside corners; four boards are placed inside that outline. |
-| **A** | Air path | Click through the middle of the channel from the closed end/throat to the mouth, then Enter or double-click. Usually not needed: paths are found automatically. |
-| **D** | Driver | Click a board to mount a driver; it faces the side you clicked. **F** flips it. |
-| **G** | Fiberglass | Click **inside a chamber** to fill it, or **on a board** to line it (the lining goes on the face with air behind it). Select one to set its amount (fill, %) or thickness (lining) and its **density in kg/m³**; Del removes it. See *Fiberglass* below. |
-| **0** | Fit | Zoom to fit. Wheel zooms; right-drag or Space-drag pans. |
-| **?** | Help | Opens the quick how-to panel (also the **?** button at the bottom of the toolbar). **Take the tour** in it runs the first-visit tour again. |
+| **1** | Select | Drag a board's **end** (joined ends follow; hold **Shift** for that end only), its **middle** to move it, or **between** to slide it sideways (a moved board's faces snap onto other boards' faces). Shift-drag box-selects. **Del** deletes. |
+| **2** | Board | Click-drag (or click, click) to draw a board. Snaps to corners, faces and the grid. **X** switches which face you draw on; **Shift** frees the angle. Clicking a driver selects it and switches to Select. |
+| **3** | Box | Drag the outside corners; four boards are placed inside that outline. Or point at a board (it is outlined) and drag away from it: three more boards make a box on it. The two square to it cap its ends (an upright baffle gets a top and bottom over its ends), and the inside depth locks to the grid. A selected board shows its outside length and its inside length (between the boards that meet its ends); click either to type a new one. On a side of a square box the far board moves and the others stretch to it. |
+| **4** | Acoustically transparent wall | Draws a board like **2** that sound passes straight through: a **speaker grille**, or the fabric face of an acoustic panel. It closes the outline but the acoustics ignore it. Line it with the Fiberglass tool. Any board can also be switched in its **Material** setting. |
+| **5** | Curved board | Bent-ply arc: click the start, click the end, then move to bend it and click. Drag its square end handles or round bend handle to reshape it; select it for an exact radius, "bend the other way", or "make it straight". It's simulated as short straight pieces, and the cut list gives its bent length, radius and ply layers. |
+| **6** | Air path | Click through the middle of the channel from the closed end/throat to the mouth, then Enter or double-click. Usually not needed: paths are found automatically. |
+| **7** | Fiberglass | Click **inside a chamber** to fill it, or **on a board** to line it (the lining goes on the face with air behind it). Select one to set its amount (fill, %) or thickness (lining) and its **density in kg/m³**; Del removes it. See *Fiberglass* below. |
+| **8** | Fit | Zoom to fit. Wheel zooms; right-drag or Space-drag pans. |
+| **9** | Automatic air paths | Turns finding the air paths automatically on or off. |
+| **0** | Centre paths | Centres every path in its channel. |
+| **-** | 3-D view | Shows or hides the 3-D view beside the drawing. |
+| **=** | Align | On by default. While you draw a board (its start and its end) or drag a board's end, the end snaps flush with another board's front or back face within 10 px (the inside or outside face of the baffle, say), shown by a dotted red guide. Press **=** or click it to turn it off. |
+| **?** | Help | Opens the quick how-to panel (also the **?** button at the bottom of the toolbar). **Take the tour** in it opens the tour again. |
 | **Ctrl Z / Ctrl Shift Z** | Undo / redo | Also the Undo / Redo buttons. |
 
 **Tips**
@@ -97,9 +112,33 @@ Every number box in the app (filters, PEQs, width, power, driver parameters, del
 - **View**: Left / Right mirrors the drawing.
 - **Hover a board**: the middle shows its name (Top, Baffle, Horn wall…), elsewhere its length. Overall height and width dimensions are drawn around the cabinet.
 - **Right-click a corner** to choose how the two boards join: auto, miter, square, one board running through, or one board butting onto the other's face.
-- **Right-click a driver** to choose front or rear mounting and flip it. Drag it along its board; it turns red and stays put if it would hit another board.
-- **Parts list** (right panel): a slider per board to change its length, with names worked out automatically from what each board does. Select a board and pick its **Role** to override.
-- **Air paths** are found automatically from the mouths and vents (Design → *Find air paths automatically*). A path you edit by hand stays as you drew it.
+- **Mount a driver**: pick it, then drag the driver button at the right end of the search box onto a board (✕ beside it clears the picked driver). On an upright board it faces the way the **View** switch says; **F** flips it. Along a board the driver moves in steps of the grid (the selected units); near the middle it locks to the middle, and while it is dragged on (or selected) the distance from each end of the board to the edge of its cutout is shown. Click either distance on a selected driver to type a new one: a number with ", in, inch, inches, mm, cm, dm or m after it, or a bare number (inches on an inch grid, millimetres on a metric one).
+- **Board ends**: a selected or hovered board end shows a blue ring, 10 px across: anywhere in it grabs the end, ahead of a bevel's handles.
+- **Bevel a corner** of a board that faces the air (one no other board covers or touches, even at a joined end, like a shelf's lower corner at a port's mouth; a mitre's outer corner, bevelled as one corner across both boards; and the outside corner of a board that runs through a joint, its bevel following that board's slanted end) with the Select tool: hover it (a small red ring) and **drag inward** to set the size, how far the cut reaches along the board's end, in 1 mm steps up to its thickness. Then the cut's end on the long face is a handle: **drag it along** the board (1 mm steps) to set the angle, 15° to 75°. **Double-click** the cut to switch it between straight and round (a new bevel starts round). The bevelled outline is what the simulation, the air regions and the 3-D view use, so a bevelled port edge counts.
+- **Right-click an air path** to show its **throat** and **mouth** sizes: a dimension across each opening, labelled with its height.
+- **Box standing waves** are simulated: each chamber without fiberglass is carried as an air line along its longest dimension, closed at both ends, with the driver and the port joining it where they sit. Its modes (the first at about c / 2 × its length) show in the response, and where the driver and port sit along the box matters. A chamber with fiberglass stays one lumped volume, as in Hornresp. On the SPL tab, **Box modes** lists each chamber's inside size and its lowest standing waves on all three axes (c / 2d), and the diagonal ones (f = c/2 · √((p/L)² + (q/H)² + (r/W)²)); those inside the band the box plays (below its low-pass) are red.
+- **The side panel** is a set of tabs: **Graph**, **Outliner**, **DSP**, **Properties**, plus **System** and **Mic** in the bigger modes. Drag a tab:
+  - onto other tabs to join them;
+  - onto any side of a page to sit beside, above or below it, or onto the outer edge of a stack to sit beside the whole stack;
+  - by the empty strip beside a group's tabs to move the whole group.
+
+  Drag the line between two groups to resize them. Each page scrolls on its own, and the layout is remembered. Inside a tab, settings sit in sub-tabs down the left side, which you can arrange the same way.
+- **Properties** shows what you have selected, with the cabinet's own settings below:
+  - **Board:** name, material, role, length, angle, position and thickness (½", ¾" or 1").
+  - **Driver:** Driver, T/S parameters and Model.
+  - **Air path:** its settings.
+  - **Cabinet:** Results (passband level, −3 dB, low hump, peak excursion, minimum impedance, max SPL, path and chamber figures), Box modes, Build and Acoustics.
+
+  With nothing selected it shows the cabinet alone.
+- **Outliner**: the project as a tree (cabinet, boards, drivers, air paths, and the room's panels and listeners in Room mode).
+  - Click to select; Shift or Ctrl adds.
+  - Double-click a name to rename it.
+  - Hover to light the object up in the drawing.
+  - The eye hides a cabinet, panel or listener, and the search box filters the list.
+
+  Pick a board's **Role** in its Properties to override the name worked out from what it does.
+- **Right-click a driver** to choose front, flush (set into the baffle, flange level with its face) or rear mounting, and flip it. Drag it along its board; it turns red and stays put if it would hit another board.
+- **Air paths** are found automatically from the mouths and vents (**Edit → Preferences → Drawing**, or the toolbar's **9**). A path you edit by hand stays as you drew it.
 
 ### Fiberglass
 
@@ -111,7 +150,7 @@ Every number box in the app (filters, PEQs, width, power, driver parameters, del
 - **Build your own acoustic panel**: add a cabinet with no driver, draw its frame, give it fabric faces, and either fill it with the Fiberglass tool (click anywhere inside; 48 kg/m³ to start) or **line its room-side fabric** (click on the fabric: the layer goes on the inside, 2" of 48 kg/m³ to start). A filled panel counts as solid fiberglass its full depth; a lined one counts as the lining **over an air gap** (the rest of its depth), which absorbs lower: 2" of 48 kg/m³ goes from about 12 % at 125 Hz on the wall to about 46 % with a 4" gap (normal incidence). When it stands against the back wall, a side wall, the floor or the ceiling (within 3"; of those, the one it lies flat against), it counts as a panel there: as thick as it is deep off that surface, its face size, and the fill's density. **Standing free**, it soaks the sound that **passes through** it: every path from a speaker to the mic (the direct sound, and the first and last legs of each reflection) that crosses its box loses what the fiberglass takes over the length it travels inside. That loss is the transmission through a free-standing fibrous slab (Miki's model with a limp frame, so the fibres move with the air at low frequencies: 4" of 48 kg/m³ passes about −6 dB at 40 Hz and −21 dB at 1 kHz). It is scaled by how big the panel is next to the wavelength, because sound bends around a small panel: a 2 ft panel casts almost no shadow at sub frequencies. A panel against a surface also blocks the paths that cross it, apart from the reflection it absorbs. Panels are **cabinets**: they copy (each copy is its own absorber), move off centre, **tilt and pan** (a turned panel is crossed at its new angle) and hide like any other. While its tab is open, the graph shows the other cabinets as the mic hears them.
 
 ### Quantize the build
-**Design → Quantize the build (mm · degrees)** rounds every board end to the nearest mm (or any step) and every board angle to the nearest 5° (or any step), while keeping corners and T-joints joined. Handy before cutting. **Ctrl Z** undoes it. Switch the grid to **mm** afterwards so new edits stay on whole millimetres.
+**Properties → Build → Quantize (mm · °)** rounds every board end to the nearest mm (or any step) and every board angle to the nearest 5° (or any step), while keeping corners and T-joints joined. Handy before cutting. **Ctrl Z** undoes it. Switch the grid to **mm** afterwards so new edits stay on whole millimetres.
 
 ---
 
@@ -166,7 +205,7 @@ One microphone serves every cabinet in the project. It's the purple mic in the d
   - **Pose: Dancing | Sitting**. A dancer (Astral Lounge Dance 01, Flavor 03 or Flavor 01) stands where you put it: **From back wall**, **Off centre**, **Facing**. A sitter (Couch (M), Flavor 01 or 02) is locked to the couch and moves with it; **Seat 1 2 3 …** (one place per 700 mm of couch) picks where along it, swapping with whoever is there. A dancer that sits remembers its spot and goes back to it. **Pause** holds the clip.
   - **What's heard**: both ears of every NPC at every frame of its clip (one GPU job: a 600-frame dance is 1200 ear positions); the main curve is the energy mean over all of them. On the SPL graph each ear gets its own curve, **left ear (now)** dashed and **right ear (now)** solid, in its NPC's colour, showing the response where that ear is at the current frame and updating as the clip plays.
   - **They change the room**: each person adds an equivalent absorption of 0.29, 0.43, 0.51, 0.68, 0.71 and 0.73 m² sabins at 125 Hz to 4 kHz (falling at the same rate per octave below 125 Hz), spread over the room's surfaces, so the room decays faster as with an audience; and each body (about 350 mm across, floor or seat to neck) shadows the paths that cross it, like the couch, fading out where the body is small next to the wavelength.
-- **Acoustic panels** (**+ Panel**, next to **+ Cabinet**): a slab of fiberglass flat on the back wall, a side wall, the floor or the ceiling. Not a cabinet: a prompt asks its width, height, thickness, density (lb/ft³ when working in inches, kg/m³ in cm or mm; 3 lb/ft³ = 48 kg/m³, like OC 703) and which surface it goes on, with its spot there (it starts where the mic's first reflections land). Each panel gets a chip: **click it to select the panel**. Under the graph you then get its own properties (name, type, height, thickness or depth, density or fullness; no DSP, it has no driver) and the **Position** tab with its surface, spot, **width** and **copies** (side by side with a gap: across the back wall, floor or ceiling, out from the back wall along a side wall). Click a cabinet tab to go back to the cabinet. The eye hides a panel, × removes it. **Type → Bookshelf / record shelf** (diffuser + absorber) makes a floor-standing shelf against the back or a side wall instead: width 9–96" (24"), height 36–144" (96"), depth 9–18" (12") and **fullness** 0–100 % (90 %). Full, it absorbs about 30–40 % from 125 Hz up (RoomTreat's table: 0.30, 0.40, 0.40, 0.30, 0.30 at 125 Hz–2 kHz); empty, about what a wooden shelf does. It also scatters part of what it doesn't absorb off the mirror direction (an assumed 10 % at 125 Hz rising to 70 % at 2 kHz, less when sparse), so the mirror reflection the mic gets keeps (1 − α)(1 − s) of the energy; the scattered part isn't added back anywhere. Sound passing through a full shelf is mostly stopped, apart from what bends around it. On the back wall a new shelf starts beside the sub. **Type → Couch** (absorber) is floor-bound too: width 48–120" (84"), back height 24–48" (34"), depth 28–48" (38"). It is **one L-shaped upholstered solid**: a 10" back against the wall up to the back height, and a seat on the floor out to the depth, with an adjustable **seat height** (10–30", 18" to start, at least 2" below the back). Each part soaks what lands on it (upholstered seating, unoccupied: 0.19, 0.37, 0.56, 0.67, 0.61 at 125 Hz–2 kHz, with a little scattering) and passes about a fifth of the pressure that goes through it (less loss at low frequencies, where sound bends around it). Pull it off the wall with the air gap: past 3" its back no longer counts as a layer on the wall, only as something in the way. A couch has a **Rotation** (−180° to +180°, in its Position tab): the whole L turns about its own centre (+ toward the right-hand wall as you face the speakers from the mic) and is nudged back into the room if it would go through the wall. A turned couch stands free: both slabs absorb and block what passes through them rather than counting as layers on the wall and floor. A panel changes the **first reflection that lands on it**: that path uses the panel's own reflection (a fibrous layer on the hard surface at normal incidence, Miki's model; 2" of 48 kg/m³ absorbs about 2 % at 50 Hz, 24 % at 200 Hz, 67 % at 500 Hz and 90 % above 1 kHz). Later bounces see the bare surface. Panels show in the drawing and in 3-D.
+- **Acoustic panels** (**+ Panel**, next to **+ Cabinet**): a slab of fiberglass flat on the back wall, a side wall, the floor or the ceiling. Not a cabinet: a prompt asks its width, height, thickness, density (lb/ft³ when working in inches, kg/m³ in cm or mm; 3 lb/ft³ = 48 kg/m³, like OC 703) and which surface it goes on, with its spot there (it starts where the mic's first reflections land). Each panel gets a chip: **click it to select the panel**. The **Properties** tab then shows its own settings (name, type, height, thickness or depth, density or fullness; no DSP, it has no driver) and its position: its surface, spot, **width** and **copies** (side by side with a gap: across the back wall, floor or ceiling, out from the back wall along a side wall). Click a cabinet tab to go back to the cabinet. The eye hides a panel, × removes it. **Type → Bookshelf / record shelf** (diffuser + absorber) makes a floor-standing shelf against the back or a side wall instead: width 9–96" (24"), height 36–144" (96"), depth 9–18" (12") and **fullness** 0–100 % (90 %). Full, it absorbs about 30–40 % from 125 Hz up (RoomTreat's table: 0.30, 0.40, 0.40, 0.30, 0.30 at 125 Hz–2 kHz); empty, about what a wooden shelf does. It also scatters part of what it doesn't absorb off the mirror direction (an assumed 10 % at 125 Hz rising to 70 % at 2 kHz, less when sparse), so the mirror reflection the mic gets keeps (1 − α)(1 − s) of the energy; the scattered part isn't added back anywhere. Sound passing through a full shelf is mostly stopped, apart from what bends around it. On the back wall a new shelf starts beside the sub. **Type → Couch** (absorber) is floor-bound too: width 48–120" (84"), back height 24–48" (34"), depth 28–48" (38"). It is **one L-shaped upholstered solid**: a 10" back against the wall up to the back height, and a seat on the floor out to the depth, with an adjustable **seat height** (10–30", 18" to start, at least 2" below the back). Each part soaks what lands on it (upholstered seating, unoccupied: 0.19, 0.37, 0.56, 0.67, 0.61 at 125 Hz–2 kHz, with a little scattering) and passes about a fifth of the pressure that goes through it (less loss at low frequencies, where sound bends around it). Pull it off the wall with the air gap: past 3" its back no longer counts as a layer on the wall, only as something in the way. A couch has a **Rotation** (−180° to +180°, with its position in Properties): the whole L turns about its own centre (+ toward the right-hand wall as you face the speakers from the mic) and is nudged back into the room if it would go through the wall. A turned couch stands free: both slabs absorb and block what passes through them rather than counting as layers on the wall and floor. A panel changes the **first reflection that lands on it**: that path uses the panel's own reflection (a fibrous layer on the hard surface at normal incidence, Miki's model; 2" of 48 kg/m³ absorbs about 2 % at 50 Hz, 24 % at 200 Hz, 67 % at 500 Hz and 90 % above 1 kHz). Later bounces see the bare surface. Panels show in the drawing and in 3-D.
 - There is no front wall (the room is open behind the mic), so the extra bass gain of a fully closed room isn't included. Each source's directivity is in every path: see **Directivity and scattering**.
 
 **Hover** any chart for exact values. **Pin curve** keeps the current curve as a grey overlay so you can compare a change. **▶ Play** (SPL tab) plays pink noise (or live audio, below) through your sound card, shaped by the curve picked next to it: by default the stack, else the mic. A flat response sounds like plain pink noise. Each NPC also gets a **both ears (stereo)** entry: its left ear's curve in your left channel and its right ear's in your right. Both channels carry the same noise, so the difference between the ears (the head's shadow and the outer ears) is what you hear; it is best on headphones. Arrival-time differences aren't included, as the curves are levels only. Only the curve's shape is heard; the slider beside it sets the volume, not the curve's dB SPL. Each loop is one 2.7 s period of noise built from the curve, so it repeats without a seam. It follows the curve as you change the design or as the NPCs' live ear curves move, rebuilding about four times a second. Each rebuild crossfades at equal power over the whole gap to the next, so a moving curve morphs smoothly with no dip in level (within 0.1 dB on average, as steady as noise with no crossfade). Its third-octave levels follow the curve within 0.25 dB. Below 15 Hz and above 18 kHz it fades out. **Live audio**: the source menu next to ▶ Play also takes **Tab audio…** or an audio input, and filters it through the chosen curve, as you would hear the design.
@@ -192,15 +231,13 @@ The stats boxes give passband level, −3/−6 dB points, the low hump, peak exc
 
 Two ports on the same cabinet don't share one speed limit, so each gets its own. Air starts tearing off a port's edges (vortices, heard as chuffing) once it travels far each cycle compared with the port's size, so the speed a port can take **rises with the frequency it works at and with its narrow dimension** (a Strouhal-number rule: limit = 2π·f × c × slot height). A low-tuned port in a 6th-order bandpass chuffs at a lower speed than the high-tuned one, even when both are the same size.
 
-The **Port edges** bar on the Air velocity tab sets how each port's ends are finished:
+How a port's ends are finished is read from the boards: **bevel the board corners at the port's openings** (drag a free board corner into the board) and the limit rises. Each corner at an opening counts by how big its bevel is against the slot's height, a rounded bevel fully and a straight chamfer at 60 %; the two openings are each averaged and the worse one sets the port. The chart's dashed limit names the result:
 
-| Edges | What it means | Limit for a 50 mm slot at 40 Hz |
+| Ends | Bevel against the slot height | Limit for a 50 mm slot at 40 Hz |
 |---|---|---|
-| **Square-cut** (default) | plain board edges | 10 m/s (Young's figure for straight ports) |
-| **Rounded** | about a ¾" roundover on both ends | 17 m/s (the common guide) |
-| **Flared** | a smooth flare at both ends | about 32 m/s (~10 dB more than straight; Bezzola et al. measured 10–16 dB) |
-
-The side view draws the choice at every open end of that path (a mouth, or a port into a chamber): **Rounded** cuts both board corners to a ¾" roundover; **Flared** adds a curved lip on each wall that carries it out past the opening, with a radius about the slot height (1 to 6"), a board thick, the way a flared port end is built (too big to cut into one board). Square-cut ends stay plain. Hovering an end also names its edges.
+| **Square-cut** | none | 10 m/s (Young's figure for straight ports) |
+| **Bevelled** | a ¾" (19 mm) roundover on a 50 mm slot comes out near the common rounded guide | about 17 m/s |
+| **Flared** | a rounded bevel about as big as the slot | about 32 m/s (~10 dB more than straight; Bezzola et al. measured 10–16 dB) |
 
 Short paths and vents into a chamber are judged at their narrowest point, because the same air passes all along them; long horn paths are judged at the mouth. It's a rule of thumb for where noise starts, not a flow simulation.
 
@@ -208,7 +245,7 @@ Short paths and vents into a chamber are judged at their narrowest point, becaus
 
 ## DSP filters
 
-Under the chart (SPL, Excursion, Group delay, Step, Decay and Air velocity tabs):
+In the **DSP** tab (turn it on in **View → Side panel → DSP**; it shows with the SPL, Excursion, Group delay, Step, Decay and Air velocity graphs):
 
 - **HPF / LPF**: Butterworth, Linkwitz-Riley or Bessel, 6 to 48 dB/oct.
 - **Passive crossover** (only for a cabinet with two different drivers): one amp input feeding real coils and capacitors, Linkwitz-Riley or Butterworth, 12 to 48 dB/oct. Each way's ladder is fitted to that way's own impedance from the solve, so the response through it matches the chosen filter as closely as real parts can. **HF** sets an L-pad (0 dB or less), **HF inverted** swaps the HF driver's wires, and **Find best** searches the frequency, level and polarity for the flattest sum on axis. **Zobel** adds a series R + C across the woofer to cancel its coil's rising impedance (fitted; 6 Ω + 0.5 mH gives the textbook Re and Le/Re²). **Resonance trap** adds a series R + L + C across the HF driver tuned to its impedance peak below about twice the crossover. Each makes its driver look more like a plain resistor, so the filter lands closer to target. With a 6 Ω, 0.5 mH woofer, the Zobel takes the LR4 low-pass from 4.7 dB off target to 0.02 dB. With a compression driver peaking at 20 Ω (800 Hz, Q 3), the trap takes the LR4 high-pass from 4.1 dB off to 1.2 dB. The part values, Zobel and trap included, are listed under the card.
@@ -216,7 +253,6 @@ Under the chart (SPL, Excursion, Group delay, Step, Decay and Air velocity tabs)
 - Typing a value turns that filter on. **Up/Down arrow keys** nudge frequency by 1/12 octave, gain by 0.5 dB, Q by 0.1.
 - The filters' combined response is drawn in **green** on its own right-hand axis (same dB scale as the SPL axis); untick **curve** to hide it. The dashed line is the unfiltered response.
 - **Delay** (ms, with the equivalent path length) and **Invert polarity**, per cabinet, for lining cabinets up in a stack or a sub with tops at a crossover. They act on the stack sum, group delay and the step / decay tabs; the SPL and excursion curves of a single cabinet don't change. Delay the cabinet whose sound arrives first.
-- **Arrange the Mic and DSP panels**: drag a panel by its name (**MIC** or **DSP**) onto the other and drop it on that panel's top, bottom, left or right part: stacked either way round, or side by side. The arrangement is remembered.
 - **Flat EQ** sets every PEQ to 0 dB (the bands stay); **Bypass all** turns every filter off (delay and polarity stay as set).
 
 The filters feed excursion (so the red over-Xmax marking includes them), group delay and the time-response tabs.
@@ -225,13 +261,13 @@ The filters feed excursion (so the red over-Xmax marking includes them), group d
 
 ## Shaping the response: target and auto-tune
 
-On the SPL tab, the **Target** bar lets you draw the response you want:
+On the SPL graph, the **Target curve** buttons (in the DSP tab, beside Flat EQ) let you draw the response you want:
 
 1. **From current** puts orange handles on today's curve; **Flat** starts from a flat line.
 2. Drag the handles like EQ points. Double-click to add or remove one.
 3. **Auto-tune re-design** reshapes the cabinet (board positions and driver location) to follow the target. *keep outside size* locks the outer dimensions; *match level too* matches absolute level, not just shape.
 
-**Design → Move the low hump to (Hz) → Tune** resizes the whole side view until the low-frequency hump lands where you ask, e.g. 35 Hz.
+**Properties → Acoustics → Low hump to (Hz) → Tune** resizes the whole side view until the low-frequency hump lands where you ask, e.g. 35 Hz.
 
 ---
 
@@ -314,7 +350,12 @@ On the H6512 the sim gives about 109–112 dB at 2–3 kHz. Relative to 3 kHz it
 
 ## Design settings
 
-Right panel → **Design**: name, board thickness, material (Baltic birch / MDF), radiation space (4π, 2π floor, 1π floor + wall, ½π corner), vent leakage QL, wall friction losses, automatic air paths and the hump tuner.
+**Properties** (with nothing selected):
+
+- **Build:** name, board thickness, material (Baltic birch or MDF) and Quantize.
+- **Acoustics:** radiation space (4π, 2π floor, 1π floor + wall, ½π corner), vent leakage QL, wall friction losses and the hump tuner.
+
+The drawing preferences (always show board names, find air paths automatically, centre hand-drawn paths) are in **Edit → Preferences**.
 
 ## Saving and exporting (File menu)
 
@@ -411,20 +452,39 @@ The room's effect on each radiator (all paths, delays, bounces, panels, absorber
 
 **Measurements…** on the SPL tab imports a measurement to overlay on the graph: from REW, File → Export → Export measurement as text (or .frd); any text or CSV with frequency and dB columns works. It is lined up with the sim's level on import (the median difference over the shown range, both 1/6 octave smoothed); change the offset or press **Align to the sim** again. Measurements are kept with the project. The **smoothing** menu next to it (1/48 to 1/3 octave, power averaged as REW does) applies to the sim and the measurements alike.
 
-### The tour (a first visit)
+### The tour
 
-A first visit opens on a blank design with a tour: pop-ups that walk you through building a sealed box. Each one rings the part of the page it is about and dims the rest; the page stays usable. Next and Skip sit at the bottom right of each pop-up, and Skip ends the whole tour.
+Every time the app opens, a welcome pop-up offers a tour: pop-ups that walk you through building a box and reading its results. Each one sits beside the part of the page it is about, and what is to be clicked pulses; nothing is dimmed or outlined and the page stays usable. On a blank design **Next** is the recommended button and **Skip** ends the tour. Once the project has work in it, **Continue my work** is the recommended button, and **Next** builds the tour's box in a new cabinet tab, leaving your design as it is. If you left the tutorial part-way (closed the page without Skip or Finish), the welcome offers **Continue tutorial** instead, which goes back to the step you were on, and **Start over** in place of Next.
 
-1. An introduction.
+1. The welcome.
 2. The driver picker: search, Brand and Size, Import driver.
-3. Pick the Panel tool and draw the first board, the baffle.
-4. Pick the Driver tool and mount the driver on the baffle.
-5. Pick the Panel tool again.
-6. Draw the top, bottom and back: a sealed box.
-7. Open the 3-D view (the cube button).
-8. Change the box width (the Width slider under Position in the side panel).
+3. Pick the Panel tool.
+4. Draw the first board, the baffle.
+5. Drag the driver button beside the search box onto the baffle.
+6. Flip it (F) or mount it (right-click the driver: front, flush or rear mount).
+7. Pick the Box tool.
+8. Point at the baffle and drag back until the box is about 18" deep inside: a sealed box.
+9. See it in 3-D (the cube button).
+10. 3D Navigation: every camera control.
+11. Change the box width (the width box in the status line pulses).
+12. Pick the Select tool.
+13. Drag a corner.
+14. "Oops, that's not right!": Ctrl+Z undoes it.
+15. Shift + drag moves one board's end on its own: pull the bottom's back end in a couple of inches to open a gap.
+16. Make it a ported box: a new board about 2" below the box, and the back panel's foot brought down onto it.
+17. "Congratulations!", with the box's tuning.
+18. The Decay tab.
+19. What decay shows, and Qts: 0.45 and up suits a sealed box, below 0.35 a ported one, in between either, with the mounted driver's own Qts.
+20. The Air velocity tab.
+21. Where the port would chuff; turn up the Power slider to see it.
+22. When the port passes its chuff limit, where and what to do about it.
+23. Round the port's edges: the mouth's corners, then the throat's.
+24. The Excursion tab.
+25. Reading excursion against Xmax.
+26. A high-pass filter: View → DSP, then tick HPF.
+27. The wrap-up, with a link to this documentation.
 
-A step that asks you to do something ticks off when it is done, and steps 3 to 6 then move on by themselves; Next always works. The tour runs once; **Take the tour** in the help panel runs it again, building its box in a new cabinet tab if the design already has boards.
+Most steps have a **Show me** button that does the step in front of you, zooming in and out where needed. A step that asks you to do something ticks off when it is done, and most then move on by themselves; Next always works. **Take the tour** in the help panel opens it again.
 
 ### Room sim 6th order
 
@@ -434,6 +494,6 @@ A step that asks you to do something ticks off when it is done, and steps 3 to 6
 
 The room runs from the back wall to the **furthest object** in it (the mic, a cabinet, a panel, shelf or couch), so nothing pokes out of it in 3-D, and the side view marks where it ends with a dashed line. For now this sets the room's bounds only: the far end is not a reflecting wall in the sound yet.
 
-### Position tab
+### System tab
 
-Under the graph, next to Mic and DSP. For the cabinet on screen: **copies** and their gap, **tilt**, **pan** (per copy), **off centre** (its spot across the room) and its **width**. For a selected acoustic panel or shelf: its surface and spot, its **air gap** (how far it stands off the wall, floor or ceiling; behind fiberglass it makes the panel absorb lower), width, copies, a **tilt** for fiberglass panels (every copy; + leans the top out from the wall, raises the far edge on the floor, lowers it on the ceiling; shelves and couches don't tilt), and a **pan for each copy** (a turn about the vertical through that copy's centre, + toward the right-hand wall as you face the speakers from the mic). A tilted or turned copy stands off the surface at an angle (pushed back into the room so it only touches the surface, i.e. it pivots on the edge against it), so it is no longer treated as a layer on the surface: it soaks the sound that crosses it, including on the way into the wall and back out. Its own angled face's reflection isn't modelled. The Mic bar keeps the room itself: walls, ceiling height, room width and materials.
+In System and Room modes, its **Place in the stack** section. For the cabinet on screen: **copies** and their gap, **tilt**, **pan** (per copy), **off centre** (its spot across the room) and its **width**. For a selected acoustic panel or shelf: its surface and spot, its **air gap** (how far it stands off the wall, floor or ceiling; behind fiberglass it makes the panel absorb lower), width, copies, a **tilt** for fiberglass panels (every copy; + leans the top out from the wall, raises the far edge on the floor, lowers it on the ceiling; shelves and couches don't tilt), and a **pan for each copy** (a turn about the vertical through that copy's centre, + toward the right-hand wall as you face the speakers from the mic). A tilted or turned copy stands off the surface at an angle (pushed back into the room so it only touches the surface, i.e. it pivots on the edge against it), so it is no longer treated as a layer on the surface: it soaks the sound that crosses it, including on the way into the wall and back out. Its own angled face's reflection isn't modelled. The Mic tab keeps the room itself: walls, ceiling and room height, room width and materials. Room sizes there read in feet and inches (13'6") or metres to a tenth (4.1).
